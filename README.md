@@ -351,8 +351,11 @@ flowchart LR
   the same socket; it never runs the CLI.
 - The `shiibar-cc` CLI is a client of the daemon for you and for scripts or
   AI agents: it sends the same requests and prints the answers. Commands you
-  may want to run yourself are `doctor` (troubleshooting) and
-  `conversations search` (scripted search, above). It needs the daemon, so
+  may want to run yourself are `doctor` (troubleshooting),
+  `conversations search` (scripted search, above) and `subscribe`, which
+  prints one line per event as it happens: a snapshot first, then each
+  change (scripts and AI agents add `--json` to get the daemon's JSON lines
+  instead of text). The CLI needs the daemon, so
   open Shiibar CC first. The one exception is `setup` (installing or
   updating the hooks plugin, above), which runs the `claude` CLI itself and
   works without the daemon.

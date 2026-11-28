@@ -55,9 +55,17 @@ fn cmd_list(args: &[String]) -> i32 {
     report.exit_code
 }
 
-fn cmd_subscribe(_args: &[String]) -> i32 {
-    let (code, err) =
-        shiibar_cc::subscribe_cmd::run_subscribe(&shiibar_cc_client::resolve_socket_path(), std::io::stdout());
+fn cmd_subscribe(args: &[String]) -> i32 {
+    if args.iter().any(|a| a != "--json") {
+        eprintln!("usage: shiibar-cc subscribe [--json]");
+        return 1;
+    }
+    let json = !args.is_empty();
+    let (code, err) = shiibar_cc::subscribe_cmd::run_subscribe(
+        &shiibar_cc_client::resolve_socket_path(),
+        json,
+        std::io::stdout(),
+    );
     if let Some(e) = err {
         eprintln!("{e}");
     }

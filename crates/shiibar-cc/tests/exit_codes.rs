@@ -29,10 +29,11 @@ const DAEMON_NOT_RUNNING: &str = shiibar_cc::daemon::DAEMON_NOT_RUNNING;
 #[test]
 fn every_subcommand_but_doctor_exits_1_with_the_daemon_message_when_daemon_absent() {
     let dir = tempdir();
-    let commands: [&[&str]; 13] = [
+    let commands: [&[&str]; 14] = [
         &["list"],
         &["list", "--json"],
         &["subscribe"],
+        &["subscribe", "--json"],
         &["remove", "some-target"],
         &["seen", "some-target"],
         &["reconcile"],
@@ -68,6 +69,17 @@ fn the_removed_subcommands_are_unknown() {
             "{args:?}: {}",
             out.stderr
         );
+    }
+}
+
+#[test]
+fn subscribe_rejects_unknown_arguments_with_its_usage() {
+    let dir = tempdir();
+    for args in [&["subscribe", "--jsn"][..], &["subscribe", "extra"][..]] {
+        let out = shiibar_cc(dir.path(), args);
+        assert_eq!(out.code, 1, "{args:?}");
+        assert_eq!(out.stderr.trim(), "usage: shiibar-cc subscribe [--json]", "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {}", out.stdout);
     }
 }
 
@@ -372,7 +384,7 @@ fn a_rekeyed_entry_is_streamed_as_removed_and_answers_only_to_its_new_target() {
     );
     register_process_session(&daemon, 48213, "/proj/j");
 
-    let sub = SubscribeCli::start(&daemon.state_dir);
+    let sub = SubscribeCli::start_json(&daemon.state_dir);
     let snapshot = sub.next_line();
     assert_eq!(snapshot["event"], "snapshot", "{snapshot}");
     assert_eq!(
@@ -406,10 +418,29 @@ fn a_rekeyed_entry_is_streamed_as_removed_and_answers_only_to_its_new_target() {
 // ---- subscribe (DESIGN.md §4.4) ----
 
 #[test]
-fn subscribe_prints_the_snapshot_then_each_event_as_one_json_line() {
+fn subscribe_prints_the_snapshot_then_each_event_as_one_text_line() {
     let dir = tempdir();
     let daemon = TestDaemon::start(dir.path());
     let sub = SubscribeCli::start(&daemon.state_dir);
+
+    // The startup round of this daemon fails its gather (no `claude`).
+    let snapshot = sub.next_text_line();
+    assert!(snapshot.starts_with("snapshot agents=0 complete=false error="), "{snapshot}");
+
+    let mut payload = iterm_hook_request(HookEvent::SessionStart, "t-sub", "/proj/k", 1);
+    payload.payload["source"] = json!("startup");
+    daemon.hook(payload);
+    assert_eq!(sub.next_text_line(), "status_changed iterm2:t-sub idle unreviewed=false proj/k");
+
+    daemon.remove("iterm2:t-sub");
+    assert_eq!(sub.next_text_line(), "agent_removed iterm2:t-sub remove");
+}
+
+#[test]
+fn subscribe_json_prints_the_snapshot_then_each_event_as_one_json_line() {
+    let dir = tempdir();
+    let daemon = TestDaemon::start(dir.path());
+    let sub = SubscribeCli::start_json(&daemon.state_dir);
 
     let snapshot = sub.next_line();
     assert_eq!(snapshot["event"], "snapshot", "{snapshot}");
@@ -434,7 +465,7 @@ fn subscribe_prints_the_snapshot_then_each_event_as_one_json_line() {
 fn subscribe_exits_1_when_the_daemon_closes_the_connection() {
     let dir = tempdir();
     let mut daemon = TestDaemon::start(dir.path());
-    let sub = SubscribeCli::start(&daemon.state_dir);
+    let sub = SubscribeCli::start_json(&daemon.state_dir);
     assert_eq!(sub.next_line()["event"], "snapshot");
 
     daemon.shutdown();

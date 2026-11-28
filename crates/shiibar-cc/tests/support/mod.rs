@@ -241,7 +241,7 @@ pub fn shiibar_cc(state_dir: &Path, args: &[&str]) -> CliOutcome {
     }
 }
 
-/// A running `shiibar-cc subscribe`, its stdout read line by line on a
+/// A running `shiibar-cc subscribe [--json]`, its stdout read line by line on a
 /// thread so a test can wait for a line with a deadline instead of blocking
 /// forever on a stream that has no end of its own.
 pub struct SubscribeCli {
@@ -250,9 +250,20 @@ pub struct SubscribeCli {
 }
 
 impl SubscribeCli {
+    /// `shiibar-cc subscribe` (text lines).
     pub fn start(state_dir: &Path) -> Self {
+        Self::start_with_args(state_dir, &[])
+    }
+
+    /// `shiibar-cc subscribe --json` (JSON lines).
+    pub fn start_json(state_dir: &Path) -> Self {
+        Self::start_with_args(state_dir, &["--json"])
+    }
+
+    fn start_with_args(state_dir: &Path, args: &[&str]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_shiibar-cc"))
             .arg("subscribe")
+            .args(args)
             .env("SHIIBAR_CC_STATE_DIR", state_dir)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -271,13 +282,18 @@ impl SubscribeCli {
         Self { child, lines }
     }
 
+    /// The next stdout line, as printed. Panics after 5 seconds without
+    /// one.
+    pub fn next_text_line(&self) -> String {
+        self.lines
+            .recv_timeout(Duration::from_secs(5))
+            .expect("shiibar-cc subscribe printed no line within 5 seconds")
+    }
+
     /// The next stdout line, parsed as JSON. Panics after 5 seconds without
     /// one.
     pub fn next_line(&self) -> serde_json::Value {
-        let line = self
-            .lines
-            .recv_timeout(Duration::from_secs(5))
-            .expect("shiibar-cc subscribe printed no line within 5 seconds");
+        let line = self.next_text_line();
         serde_json::from_str(&line).unwrap_or_else(|e| panic!("not a JSON line ({e}): {line}"))
     }
 

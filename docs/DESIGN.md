@@ -818,7 +818,7 @@ Rust 製 daemon。tokio + Unix socket。
 
 ```
 shiibar-cc list [--json]      # 非 --json は「状態 / ラベル / 経過時間 / target」の整列テキスト(list の要求 — §4.2)
-shiibar-cc subscribe          # subscribe のイベントを、受け取った順に、1 イベント 1 行の JSON で標準出力へ出力し続ける(subscribe の要求 — §4.2)
+shiibar-cc subscribe [--json] # subscribe のイベントを、受け取った順に、1 イベント 1 行で標準出力へ出力し続ける(非 --json はテキスト、--json は受け取った JSON の行。subscribe の要求 — §4.2)
 shiibar-cc focus <selector>   # ジャンプ(daemon に focus の要求を送る。成功時は daemon が seen を適用する — §4.2)
 shiibar-cc focused            # 前面の対応ターミナル(iTerm2 / Terminal.app / Ghostty)の前面セッションの target を出力(なければ exit 2。focused の要求 — §4.2)
 shiibar-cc reconcile          # daemon に reconcile の要求を送り、daemon が実行した回の結果を待つ(gather は daemon が実行する。§3.5・§4.2「reconcile の実行」)
@@ -838,9 +838,22 @@ shiibar-cc setup [--marketplace <source>]  # hooks プラグインの導入と�
   `shiibar-cc: the daemon isn't running; open Shiibar CC first` を出力する**(`doctor` の例外は下記)。
   接続した後のエラー(daemon の `{"ok":false}`、応答を受け取れない場合など)は exit 1 で、stderr には `shiibar-cc <サブコマンド>: ` と理由を出力する
   (各サブコマンドの項目が別の文言を定める場合は、その文言を出力する。例: conversations の有効な検索語が無いクエリ)
-- **subscribe**: 標準出力に、daemon が push したイベント(最初の `snapshot` と、以降のイベント — §4.2)を、1 行ずつ出力し続ける。
+- **subscribe**: 標準出力に、daemon が push したイベント(最初の `snapshot` と、以降のイベント — §4.2)を、1 イベント 1 行で出力し続ける。
+  出力は既定が人間向けテキスト、`--json` で機械可読である(list と同じ 2 面性。スクリプトと AI は `--json` を付ける)。
+  `--json` 以外の引数は、usage を stderr に出力して exit 1 である。
   終了するのは、daemon が接続を閉じたとき、または出力に書き込めなくなったとき(読み手がパイプを閉じた場合など)で、どちらも exit 1 である。
-  出力に書き込めなくなったときは、stderr に何も出力しない
+  出力に書き込めなくなったときは、stderr に何も出力しない。テキストでは、イベントとしてデコードできない行を受け取ったときも exit 1 である(stderr に理由)。シグナルは特別に扱わない
+  - **`--json`**: daemon から受け取った行を、受け取ったとおりに 1 行ずつ出力する(デコードして符号化し直さない。このビルドが知らないイベントと項目も、そのまま出力する)
+  - **テキスト**: 行はイベント名で始め、値は空白で区切る。値の中の改行と連続する空白は、1 つの空白にする(1 イベントを 1 行に収める)。各イベントの行:
+    - `snapshot agents=<エージェントの数> <reconcile>`
+    - `status_changed <target> <status> unreviewed=<true|false> <ラベル>`(ラベルは `list` のテキストと同じ cwd のラベル — §4.5。空白を含み得るので行の最後に置く。ラベルが空の場合(cwd が `/` の場合など)は、ラベルとその前の空白を出力しない)
+    - `agent_removed <target> <reason>`(`reason` が `rekey` の場合は、後ろに ` to=<新しい target>`)
+    - `reconcile_status <reconcile>`
+    - `<reconcile>` は、reconcile の状態(§4.2)が `null` なら `reconcile=none`。それ以外は `complete=<true|false>` に、
+      `permission_denied` が空でなければ ` permission_denied=<prefix をカンマ区切り>` を、`error` が null でなければ ` error=<理由>` を、この順に続ける
+      (`error` は空白を含み得るので最後に置く)
+    - このビルドが知らないイベントは、イベント名だけを出力する。このビルドが知らない `status` と `reason` の値は、受け取った文字列のまま出力する
+    - 例: `status_changed iterm2:D2DA6A1F-… waiting unreviewed=true projects/my-app`
 
 - **selector**: target の完全一致、または `.`(カレントディレクトリと cwd が一致するエージェント。
   UUID の手打ちを不要にする)。cwd 部分一致などの拡張は実運用のシグナル待ち(§8.10)。
@@ -2920,7 +2933,7 @@ M5 以降のマイルストーンはこの表には足さない — 各回の範
 
 - TUI サイドバーは既存プラグイン(hiroppy/tmux-agent-sidebar 等)の領分で、tmux を落とした今は前提も消えた
 - iTerm2 Toolbelt は Python API ランタイム常駐と API 追従の保守コストに対し、得られる差分が「クリックなしの詳細一覧」のみ。メニューバー title のロールアップ常時表示で価値の大半を代替する
-- **再検討の条件**: 「ドロップダウンを開いて眺めるだけで閉じる」を 1 日に何度も繰り返している自覚が出たとき。その場合も `shiibar-cc subscribe` の行 JSON を加工する形で軽く作れる
+- **再検討の条件**: 「ドロップダウンを開いて眺めるだけで閉じる」を 1 日に何度も繰り返している自覚が出たとき。その場合も `shiibar-cc subscribe --json` の行 JSON を加工する形で軽く作れる
 
 ### 8.4 メニューバーに focus 以外の動詞を置かない
 

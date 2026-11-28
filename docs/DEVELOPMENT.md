@@ -54,7 +54,7 @@ cargo test
 # daemon 単体をログを見ながら動かす(daemon まわりを触るときの手動運用)
 SHIIBAR_CC_LOG=debug cargo run -p shiibar-ccd -- --foreground
 
-# 別ターミナルからイベント観測
+# 別ターミナルからイベント観測(1 イベント 1 行のテキスト。スクリプトと AI が読む場合は --json を付けて JSON の行にする)
 cargo run -p shiibar-cc -- subscribe
 
 # テスト・実験用に状態ディレクトリを分離(本物の ~/.local/state/shiibar-cc を汚さない)
@@ -192,7 +192,8 @@ SHIIBAR_CC_STATE_DIR=$(mktemp -d) cargo run -p shiibar-ccd -- --foreground
 SHIIBAR_CC_LOG=debug shiibar-ccd --foreground      # 1 タブで起動しておく
 shiibar-cc doctor                            # 全項目 [ok]。初回 osascript でオートメーション許可を求められたら許可
 shiibar-cc list                              # このセッションが idle で見えるか
-shiibar-cc subscribe                         # 別タブで実行し、このタブで Claude のターンを回すと、状態の変化が行 JSON で出力されるか(Ctrl-C で終了)
+shiibar-cc subscribe                         # 別タブで実行し、このタブで Claude のターンを回すと、状態の変化がテキストの行で出力されるか(Ctrl-C で終了)
+shiibar-cc subscribe --json                  # 同じく、状態の変化が JSON の行で出力されるか(Ctrl-C で終了)
 shiibar-cc focus <list で見えた target>      # 別タブから該当タブが前面に来るか
 shiibar-cc focused                           # 前面タブの target が出るか
 shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2

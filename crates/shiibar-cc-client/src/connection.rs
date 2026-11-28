@@ -122,6 +122,11 @@ pub fn request_lines(
 /// always a snapshot, and callers pull further events one at a time.
 pub struct Subscription {
     reader: BufReader<UnixStream>,
+    /// Whether a read timeout is set on the socket. A read without a
+    /// deadline clears it only when set: on macOS, setting a socket option
+    /// on a connection the daemon has already closed fails with `EINVAL`,
+    /// which would hide the lines still buffered before the close.
+    timeout_set: bool,
 }
 
 impl Subscription {
@@ -132,20 +137,35 @@ impl Subscription {
         stream.write_all(line.as_bytes()).map_err(ClientError::Io)?;
         Ok(Self {
             reader: BufReader::new(stream),
+            timeout_set: false,
         })
     }
 
     /// Read the next event. `deadline` of `None` blocks indefinitely;
     /// `Some(instant)` returns `Ok(None)` ("timed out") once it passes
     /// without a full line arriving.
-    ///
-    /// Assumes shiibar-ccd writes each NDJSON line in one `write_all` call
-    /// (true today, and small enough that a local Unix socket delivers it
-    /// as one chunk in practice) — so a read timeout never fires mid-line.
     pub fn next_event(
         &mut self,
         deadline: Option<Instant>,
     ) -> Result<Option<SubscribeEvent>, ClientError> {
+        match self.next_line(deadline)? {
+            Some(line) => {
+                let event = codec::decode_line(&line)
+                    .map_err(|e| ClientError::Protocol(format!("invalid subscribe event: {e}")))?;
+                Ok(Some(event))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Read the next event line verbatim, as the daemon sent it, newline
+    /// included (used by `subscribe --json`, which forwards the wire lines
+    /// as-is, DESIGN.md §4.4). Same `deadline` rule as `next_event`.
+    ///
+    /// Assumes shiibar-ccd writes each NDJSON line in one `write_all` call
+    /// (true today, and small enough that a local Unix socket delivers it
+    /// as one chunk in practice) — so a read timeout never fires mid-line.
+    pub fn next_line(&mut self, deadline: Option<Instant>) -> Result<Option<String>, ClientError> {
         match deadline {
             Some(dl) => {
                 let remaining = dl.saturating_duration_since(Instant::now());
@@ -156,13 +176,16 @@ impl Subscription {
                     .get_ref()
                     .set_read_timeout(Some(remaining))
                     .map_err(ClientError::Io)?;
+                self.timeout_set = true;
             }
-            None => {
+            None if self.timeout_set => {
                 self.reader
                     .get_ref()
                     .set_read_timeout(None)
                     .map_err(ClientError::Io)?;
+                self.timeout_set = false;
             }
+            None => {}
         }
 
         let mut line = String::new();
@@ -170,11 +193,7 @@ impl Subscription {
             Ok(0) => Err(ClientError::Protocol(
                 "shiibar-ccd closed the subscribe connection".into(),
             )),
-            Ok(_) => {
-                let event = codec::decode_line(&line)
-                    .map_err(|e| ClientError::Protocol(format!("invalid subscribe event: {e}")))?;
-                Ok(Some(event))
-            }
+            Ok(_) => Ok(Some(line)),
             Err(e)
                 if matches!(
                     e.kind(),
