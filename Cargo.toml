@@ -5,6 +5,7 @@ members = [
     "crates/shiibar-cc-client",
     "crates/shiibar-ccd",
     "crates/shiibar-cc",
+    "crates/shiibar-cc-hook",
 ]
 
 [workspace.package]

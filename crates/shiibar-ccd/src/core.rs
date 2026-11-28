@@ -11,8 +11,10 @@ use crate::{log_debug, log_info};
 use crate::logging::Logger;
 use crate::paths::StateDir;
 use shiibar_cc_client::reconcile::GatherResult;
+use crate::report::{self, HookDecision, ReportPayload};
 use shiibar_cc_proto::{
-    Agent, InfoResponse, ListResponse, ReconcileSession, ReconcileStatus, RemovalReason, ReportPayload,
+    Agent, HookEvent, HookRequest, InfoResponse, ListResponse, ReconcileSession, ReconcileStatus,
+    RemovalReason,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -96,16 +98,52 @@ impl Core {
         }
     }
 
-    /// Handle `{"cmd":"report",...}` (§3.1/§3.2). No response (fire-and-forget).
+    /// Handle `{"cmd":"hook",...}` (§4.1/§4.2). No response.
     ///
-    /// An invalid report (`ReportPayload::validate`: no target on an event
-    /// other than SessionEnd) changes nothing, not even `last_report_at`;
-    /// `server.rs` rejects it with an error response before it gets here.
+    /// The daemon's `last_report_at` (`info`) is bumped for every hook
+    /// request as it arrives, including one the daemon then does nothing
+    /// with (a non-interactive session, a session with no terminal, a hook
+    /// JSON without `session_id`): it is the diagnostic that hooks reach the
+    /// daemon at all (§3.6/§4.4).
+    pub fn handle_hook(&mut self, hook: HookRequest) {
+        self.last_report_at = Some(self.clock.now());
+        log_debug!(
+            self.logger,
+            "hook event={:?} pid={:?} tty={:?}",
+            hook.event,
+            hook.pid,
+            hook.tty
+        );
+        match report::decide(&hook) {
+            HookDecision::Apply(payload) => self.handle_report(payload),
+            HookDecision::NonInteractive => log_debug!(
+                self.logger,
+                "ignored hook event={:?}: non-interactive session",
+                hook.event
+            ),
+            HookDecision::NoTerminal => log_debug!(
+                self.logger,
+                "ignored hook event={:?}: no controlling terminal",
+                hook.event
+            ),
+            HookDecision::Invalid(e) => log_debug!(
+                self.logger,
+                "ignored hook event={:?}: {e}",
+                hook.event
+            ),
+        }
+    }
+
+    /// Apply one report built from a hook request (§3.4/§3.6).
+    ///
+    /// A report without a target is only built for SessionEnd
+    /// (`report::build_report`); any other targetless report changes
+    /// nothing, not even `last_report_at`.
     pub fn handle_report(&mut self, payload: ReportPayload) {
-        if let Err(e) = payload.validate() {
+        if payload.target.is_none() && payload.event != HookEvent::SessionEnd {
             log_debug!(
                 self.logger,
-                "ignored invalid report event={:?} session_id={}: {e}",
+                "ignored targetless report event={:?} session_id={}",
                 payload.event,
                 payload.session_id
             );
@@ -204,8 +242,8 @@ impl Core {
 
     /// A SessionEnd report without a target: closing a terminal window
     /// detaches the `claude` process from its terminal before its SessionEnd
-    /// hook runs, so the hook could derive neither a target nor a pid
-    /// (§4.1). Remove every entry with this `session_id` (normally one,
+    /// hook runs, so the hook's ancestor walk found neither a pid nor a tty
+    /// and no target can be derived (§4.1). Remove every entry with this `session_id` (normally one,
     /// whatever its target kind, including one rekeyed by reconcile or
     /// restored from state.json with an unknown pid), as an ordinary
     /// SessionEnd would. Matching is by `session_id` only, so the

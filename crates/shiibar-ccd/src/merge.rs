@@ -9,7 +9,8 @@
 //! "target kinds").
 
 use crate::state::AgentEntry;
-use shiibar_cc_proto::{HookEvent, ReportPayload, SessionStartSource};
+use crate::report::ReportPayload;
+use shiibar_cc_proto::{HookEvent, SessionStartSource};
 
 /// The entry whose target is exactly `target`.
 pub fn find_by_target(agents: &[AgentEntry], target: &str) -> Option<usize> {

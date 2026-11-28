@@ -1,7 +1,7 @@
 //! Black-box exit-code contract tests (DESIGN.md §4.4), against the real
 //! compiled `shiibar-cc` and (where needed) a real `shiibar-ccd` subprocess:
-//! "daemon absent" => 1 for every subcommand except `report` (`doctor` is
-//! run through its library entry points, see below); `wait`'s
+//! "daemon absent" => 1 for every subcommand (`doctor` is run through its
+//! library entry points, see below); `wait`'s
 //! full 0/1/2/124 spread; selector resolution (exact match / `.` / no
 //! match / ambiguous).
 //!
@@ -19,15 +19,16 @@ use shiibar_cc::doctor_cmd::{
     DoctorReport, SpacesSettingReader, exit_code_for, run_doctor, run_doctor_checks,
 };
 use shiibar_cc_client::terminal::{AppleScriptOutput, AppleScriptRunner};
-use shiibar_cc_proto::{HookEvent, NotificationType, SessionStartSource};
+use serde_json::json;
+use shiibar_cc_proto::HookEvent;
 use std::process::{Command, Stdio};
-use support::{TestDaemon, report_payload, shiibar_cc};
+use support::{TestDaemon, iterm_hook_request, process_hook_request, shiibar_cc};
 
 fn tempdir() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
 }
 
-// ---- daemon absent => exit 1, for every subcommand but `report` ----
+// ---- daemon absent => exit 1, for every subcommand ----
 
 #[test]
 fn list_exits_1_when_daemon_absent() {
@@ -153,15 +154,15 @@ fn doctor_exits_0_when_daemon_is_reachable() {
 fn wait_exits_0_when_already_in_the_wanted_status() {
     let dir = tempdir();
     let daemon = TestDaemon::start(dir.path());
-    let mut payload = report_payload(HookEvent::Notification, "t-waiting", "/proj/a", 1);
-    payload.notification_type = Some(NotificationType::PermissionPrompt);
-    payload.message = Some("Bash: rm -rf /".to_string());
-    daemon.report(payload);
+    let mut payload = iterm_hook_request(HookEvent::Notification, "t-waiting", "/proj/a", 1);
+    payload.payload["notification_type"] = json!("permission_prompt");
+    payload.payload["message"] = json!("Bash: rm -rf /");
+    daemon.hook(payload);
     std::thread::sleep(std::time::Duration::from_millis(100));
 
     let out = shiibar_cc(
         &daemon.state_dir,
-        &["wait", "t-waiting", "--status", "waiting", "--timeout", "5"],
+        &["wait", "iterm2:t-waiting", "--status", "waiting", "--timeout", "5"],
     );
     assert_eq!(out.code, 0, "stderr={}", out.stderr);
 }
@@ -188,19 +189,19 @@ fn wait_exits_124_on_timeout() {
 fn wait_exits_2_when_the_target_is_removed_while_waiting() {
     let dir = tempdir();
     let daemon = TestDaemon::start(dir.path());
-    let mut payload = report_payload(HookEvent::SessionStart, "t-removed", "/proj/b", 1);
-    payload.source = Some(SessionStartSource::Startup);
-    daemon.report(payload);
+    let mut payload = iterm_hook_request(HookEvent::SessionStart, "t-removed", "/proj/b", 1);
+    payload.payload["source"] = json!("startup");
+    daemon.hook(payload);
     std::thread::sleep(std::time::Duration::from_millis(100));
 
     let out = std::thread::scope(|scope| {
         scope.spawn(|| {
             std::thread::sleep(std::time::Duration::from_millis(300));
-            daemon.remove("t-removed");
+            daemon.remove("iterm2:t-removed");
         });
         shiibar_cc(
             &daemon.state_dir,
-            &["wait", "t-removed", "--status", "waiting", "--timeout", "5"],
+            &["wait", "iterm2:t-removed", "--status", "waiting", "--timeout", "5"],
         )
     });
     assert_eq!(out.code, 2, "stderr={}", out.stderr);
@@ -220,12 +221,12 @@ fn remove_exits_2_when_selector_matches_nothing() {
 fn remove_succeeds_with_an_exact_target_selector() {
     let dir = tempdir();
     let daemon = TestDaemon::start(dir.path());
-    let mut payload = report_payload(HookEvent::SessionStart, "t-exact", "/proj/c", 1);
-    payload.source = Some(SessionStartSource::Startup);
-    daemon.report(payload);
+    let mut payload = iterm_hook_request(HookEvent::SessionStart, "t-exact", "/proj/c", 1);
+    payload.payload["source"] = json!("startup");
+    daemon.hook(payload);
     std::thread::sleep(std::time::Duration::from_millis(100));
 
-    let out = shiibar_cc(&daemon.state_dir, &["remove", "t-exact"]);
+    let out = shiibar_cc(&daemon.state_dir, &["remove", "iterm2:t-exact"]);
     assert_eq!(out.code, 0, "stderr={}", out.stderr);
 }
 
@@ -241,14 +242,14 @@ fn dot_selector_resolves_by_current_directory() {
     // is purely a test-harness wrinkle; real hook `cwd` values and the
     // CLI's `current_dir()` are always consistent with each other).
     let canonical_cwd = cwd.path().canonicalize().unwrap();
-    let mut payload = report_payload(
+    let mut payload = iterm_hook_request(
         HookEvent::SessionStart,
         "t-dot",
         canonical_cwd.to_str().unwrap(),
         1,
     );
-    payload.source = Some(SessionStartSource::Startup);
-    daemon.report(payload);
+    payload.payload["source"] = json!("startup");
+    daemon.hook(payload);
     std::thread::sleep(std::time::Duration::from_millis(100));
 
     let output = Command::new(env!("CARGO_BIN_EXE_shiibar-cc"))
@@ -269,14 +270,14 @@ fn dot_selector_is_exit_1_when_ambiguous() {
     let cwd = tempdir();
     let canonical_cwd = cwd.path().canonicalize().unwrap();
     for (i, target) in ["t-a", "t-b"].iter().enumerate() {
-        let mut payload = report_payload(
+        let mut payload = iterm_hook_request(
             HookEvent::SessionStart,
             target,
             canonical_cwd.to_str().unwrap(),
             1 + i as i64,
         );
-        payload.source = Some(SessionStartSource::Startup);
-        daemon.report(payload);
+        payload.payload["source"] = json!("startup");
+        daemon.hook(payload);
     }
     std::thread::sleep(std::time::Duration::from_millis(150));
 
@@ -303,12 +304,12 @@ fn seen_exits_2_when_selector_matches_nothing() {
 fn seen_succeeds_with_an_exact_target_selector() {
     let dir = tempdir();
     let daemon = TestDaemon::start(dir.path());
-    let mut payload = report_payload(HookEvent::SessionStart, "t-seen", "/proj/f", 1);
-    payload.source = Some(SessionStartSource::Startup);
-    daemon.report(payload);
+    let mut payload = iterm_hook_request(HookEvent::SessionStart, "t-seen", "/proj/f", 1);
+    payload.payload["source"] = json!("startup");
+    daemon.hook(payload);
     std::thread::sleep(std::time::Duration::from_millis(100));
 
-    let out = shiibar_cc(&daemon.state_dir, &["seen", "t-seen"]);
+    let out = shiibar_cc(&daemon.state_dir, &["seen", "iterm2:t-seen"]);
     assert_eq!(out.code, 0, "stderr={}", out.stderr);
 }
 
@@ -318,31 +319,31 @@ fn seen_succeeds_with_an_exact_target_selector() {
 fn list_json_forwards_the_wire_response() {
     let dir = tempdir();
     let daemon = TestDaemon::start(dir.path());
-    let mut payload = report_payload(HookEvent::SessionStart, "t-json", "/proj/d", 1);
-    payload.source = Some(SessionStartSource::Startup);
-    daemon.report(payload);
+    let mut payload = iterm_hook_request(HookEvent::SessionStart, "t-json", "/proj/d", 1);
+    payload.payload["source"] = json!("startup");
+    daemon.hook(payload);
     std::thread::sleep(std::time::Duration::from_millis(100));
 
     let out = shiibar_cc(&daemon.state_dir, &["list", "--json"]);
     assert_eq!(out.code, 0);
     let value: serde_json::Value = serde_json::from_str(out.stdout.trim()).expect("valid JSON");
     assert_eq!(value["ok"], true);
-    assert_eq!(value["agents"][0]["target"], "t-json");
+    assert_eq!(value["agents"][0]["target"], "iterm2:t-json");
 }
 
 #[test]
 fn list_text_form_shows_status_and_target() {
     let dir = tempdir();
     let daemon = TestDaemon::start(dir.path());
-    let mut payload = report_payload(HookEvent::SessionStart, "t-text", "/proj/e", 1);
-    payload.source = Some(SessionStartSource::Startup);
-    daemon.report(payload);
+    let mut payload = iterm_hook_request(HookEvent::SessionStart, "t-text", "/proj/e", 1);
+    payload.payload["source"] = json!("startup");
+    daemon.hook(payload);
     std::thread::sleep(std::time::Duration::from_millis(100));
 
     let out = shiibar_cc(&daemon.state_dir, &["list"]);
     assert_eq!(out.code, 0);
     assert!(out.stdout.contains("idle"));
-    assert!(out.stdout.contains("t-text"));
+    assert!(out.stdout.contains("iterm2:t-text"));
 }
 
 // ---- `process:` targets (DESIGN.md §2/§4.4) ----
@@ -351,13 +352,12 @@ fn list_text_form_shows_status_and_target() {
 /// library defines it.
 const PROCESS_TARGET_MESSAGE: &str = shiibar_cc::focus_cmd::PROCESS_TARGET_MESSAGE;
 
-/// Register `target` with a SessionStart carrying `pid`, the way a hook in a
+/// Register `process:<pid>` with a SessionStart, the way a hook in a
 /// terminal shiibar can't drive reports it (§4.1).
-fn register_process_session(daemon: &TestDaemon, target: &str, pid: u32, cwd: &str) {
-    let mut payload = report_payload(HookEvent::SessionStart, target, cwd, 1);
-    payload.source = Some(SessionStartSource::Startup);
-    payload.pid = Some(pid);
-    daemon.report(payload);
+fn register_process_session(daemon: &TestDaemon, pid: u32, cwd: &str) {
+    let mut payload = process_hook_request(HookEvent::SessionStart, pid, cwd, 1);
+    payload.payload["source"] = json!("startup");
+    daemon.hook(payload);
     std::thread::sleep(std::time::Duration::from_millis(100));
 }
 
@@ -384,7 +384,7 @@ fn focus_dot_resolving_to_a_process_entry_is_exit_2_with_its_own_message() {
     // See `dot_selector_resolves_by_current_directory` for why the cwd is
     // canonicalized.
     let canonical_cwd = cwd.path().canonicalize().unwrap();
-    register_process_session(&daemon, "process:48213", 48213, canonical_cwd.to_str().unwrap());
+    register_process_session(&daemon, 48213, canonical_cwd.to_str().unwrap());
 
     let output = Command::new(env!("CARGO_BIN_EXE_shiibar-cc"))
         .args(["focus", "."])
@@ -401,9 +401,7 @@ fn focus_dot_resolving_to_a_process_entry_is_exit_2_with_its_own_message() {
 fn seen_works_on_a_process_target() {
     let dir = tempdir();
     let daemon = TestDaemon::start(dir.path());
-    let mut payload = report_payload(HookEvent::Stop, "process:48213", "/proj/g", 1);
-    payload.pid = Some(48213);
-    daemon.report(payload);
+    daemon.hook(process_hook_request(HookEvent::Stop, 48213, "/proj/g", 1));
     std::thread::sleep(std::time::Duration::from_millis(100));
 
     let before = shiibar_cc(&daemon.state_dir, &["list", "--json"]);
@@ -423,7 +421,7 @@ fn seen_works_on_a_process_target() {
 fn remove_works_on_a_process_target() {
     let dir = tempdir();
     let daemon = TestDaemon::start(dir.path());
-    register_process_session(&daemon, "process:48213", 48213, "/proj/h");
+    register_process_session(&daemon, 48213, "/proj/h");
 
     let out = shiibar_cc(&daemon.state_dir, &["remove", "process:48213"]);
     assert_eq!(out.code, 0, "stderr={}", out.stderr);
@@ -437,7 +435,7 @@ fn remove_works_on_a_process_target() {
 fn wait_works_on_a_process_target() {
     let dir = tempdir();
     let daemon = TestDaemon::start(dir.path());
-    register_process_session(&daemon, "process:48213", 48213, "/proj/i");
+    register_process_session(&daemon, 48213, "/proj/i");
 
     let out = shiibar_cc(
         &daemon.state_dir,
@@ -467,7 +465,7 @@ fn wait_on_the_old_target_ends_as_removed_when_the_entry_is_rekeyed() {
     let ps = "#!/bin/sh\nprintf '48213 ttys004\\n'\n";
     let osascript = "#!/bin/sh\nscript=$(/bin/cat)\ncase \"$script\" in\n  *'\"Ghostty\"'*) printf 'NOT_RUNNING\\n' ;;\n  *'\"Terminal\"'*) printf 'DONE\\t0\\n' ;;\n  *'return \"RUNNING\"'*) printf 'RUNNING\\n' ;;\n  *) printf 'SESSION\\t/dev/ttys004\\tREKEY-UUID\\nDONE\\t0\\n' ;;\nesac\n";
     let daemon = TestDaemon::start_with_tools(dir.path(), &[("claude", &claude), ("ps", ps), ("osascript", osascript)]);
-    register_process_session(&daemon, "process:48213", 48213, "/proj/j");
+    register_process_session(&daemon, 48213, "/proj/j");
 
     let out = std::thread::scope(|scope| {
         scope.spawn(|| {

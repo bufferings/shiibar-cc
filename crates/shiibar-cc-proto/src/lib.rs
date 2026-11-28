@@ -6,7 +6,7 @@
 //! fallback so an unrecognized value doesn't fail the whole line.
 
 pub mod codec;
-pub mod extract;
+pub mod session;
 
 use serde::{Deserialize, Serialize};
 
@@ -70,9 +70,8 @@ pub struct Agent {
     pub last_seen: i64,
 }
 
-/// Hook event kind, as normalized by `shiibar-cc report` (§4.1) and sent to
-/// shiibar-ccd over the wire (§4.2). This is a closed set for M1: the seven
-/// events wired up in `plugin/hooks/hooks.json`.
+/// Hook event kind, the `event` of a `hook` request (§4.2): the seven events
+/// wired up in `plugin/hooks/hooks.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HookEvent {
     SessionStart,
@@ -117,61 +116,88 @@ pub enum NotificationType {
     Unknown,
 }
 
-/// A report from `shiibar-cc report`, normalized (§4.1) and already
-/// enriched with `target` / `ts`. This is the `{"cmd":"report",...}` payload.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ReportPayload {
-    pub event: HookEvent,
-    /// The session's prefixed target (§2/§4.1). Always present, except on a
-    /// `SessionEnd` whose hook found no process with a controlling terminal:
-    /// closing a terminal window detaches the `claude` process from its
-    /// terminal before its SessionEnd hook runs, so no target can be
-    /// derived. Such a report is omitted from the JSON entirely (never
-    /// `null`), and the daemon matches it by `session_id` alone. A report of
-    /// any other event without a target is invalid (`validate`).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub target: Option<String>,
-    pub session_id: String,
-    pub cwd: String,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub transcript_path: Option<String>,
-    pub ts: i64,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub source: Option<SessionStartSource>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub notification_type: Option<NotificationType>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub message: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub prompt: Option<String>,
-    /// Opaque for M1: real shape is still unverified (DESIGN.md §7-2c). Only
-    /// emptiness is used by the state machine.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub background_tasks: Option<Vec<serde_json::Value>>,
-    /// Stop's `last_assistant_message` (§4.1/§9), already truncated to 200
-    /// chars by the extraction. Only ever populated on a `Stop` report.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub last_assistant_message: Option<String>,
-    /// pid of the `claude` process running this session: the first ancestor
-    /// of the hook process with a controlling terminal (§4.1). Optional on
-    /// the wire; a report without it means "pid unknown" (§4.2/§3.6).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub pid: Option<u32>,
+/// The values a hook can only collect inside its session (§4.1), as
+/// `shiibar-cc-hook` reads them: the four environment variables the daemon
+/// decides on. Each is present on the wire only when the variable is set to
+/// a non-empty value (an unset and an empty variable lead to the same
+/// decision — §4.1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookEnv {
+    #[serde(rename = "TERM_PROGRAM", skip_serializing_if = "Option::is_none", default)]
+    pub term_program: Option<String>,
+    /// Only consulted for Ghostty (§4.1).
+    #[serde(rename = "TERM_PROGRAM_VERSION", skip_serializing_if = "Option::is_none", default)]
+    pub term_program_version: Option<String>,
+    /// Shape `wNtNpN:UUID` (§7-1).
+    #[serde(rename = "ITERM_SESSION_ID", skip_serializing_if = "Option::is_none", default)]
+    pub iterm_session_id: Option<String>,
+    /// `sdk-cli` marks a non-interactive session (§8.67).
+    #[serde(rename = "CLAUDE_CODE_ENTRYPOINT", skip_serializing_if = "Option::is_none", default)]
+    pub claude_code_entrypoint: Option<String>,
 }
 
-/// Why `ReportPayload::validate` rejected a report.
-pub const TARGETLESS_REPORT_ERROR: &str = "report without target is only valid for SessionEnd";
+impl HookEnv {
+    /// The names of the variables a `HookEnv` carries, in wire order.
+    pub const VARIABLES: [&'static str; 4] = [
+        "TERM_PROGRAM",
+        "TERM_PROGRAM_VERSION",
+        "ITERM_SESSION_ID",
+        "CLAUDE_CODE_ENTRYPOINT",
+    ];
 
-impl ReportPayload {
-    /// Checks the one rule deserialization does not: only a `SessionEnd`
-    /// report may omit `target` (a closed terminal window leaves the process
-    /// without a controlling terminal when SessionEnd runs, so no target can
-    /// be derived; every other event is dropped by the hook in that case).
-    pub fn validate(&self) -> Result<(), &'static str> {
-        if self.target.is_none() && self.event != HookEvent::SessionEnd {
-            return Err(TARGETLESS_REPORT_ERROR);
+    /// Build from a variable lookup, keeping only set, non-empty values.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        let read = |name: &str| lookup(name).filter(|v| !v.is_empty());
+        Self {
+            term_program: read("TERM_PROGRAM"),
+            term_program_version: read("TERM_PROGRAM_VERSION"),
+            iterm_session_id: read("ITERM_SESSION_ID"),
+            claude_code_entrypoint: read("CLAUDE_CODE_ENTRYPOINT"),
         }
-        Ok(())
+    }
+}
+
+/// A hook's report (`{"cmd":"hook",...}`, §4.2), sent by `shiibar-cc-hook`.
+/// It carries only what the hook can collect inside its session; the daemon
+/// decides everything else (whether to do anything, the target, the
+/// extracted and truncated fields — §4.1). No response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HookRequest {
+    /// The hook event name (the hook's argument).
+    pub event: HookEvent,
+    /// The hook JSON from stdin, minus `tool_input` and `tool_response`
+    /// (§4.1: the daemon does not use them, and they can be large).
+    pub payload: serde_json::Value,
+    #[serde(default)]
+    pub env: HookEnv,
+    /// The ancestor walk's result (§4.1): the pid and tty of the first
+    /// ancestor with a controlling terminal. Both are omitted when the walk
+    /// found none, or did not run (a non-interactive session).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub tty: Option<String>,
+    /// When the hook ran (epoch seconds, the hook's clock). Display-only
+    /// (§3.6).
+    pub ts: i64,
+}
+
+impl HookRequest {
+    /// Top-level hook JSON fields the hook removes before sending (§4.1):
+    /// PostToolUse and similar events carry a tool's whole input and output
+    /// in them, the daemon does not use them, and a large payload could miss
+    /// the hook's 1-second send limit — losing a PostToolUse that would
+    /// release `waiting`.
+    pub const OMITTED_PAYLOAD_FIELDS: [&'static str; 2] = ["tool_input", "tool_response"];
+
+    /// Remove `OMITTED_PAYLOAD_FIELDS` from a hook JSON object (anything
+    /// else is left as it is).
+    pub fn omit_unused_payload_fields(payload: &mut serde_json::Value) {
+        if let Some(object) = payload.as_object_mut() {
+            for field in Self::OMITTED_PAYLOAD_FIELDS {
+                object.remove(field);
+            }
+        }
     }
 }
 
@@ -237,7 +263,7 @@ impl ReconcileStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
-    Report(ReportPayload),
+    Hook(HookRequest),
     List,
     Subscribe,
     Remove { target: String },
@@ -383,26 +409,102 @@ mod tests {
     use super::*;
 
     #[test]
-    fn request_report_round_trips_and_matches_wire_example() {
-        let line = r#"{"cmd":"report","event":"Notification","notification_type":"permission_prompt","message":"Bash: cargo test","target":"w0t0p0:D2DA6A1F","session_id":"s1","cwd":"/path","transcript_path":"t","ts":1751600000}"#;
+    fn hook_request_round_trips_and_matches_wire_example() {
+        // §4.2 wire example: env carries only the set variables, and the
+        // payload is the hook JSON as the hook read it.
+        let line = r#"{"cmd":"hook","event":"Stop","payload":{"cwd":"/path","hook_event_name":"Stop","session_id":"s1"},"env":{"TERM_PROGRAM":"iTerm.app","ITERM_SESSION_ID":"w0t0p0:D2DA6A1F"},"pid":48213,"tty":"/dev/ttys006","ts":1751600000}"#;
         let req: Request = serde_json::from_str(line).unwrap();
-        match req {
-            Request::Report(p) => {
-                assert_eq!(p.event, HookEvent::Notification);
-                assert_eq!(p.notification_type, Some(NotificationType::PermissionPrompt));
-                assert_eq!(p.message.as_deref(), Some("Bash: cargo test"));
-                assert_eq!(p.target.as_deref(), Some("w0t0p0:D2DA6A1F"));
+        let expected = Request::Hook(HookRequest {
+            event: HookEvent::Stop,
+            payload: serde_json::json!({"session_id": "s1", "cwd": "/path", "hook_event_name": "Stop"}),
+            env: HookEnv {
+                term_program: Some("iTerm.app".into()),
+                term_program_version: None,
+                iterm_session_id: Some("w0t0p0:D2DA6A1F".into()),
+                claude_code_entrypoint: None,
+            },
+            pid: Some(48213),
+            tty: Some("/dev/ttys006".into()),
+            ts: 1751600000,
+        });
+        assert_eq!(req, expected);
+        assert_eq!(serde_json::to_string(&expected).unwrap(), line);
+    }
+
+    #[test]
+    fn hook_request_without_a_walk_result_omits_pid_and_tty() {
+        let req = Request::Hook(HookRequest {
+            event: HookEvent::SessionEnd,
+            payload: serde_json::json!({"session_id": "s1"}),
+            env: HookEnv::default(),
+            pid: None,
+            tty: None,
+            ts: 7,
+        });
+        let s = serde_json::to_string(&req).unwrap();
+        assert_eq!(s, r#"{"cmd":"hook","event":"SessionEnd","payload":{"session_id":"s1"},"env":{},"ts":7}"#);
+        assert_eq!(serde_json::from_str::<Request>(&s).unwrap(), req);
+    }
+
+    #[test]
+    fn hook_request_without_env_reads_as_empty_env() {
+        let line = r#"{"cmd":"hook","event":"Stop","payload":{},"ts":1}"#;
+        let Request::Hook(h) = serde_json::from_str(line).unwrap() else { panic!("expected hook") };
+        assert_eq!(h.env, HookEnv::default());
+        assert_eq!((h.pid, h.tty), (None, None));
+    }
+
+    #[test]
+    fn hook_env_from_lookup_keeps_only_set_non_empty_values() {
+        let env = HookEnv::from_lookup(|name| match name {
+            "TERM_PROGRAM" => Some("ghostty".into()),
+            "TERM_PROGRAM_VERSION" => Some("1.4.0".into()),
+            "ITERM_SESSION_ID" => Some(String::new()),
+            _ => None,
+        });
+        assert_eq!(
+            env,
+            HookEnv {
+                term_program: Some("ghostty".into()),
+                term_program_version: Some("1.4.0".into()),
+                iterm_session_id: None,
+                claude_code_entrypoint: None,
             }
-            other => panic!("expected Report, got {other:?}"),
-        }
+        );
+        assert_eq!(
+            serde_json::to_string(&env).unwrap(),
+            r#"{"TERM_PROGRAM":"ghostty","TERM_PROGRAM_VERSION":"1.4.0"}"#
+        );
+    }
+
+    #[test]
+    fn omit_unused_payload_fields_removes_only_tool_input_and_tool_response() {
+        let mut payload = serde_json::json!({
+            "session_id": "s1",
+            "tool_name": "Bash",
+            "tool_input": {"command": "ls"},
+            "tool_response": {"stdout": "a\nb"}
+        });
+        HookRequest::omit_unused_payload_fields(&mut payload);
+        assert_eq!(payload, serde_json::json!({"session_id": "s1", "tool_name": "Bash"}));
+
+        let mut not_an_object = serde_json::json!([1, 2]);
+        HookRequest::omit_unused_payload_fields(&mut not_an_object);
+        assert_eq!(not_an_object, serde_json::json!([1, 2]));
+    }
+
+    #[test]
+    fn report_is_no_longer_a_request() {
+        // §4.2: `report` was replaced by `hook`; the daemon answers it like
+        // any unknown command.
+        let line = r#"{"cmd":"report","event":"Stop","target":"t","session_id":"s","cwd":"/c","ts":1}"#;
+        assert!(serde_json::from_str::<Request>(line).is_err());
     }
 
     #[test]
     fn unknown_notification_type_falls_back_to_unknown() {
-        let line = r#"{"cmd":"report","event":"Notification","target":"t","session_id":"s","cwd":"/c","ts":1,"notification_type":"some_future_type"}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Report(p) = req else { panic!("expected report") };
-        assert_eq!(p.notification_type, Some(NotificationType::Unknown));
+        let t: NotificationType = serde_json::from_str(r#""some_future_type""#).unwrap();
+        assert_eq!(t, NotificationType::Unknown);
     }
 
     #[test]
@@ -597,141 +699,6 @@ mod tests {
         assert_eq!(agent.created_at, 0);
         assert_eq!(agent.last_report_at, 0);
     }
-
-    #[test]
-    fn report_payload_carries_last_assistant_message_on_stop() {
-        let line = r#"{"cmd":"report","event":"Stop","target":"t","session_id":"s","cwd":"/c","ts":1,"background_tasks":[],"last_assistant_message":"Done. All 54 tests pass."}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Report(p) = req else { panic!("expected Report") };
-        assert_eq!(p.last_assistant_message.as_deref(), Some("Done. All 54 tests pass."));
-    }
-
-    #[test]
-    fn report_payload_without_last_assistant_message_field_still_deserializes() {
-        // Backward compat: an older `shiibar-cc report` build never sent
-        // this field at all.
-        let line = r#"{"cmd":"report","event":"Stop","target":"t","session_id":"s","cwd":"/c","ts":1}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Report(p) = req else { panic!("expected Report") };
-        assert_eq!(p.last_assistant_message, None);
-    }
-
-    #[test]
-    fn report_payload_round_trips_the_pid() {
-        // §4.2: every report carries the claude process's pid.
-        let line = r#"{"cmd":"report","event":"Stop","target":"process:48213","session_id":"s","cwd":"/c","ts":1,"pid":48213}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Report(p) = &req else { panic!("expected Report") };
-        assert_eq!(p.pid, Some(48213));
-        let s = serde_json::to_string(&req).unwrap();
-        assert!(s.contains(r#""pid":48213"#), "got {s}");
-        let back: Request = serde_json::from_str(&s).unwrap();
-        assert_eq!(back, req);
-    }
-
-    #[test]
-    fn report_payload_without_pid_deserializes_as_unknown_and_omits_it_on_the_wire() {
-        // §4.2: `pid` is optional; a report without it means "pid unknown".
-        let line = r#"{"cmd":"report","event":"Stop","target":"t","session_id":"s","cwd":"/c","ts":1}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Report(p) = &req else { panic!("expected Report") };
-        assert_eq!(p.pid, None);
-        let s = serde_json::to_string(&req).unwrap();
-        assert!(!s.contains("pid"), "got {s}");
-    }
-
-    #[test]
-    fn report_with_a_target_serializes_exactly_as_before() {
-        // Making `target` optional must not change the wire form of a report
-        // that has one: same key order, same fields, no `null`s.
-        let req = Request::Report(ReportPayload {
-            event: HookEvent::Stop,
-            target: Some("iterm2:D2DA6A1F".into()),
-            session_id: "s1".into(),
-            cwd: "/path".into(),
-            transcript_path: Some("t".into()),
-            ts: 1751600000,
-            source: None,
-            notification_type: None,
-            message: None,
-            prompt: None,
-            background_tasks: Some(vec![]),
-            last_assistant_message: Some("Done.".into()),
-            pid: Some(48213),
-        });
-        assert_eq!(
-            serde_json::to_string(&req).unwrap(),
-            r#"{"cmd":"report","event":"Stop","target":"iterm2:D2DA6A1F","session_id":"s1","cwd":"/path","transcript_path":"t","ts":1751600000,"background_tasks":[],"last_assistant_message":"Done.","pid":48213}"#
-        );
-    }
-
-    /// A SessionEnd whose hook found no controlling terminal (the terminal
-    /// window was closed): no target, no pid.
-    fn targetless_session_end() -> Request {
-        Request::Report(ReportPayload {
-            event: HookEvent::SessionEnd,
-            target: None,
-            session_id: "s1".into(),
-            cwd: "/path".into(),
-            transcript_path: Some("t".into()),
-            ts: 1751600000,
-            source: None,
-            notification_type: None,
-            message: None,
-            prompt: None,
-            background_tasks: None,
-            last_assistant_message: None,
-            pid: None,
-        })
-    }
-
-    #[test]
-    fn targetless_session_end_omits_target_and_pid_and_round_trips() {
-        let req = targetless_session_end();
-        let s = serde_json::to_string(&req).unwrap();
-        assert_eq!(
-            s,
-            r#"{"cmd":"report","event":"SessionEnd","session_id":"s1","cwd":"/path","transcript_path":"t","ts":1751600000}"#
-        );
-        let back: Request = serde_json::from_str(&s).unwrap();
-        assert_eq!(back, req);
-    }
-
-    #[test]
-    fn explicit_null_target_reads_as_absent() {
-        let line = r#"{"cmd":"report","event":"SessionEnd","target":null,"session_id":"s1","cwd":"/c","ts":1}"#;
-        let Request::Report(p) = serde_json::from_str(line).unwrap() else { panic!("expected Report") };
-        assert_eq!(p.target, None);
-    }
-
-    #[test]
-    fn validate_accepts_a_targetless_session_end_and_any_report_with_a_target() {
-        let Request::Report(p) = targetless_session_end() else { unreachable!() };
-        assert_eq!(p.validate(), Ok(()));
-        for event in ALL_EVENTS {
-            let with_target = ReportPayload { event, target: Some("process:1".into()), ..p.clone() };
-            assert_eq!(with_target.validate(), Ok(()), "{event:?}");
-        }
-    }
-
-    #[test]
-    fn validate_rejects_a_targetless_report_of_every_event_but_session_end() {
-        let Request::Report(p) = targetless_session_end() else { unreachable!() };
-        for event in ALL_EVENTS.into_iter().filter(|e| *e != HookEvent::SessionEnd) {
-            let r = ReportPayload { event, ..p.clone() };
-            assert_eq!(r.validate(), Err(TARGETLESS_REPORT_ERROR), "{event:?}");
-        }
-    }
-
-    const ALL_EVENTS: [HookEvent; 7] = [
-        HookEvent::SessionStart,
-        HookEvent::UserPromptSubmit,
-        HookEvent::PostToolUse,
-        HookEvent::PostToolUseFailure,
-        HookEvent::Notification,
-        HookEvent::Stop,
-        HookEvent::SessionEnd,
-    ];
 
     #[test]
     fn reconcile_request_is_the_bare_command() {

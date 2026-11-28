@@ -1,5 +1,5 @@
 //! `shiibar-cc doctor` (DESIGN.md §4.4): checks socket connectivity / hooks
-//! configuration / PATH / osascript TCC permission / the Space-switch-on-
+//! configuration / PATH (shiibar-cc-hook and shiibar-cc) / osascript TCC permission / the Space-switch-on-
 //! activate system setting, and reports on all of them (rather than
 //! stopping at the first failure — the whole point is "which of these is
 //! broken?"). Every check target (socket path, the `settings.json` path,
@@ -274,7 +274,25 @@ pub fn run_doctor_checks(
         )),
     }
 
-    if shiibar_cc_on_path(path_env).is_some() {
+    // The hook runs `shiibar-cc-hook`, so without it no hook reaches the
+    // daemon (fail). `shiibar-cc` is only for people and scripts; the hook
+    // does not use it (warn).
+    if executable_on_path(path_env, HOOK_EXECUTABLE).is_some() {
+        checks.push(CheckRecord::new(
+            "hook_path",
+            CheckStatus::Ok,
+            "shiibar-cc-hook is on PATH".to_string(),
+            None,
+        ));
+    } else {
+        checks.push(CheckRecord::new(
+            "hook_path",
+            CheckStatus::Fail,
+            "shiibar-cc-hook is not on PATH".to_string(),
+            Some("plugin/hooks/report.sh runs it; without it no hook reaches the daemon"),
+        ));
+    }
+    if executable_on_path(path_env, CLI_EXECUTABLE).is_some() {
         checks.push(CheckRecord::new(
             "path",
             CheckStatus::Ok,
@@ -286,7 +304,7 @@ pub fn run_doctor_checks(
             "path",
             CheckStatus::Warn,
             "shiibar-cc is not on PATH".to_string(),
-            Some("plugin/hooks/report.sh needs it"),
+            Some("only needed to run shiibar-cc from a shell; the hooks do not use it"),
         ));
     }
 
@@ -367,10 +385,15 @@ fn hooks_plugin_enabled(settings_path: &Path) -> std::io::Result<bool> {
         .unwrap_or(false))
 }
 
-fn shiibar_cc_on_path(path_env: Option<&OsStr>) -> Option<std::path::PathBuf> {
+/// The executable `plugin/hooks/report.sh` runs (§4.1).
+const HOOK_EXECUTABLE: &str = "shiibar-cc-hook";
+/// This CLI.
+const CLI_EXECUTABLE: &str = "shiibar-cc";
+
+fn executable_on_path(path_env: Option<&OsStr>, name: &str) -> Option<std::path::PathBuf> {
     let path_env = path_env?;
     std::env::split_paths(path_env)
-        .map(|dir| dir.join("shiibar-cc"))
+        .map(|dir| dir.join(name))
         .find(|p| p.is_file())
 }
 
@@ -508,15 +531,56 @@ mod tests {
     }
 
     #[test]
-    fn shiibar_cc_on_path_finds_an_executable_named_shiibar_cc() {
+    fn executable_on_path_finds_an_executable_by_name() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("shiibar-cc"), "#!/bin/sh\n").unwrap();
         let path_env = std::env::join_paths([dir.path()]).unwrap();
-        assert!(shiibar_cc_on_path(Some(&path_env)).is_some());
+        assert!(executable_on_path(Some(&path_env), CLI_EXECUTABLE).is_some());
+        assert!(executable_on_path(Some(&path_env), HOOK_EXECUTABLE).is_none());
 
         let other_dir = tempfile::tempdir().unwrap();
         let other_path_env = std::env::join_paths([other_dir.path()]).unwrap();
-        assert!(shiibar_cc_on_path(Some(&other_path_env)).is_none());
+        assert!(executable_on_path(Some(&other_path_env), CLI_EXECUTABLE).is_none());
+    }
+
+    /// The PATH checks' statuses for a PATH holding `names`.
+    fn path_checks(names: &[&str]) -> Vec<(&'static str, CheckStatus)> {
+        let dir = tempfile::tempdir().unwrap();
+        for name in names {
+            std::fs::write(dir.path().join(name), "#!/bin/sh\n").unwrap();
+        }
+        let path_env = std::env::join_paths([dir.path()]).unwrap();
+        let runner = FakeRunner {
+            output: out(true, "NOT_RUNNING\n", ""),
+        };
+        run_doctor_checks(
+            &dir.path().join("no-socket"),
+            &dir.path().join("settings.json"),
+            Some(&path_env),
+            &runner,
+            &spaces_on(),
+        )
+        .into_iter()
+        .filter(|c| c.id == "hook_path" || c.id == "path")
+        .map(|c| (c.id, c.status))
+        .collect()
+    }
+
+    #[test]
+    fn a_missing_shiibar_cc_hook_fails_and_a_missing_shiibar_cc_only_warns() {
+        // §4.4: the hook runs shiibar-cc-hook; shiibar-cc is not used by it.
+        assert_eq!(
+            path_checks(&["shiibar-cc-hook", "shiibar-cc"]),
+            vec![("hook_path", CheckStatus::Ok), ("path", CheckStatus::Ok)]
+        );
+        assert_eq!(
+            path_checks(&["shiibar-cc"]),
+            vec![("hook_path", CheckStatus::Fail), ("path", CheckStatus::Ok)]
+        );
+        assert_eq!(
+            path_checks(&["shiibar-cc-hook"]),
+            vec![("hook_path", CheckStatus::Ok), ("path", CheckStatus::Warn)]
+        );
     }
 
     #[test]
@@ -812,7 +876,16 @@ mod tests {
             .find(|c| c["id"] == "path")
             .expect("path check present");
         assert_eq!(path_check["status"], "warn");
-        assert_eq!(path_check["hint"], "plugin/hooks/report.sh needs it");
+        assert_eq!(
+            path_check["hint"],
+            "only needed to run shiibar-cc from a shell; the hooks do not use it"
+        );
+
+        let hook_path_check = array
+            .iter()
+            .find(|c| c["id"] == "hook_path")
+            .expect("hook_path check present");
+        assert_eq!(hook_path_check["status"], "fail");
     }
 
     #[test]

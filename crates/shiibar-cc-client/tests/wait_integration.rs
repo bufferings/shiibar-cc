@@ -9,26 +9,26 @@ mod support;
 
 use shiibar_cc_client::selector::Selector;
 use shiibar_cc_client::wait::{WaitOutcome, wait};
-use shiibar_cc_proto::{HookEvent, NotificationType, SessionStartSource, Status};
+use shiibar_cc_proto::{HookEvent, Status};
 use std::time::Duration;
-use support::{TestDaemon, report_payload};
+use support::{TestDaemon, iterm_hook_request};
 
 #[test]
 fn matches_immediately_when_already_in_the_wanted_status() {
     let daemon = TestDaemon::start();
 
-    let mut payload = report_payload(HookEvent::Notification, "target-1", "/proj/a", 1);
-    payload.notification_type = Some(NotificationType::PermissionPrompt);
-    payload.message = Some("Bash: rm -rf /".to_string());
-    daemon.report(payload); // unregistered + Notification(permission_prompt) => registered waiting
+    let mut payload = iterm_hook_request(HookEvent::Notification, "target-1", "/proj/a", 1);
+    payload.payload["notification_type"] = serde_json::json!("permission_prompt");
+    payload.payload["message"] = serde_json::json!("Bash: rm -rf /");
+    daemon.hook(payload); // unregistered + Notification(permission_prompt) => registered waiting
 
-    // Give the fire-and-forget report a moment to be processed before we
-    // open the subscribe connection (otherwise the snapshot could beat it —
-    // not a synchronization requirement, just avoids test flakiness since
-    // report has no response to await).
+    // Give the hook request a moment to be processed before we open the
+    // subscribe connection (otherwise the snapshot could beat it — not a
+    // synchronization requirement, just avoids test flakiness since a hook
+    // request has no response to await).
     std::thread::sleep(Duration::from_millis(50));
 
-    let selector = Selector::parse("target-1", "/irrelevant");
+    let selector = Selector::parse("iterm2:target-1", "/irrelevant");
     let outcome = wait(
         &daemon.sock_path,
         &selector,
@@ -38,7 +38,7 @@ fn matches_immediately_when_already_in_the_wanted_status() {
     .unwrap();
     match outcome {
         WaitOutcome::Matched(agent) => {
-            assert_eq!(agent.target, "target-1");
+            assert_eq!(agent.target, "iterm2:target-1");
             assert_eq!(agent.status, Status::Waiting);
         }
         other => panic!("expected Matched, got {other:?}"),
@@ -52,7 +52,7 @@ fn matches_after_the_agent_appears_and_reaches_the_wanted_status() {
     let daemon = TestDaemon::start();
     // Nothing registered yet: `wait` must resolve dynamically once the
     // target shows up in a status_changed event, not just the snapshot.
-    let selector = Selector::parse("target-2", "/irrelevant");
+    let selector = Selector::parse("iterm2:target-2", "/irrelevant");
 
     let wait_thread = std::thread::spawn({
         let sock_path = daemon.sock_path.clone();
@@ -70,14 +70,14 @@ fn matches_after_the_agent_appears_and_reaches_the_wanted_status() {
     // snapshot before the agent appears.
     std::thread::sleep(Duration::from_millis(100));
 
-    let mut payload = report_payload(HookEvent::Notification, "target-2", "/proj/b", 1);
-    payload.notification_type = Some(NotificationType::AgentNeedsInput);
-    payload.message = Some("needs input".to_string());
-    daemon.report(payload);
+    let mut payload = iterm_hook_request(HookEvent::Notification, "target-2", "/proj/b", 1);
+    payload.payload["notification_type"] = serde_json::json!("agent_needs_input");
+    payload.payload["message"] = serde_json::json!("needs input");
+    daemon.hook(payload);
 
     let outcome = wait_thread.join().unwrap().unwrap();
     match outcome {
-        WaitOutcome::Matched(agent) => assert_eq!(agent.target, "target-2"),
+        WaitOutcome::Matched(agent) => assert_eq!(agent.target, "iterm2:target-2"),
         other => panic!("expected Matched, got {other:?}"),
     }
 
@@ -87,7 +87,7 @@ fn matches_after_the_agent_appears_and_reaches_the_wanted_status() {
 #[test]
 fn times_out_when_the_status_never_arrives() {
     let daemon = TestDaemon::start();
-    let selector = Selector::parse("target-3", "/irrelevant");
+    let selector = Selector::parse("iterm2:target-3", "/irrelevant");
 
     let outcome = wait(
         &daemon.sock_path,
@@ -105,15 +105,15 @@ fn times_out_when_the_status_never_arrives() {
 fn returns_removed_when_the_tracked_agent_is_removed_while_waiting() {
     let daemon = TestDaemon::start();
 
-    let mut payload = report_payload(HookEvent::SessionStart, "target-4", "/proj/d", 1);
-    payload.source = Some(SessionStartSource::Startup);
-    daemon.report(payload); // registers idle
+    let mut payload = iterm_hook_request(HookEvent::SessionStart, "target-4", "/proj/d", 1);
+    payload.payload["source"] = serde_json::json!("startup");
+    daemon.hook(payload); // registers idle
     std::thread::sleep(Duration::from_millis(50));
 
     // Wait for a status the entry never reaches (it stays idle until
     // removed), so the removal — not an immediate match — is what resolves
     // this `wait`.
-    let selector = Selector::parse("target-4", "/irrelevant");
+    let selector = Selector::parse("iterm2:target-4", "/irrelevant");
     let wait_thread = std::thread::spawn({
         let sock_path = daemon.sock_path.clone();
         move || {
@@ -127,7 +127,7 @@ fn returns_removed_when_the_tracked_agent_is_removed_while_waiting() {
     });
 
     std::thread::sleep(Duration::from_millis(100));
-    daemon.remove("target-4");
+    daemon.remove("iterm2:target-4");
 
     let outcome = wait_thread.join().unwrap().unwrap();
     assert_eq!(outcome, WaitOutcome::Removed);

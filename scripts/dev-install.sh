@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # shiibar-cc install (M2 binaries+hooks, extended in M4 with .app bundling,
 # M6 hooks distribution moved to a Claude Code plugin):
-# build the menu bar app + shiibar-ccd/shiibar-cc in release mode, bundle
-# them into "Shiibar CC.app" (Contents/Helpers/), ad-hoc sign with a stable
-# local identity, symlink ~/.local/bin/shiibar-cc to the bundled binary,
+# build the menu bar app + shiibar-ccd/shiibar-cc/shiibar-cc-hook in release
+# mode, bundle them into "Shiibar CC.app" (Contents/Helpers/), sign with a
+# stable local identity, symlink ~/.local/bin/shiibar-cc, shiibar-ccd and
+# shiibar-cc-hook (the executable the hooks plugin runs) to the bundled
+# binaries,
 # register the app as a Login Item (by launching it once — the app
 # auto-registers via SMAppService on first launch only and never
 # re-registers after a user turns it off, DESIGN.md §4.5), and print
@@ -34,8 +36,8 @@ source "$ROOT/scripts/lib/bundle.sh"
 # shellcheck source=scripts/lib/app-lifecycle.sh
 source "$ROOT/scripts/lib/app-lifecycle.sh"
 
-echo "==> Building shiibar-ccd / shiibar-cc (release)..."
-(cd "$ROOT" && cargo build --release -p shiibar-ccd -p shiibar-cc)
+echo "==> Building shiibar-ccd / shiibar-cc / shiibar-cc-hook (release)..."
+(cd "$ROOT" && cargo build --release -p shiibar-ccd -p shiibar-cc -p shiibar-cc-hook)
 
 echo "==> Building the menu bar app (release)..."
 (cd "$ROOT/app" && swift build -c release)
@@ -62,6 +64,7 @@ assemble_app_bundle \
   "$APP_BIN_DIR/ShiibarCcApp" \
   "$ROOT/target/release/shiibar-ccd" \
   "$ROOT/target/release/shiibar-cc" \
+  "$ROOT/target/release/shiibar-cc-hook" \
   "$SHORT_VERSION" \
   "$BUILD_STAMP"
 
@@ -110,17 +113,19 @@ else
   exit 1
 fi
 
-echo "==> Pointing $BIN_DIR/shiibar-cc / shiibar-ccd at the bundled binaries"
+echo "==> Pointing $BIN_DIR/shiibar-cc / shiibar-ccd / shiibar-cc-hook at the bundled binaries"
 mkdir -p "$BIN_DIR"
-rm -f "$BIN_DIR/shiibar-cc" "$BIN_DIR/shiibar-ccd"
+rm -f "$BIN_DIR/shiibar-cc" "$BIN_DIR/shiibar-ccd" "$BIN_DIR/shiibar-cc-hook"
 ln -s "$APP_PATH/Contents/Helpers/shiibar-cc" "$BIN_DIR/shiibar-cc"
 ln -s "$APP_PATH/Contents/Helpers/shiibar-ccd" "$BIN_DIR/shiibar-ccd"
+ln -s "$APP_PATH/Contents/Helpers/shiibar-cc-hook" "$BIN_DIR/shiibar-cc-hook"
 
 echo
 echo "Installed:"
 echo "  $APP_PATH"
 echo "  $BIN_DIR/shiibar-cc -> $APP_PATH/Contents/Helpers/shiibar-cc"
 echo "  $BIN_DIR/shiibar-ccd -> $APP_PATH/Contents/Helpers/shiibar-ccd"
+echo "  $BIN_DIR/shiibar-cc-hook -> $APP_PATH/Contents/Helpers/shiibar-cc-hook"
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;

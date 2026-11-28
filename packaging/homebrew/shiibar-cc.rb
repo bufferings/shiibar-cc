@@ -27,6 +27,7 @@ cask "shiibar-cc" do
   app "Shiibar CC.app"
   binary "#{appdir}/Shiibar CC.app/Contents/Helpers/shiibar-cc"
   binary "#{appdir}/Shiibar CC.app/Contents/Helpers/shiibar-ccd"
+  binary "#{appdir}/Shiibar CC.app/Contents/Helpers/shiibar-cc-hook"
 
   # `postflight_steps`, not `postflight`: Homebrew 7 deprecated the plain
   # Ruby `*flight` blocks in favour of declarative `*_steps` blocks

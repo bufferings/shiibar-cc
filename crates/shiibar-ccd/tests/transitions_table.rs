@@ -15,7 +15,8 @@
 
 use shiibar_ccd::state::AgentEntry;
 use shiibar_ccd::transitions::{Outcome, apply_report, apply_seen};
-use shiibar_cc_proto::{HookEvent, NotificationType, ReportPayload, SessionStartSource, Status};
+use shiibar_ccd::report::ReportPayload;
+use shiibar_cc_proto::{HookEvent, NotificationType, SessionStartSource, Status};
 
 const NOW: i64 = 1_000_000;
 

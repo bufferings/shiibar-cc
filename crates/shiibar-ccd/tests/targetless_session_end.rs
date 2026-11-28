@@ -1,10 +1,12 @@
-//! A SessionEnd report without a target (DESIGN.md §4.1/§4.2): closing a
-//! terminal window detaches the `claude` process from its terminal before
-//! its SessionEnd hook runs, so the hook can derive neither a target nor a
-//! pid and sends the SessionEnd with only its `session_id`. The daemon
-//! removes every entry with that `session_id`, whatever its target kind, as
-//! an ordinary SessionEnd would. A targetless report of any other event is
-//! invalid and changes nothing.
+//! A SessionEnd without a target (DESIGN.md §3.6/§4.1): closing a terminal
+//! window detaches the `claude` process from its terminal before its
+//! SessionEnd hook runs, so the hook's ancestor walk finds no controlling
+//! process and the `hook` request carries no pid and no tty. The daemon
+//! applies such a SessionEnd without a target: it removes every entry with
+//! that `session_id`, whatever its target kind, as an ordinary SessionEnd
+//! would. A `hook` request of any other event without a walk result does
+//! nothing (a session with no terminal is not tracked), but still counts in
+//! the daemon's `last_report_at`.
 //!
 //! Most cases drive a `Core` directly (temp state dir, fake clock, the
 //! broadcast channel read back); the last ones go through a real socket to
@@ -13,9 +15,10 @@
 mod support;
 
 use shiibar_cc_proto::{
-    ErrorResponse, HookEvent, InfoResponse, ReconcileSession, RemovalReason, ReportPayload,
-    Request, SessionStartSource, Status, SubscribeEvent, TARGETLESS_REPORT_ERROR,
+    HookEnv, HookEvent, HookRequest, InfoResponse, ReconcileSession, RemovalReason, Request,
+    SessionStartSource, Status, SubscribeEvent,
 };
+use shiibar_ccd::report::ReportPayload;
 use shiibar_ccd::clock::FakeClock;
 use shiibar_ccd::core::{BroadcastEvent, Core, BROADCAST_CAPACITY};
 use shiibar_ccd::logging::{Level, Logger};
@@ -101,7 +104,8 @@ fn report(event: HookEvent, target: Option<&str>, session_id: &str, pid: Option<
     }
 }
 
-/// The SessionEnd a hook sends after its terminal window was closed.
+/// The SessionEnd report the daemon builds from the hook request a hook
+/// sends after its terminal window was closed.
 fn targetless_session_end(session_id: &str) -> ReportPayload {
     report(HookEvent::SessionEnd, None, session_id, None)
 }
@@ -265,27 +269,58 @@ const EVENTS_OTHER_THAN_SESSION_END: [HookEvent; 6] = [
     HookEvent::Stop,
 ];
 
+/// A hook request without the ancestor walk's pid and tty, in an iTerm2
+/// environment (which must not be used to invent a target).
+fn hook_without_walk(event: HookEvent, session_id: &str) -> HookRequest {
+    HookRequest {
+        event,
+        payload: serde_json::json!({
+            "session_id": session_id,
+            "cwd": format!("/proj/{session_id}"),
+            "prompt": "p",
+            "background_tasks": []
+        }),
+        env: HookEnv {
+            term_program: Some("iTerm.app".into()),
+            iterm_session_id: Some("w0t0p0:A".into()),
+            ..HookEnv::default()
+        },
+        pid: None,
+        tty: None,
+        ts: 1,
+    }
+}
+
 #[test]
-fn a_targetless_report_of_another_event_changes_nothing() {
+fn a_hook_without_a_walk_result_applies_session_end_by_session_id() {
+    let mut h = Harness::new();
+    h.register("iterm2:A", "s1", Some(10));
+    h.clock.advance(5);
+    h.core.handle_hook(hook_without_walk(HookEvent::SessionEnd, "s1"));
+    assert!(h.core.agents.is_empty());
+    assert_eq!(h.events(), vec![session_end_removal("iterm2:A")]);
+    assert_eq!(h.core.handle_info().last_report_at, Some(START + 5));
+}
+
+#[test]
+fn a_hook_without_a_walk_result_of_another_event_changes_nothing_but_counts_as_received() {
+    // §4.1/§8.66: a session with no terminal is not tracked. The daemon's
+    // `last_report_at` still records that a hook arrived (§4.4).
     for event in EVENTS_OTHER_THAN_SESSION_END {
         let mut h = Harness::new();
         h.register("iterm2:A", "s1", Some(10));
         let before = h.core.agents.clone();
-        let info_before = h.core.handle_info().last_report_at;
         let _ = std::fs::remove_file(h.state_json());
         h.clock.advance(5);
 
         // Same session_id as the entry, and another one that matches nothing.
         for session_id in ["s1", "s-new"] {
-            let mut r = report(event, None, session_id, None);
-            r.prompt = Some("p".into());
-            r.background_tasks = Some(vec![]);
-            h.core.handle_report(r);
+            h.core.handle_hook(hook_without_walk(event, session_id));
         }
         assert_eq!(h.core.agents, before, "{event:?}: no entry created or changed");
         assert!(h.events().is_empty(), "{event:?}: nothing broadcast");
         assert!(!h.state_json().exists(), "{event:?}: nothing persisted");
-        assert_eq!(h.core.handle_info().last_report_at, info_before, "{event:?}: not counted as a report");
+        assert_eq!(h.core.handle_info().last_report_at, Some(START + 5), "{event:?}: counted as received");
     }
 }
 
@@ -334,13 +369,26 @@ async fn targetless_session_end_over_the_socket_gets_no_response_and_broadcasts_
     let mut sub = daemon.subscribe().await;
     assert!(matches!(sub.next_event().await, SubscribeEvent::Snapshot { .. }));
 
-    let mut start = report(HookEvent::SessionStart, Some("ghostty:/dev/ttys005"), "s1", Some(48213));
-    start.source = Some(SessionStartSource::Startup);
-    daemon.report(start).await;
-    assert!(matches!(sub.next_event().await, SubscribeEvent::StatusChanged { .. }));
+    let start = HookRequest {
+        event: HookEvent::SessionStart,
+        payload: serde_json::json!({"session_id": "s1", "cwd": "/proj/s1", "source": "startup"}),
+        env: HookEnv {
+            term_program: Some("ghostty".into()),
+            term_program_version: Some("1.4.0".into()),
+            ..HookEnv::default()
+        },
+        pid: Some(48213),
+        tty: Some("/dev/ttys005".into()),
+        ts: 1,
+    };
+    daemon.hook(start).await;
+    match sub.next_event().await {
+        SubscribeEvent::StatusChanged { agent } => assert_eq!(agent.target, "ghostty:/dev/ttys005"),
+        other => panic!("expected status_changed, got {other:?}"),
+    }
 
-    let line = r#"{"cmd":"report","event":"SessionEnd","session_id":"s1","cwd":"/proj/s1","ts":1}"#;
-    assert_eq!(send_raw(&daemon, line).await, "", "a report is fire-and-forget");
+    let line = r#"{"cmd":"hook","event":"SessionEnd","payload":{"session_id":"s1","cwd":"/proj/s1"},"env":{"TERM_PROGRAM":"ghostty","TERM_PROGRAM_VERSION":"1.4.0"},"ts":1}"#;
+    assert_eq!(send_raw(&daemon, line).await, "", "a hook request gets no response");
     assert_eq!(
         sub.next_event().await,
         SubscribeEvent::AgentRemoved {
@@ -353,20 +401,15 @@ async fn targetless_session_end_over_the_socket_gets_no_response_and_broadcasts_
 }
 
 #[tokio::test]
-async fn targetless_report_of_another_event_over_the_socket_is_rejected_as_an_invalid_request() {
+async fn a_hook_without_a_walk_result_of_another_event_over_the_socket_gets_no_response_and_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let daemon = TestDaemon::start(dir.path(), Arc::new(FakeClock::new(START))).await;
     for event in EVENTS_OTHER_THAN_SESSION_END {
-        let line = serde_json::to_string(&Request::Report(report(event, None, "s1", None))).unwrap();
-        let resp: ErrorResponse = serde_json::from_str(&send_raw(&daemon, &line).await).unwrap();
-        assert_eq!(
-            resp,
-            ErrorResponse::new(format!("invalid request: {TARGETLESS_REPORT_ERROR}")),
-            "{event:?}"
-        );
+        let line = serde_json::to_string(&Request::Hook(hook_without_walk(event, "s1"))).unwrap();
+        assert_eq!(send_raw(&daemon, &line).await, "", "{event:?}: no response");
     }
     let info: InfoResponse = daemon.request(&Request::Info).await.unwrap();
-    assert_eq!(info.last_report_at, None, "an invalid report is not counted");
+    assert_eq!(info.last_report_at, Some(START), "the hook requests are counted as received");
     assert!(daemon.core.lock().unwrap().agents.is_empty(), "no entry created");
     daemon.shutdown_and_join().await;
 }

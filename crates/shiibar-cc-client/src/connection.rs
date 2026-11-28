@@ -1,5 +1,5 @@
-//! Socket connection helpers: state dir / socket path resolution (mirrors
-//! the M1 rule used by `shiibar-cc report`) and a blocking one-shot
+//! Socket connection helpers: state dir / socket path resolution (the same
+//! rule as the daemon and `shiibar-cc-hook`) and a blocking one-shot
 //! request/response round trip over the Unix socket, plus a `subscribe`
 //! stream reader with an optional per-call deadline (used by `wait`).
 //!
@@ -44,7 +44,7 @@ impl std::fmt::Display for ClientError {
 impl std::error::Error for ClientError {}
 
 /// Resolve the state directory root: `SHIIBAR_CC_STATE_DIR` if set, else
-/// `~/.local/state/shiibar-cc` (same rule as M1's `shiibar-cc report` and
+/// `~/.local/state/shiibar-cc` (same rule as `shiibar-cc-hook` and
 /// shiibar-ccd's `StateDir::from_env`, DESIGN.md §2/§9).
 pub fn resolve_state_dir() -> PathBuf {
     match std::env::var_os("SHIIBAR_CC_STATE_DIR") {
@@ -67,8 +67,8 @@ pub fn connect(socket_path: &Path) -> Result<UnixStream, ClientError> {
     UnixStream::connect(socket_path).map_err(ClientError::Connect)
 }
 
-/// One request, one response line, decoded as `T`. Not for `report`
-/// (fire-and-forget, no response) or `subscribe` (streaming) — see
+/// One request, one response line, decoded as `T`. Not for `hook`
+/// (no response) or `subscribe` (streaming) — see
 /// `Subscription` for the latter.
 pub fn request<T: DeserializeOwned>(socket_path: &Path, req: &Request) -> Result<T, ClientError> {
     let line = request_raw(socket_path, req)?;

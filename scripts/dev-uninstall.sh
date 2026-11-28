@@ -50,7 +50,7 @@ else
   echo "no $APP_PATH found — skipping app/Login Item removal"
 fi
 
-for f in shiibar-ccd shiibar-cc; do
+for f in shiibar-ccd shiibar-cc shiibar-cc-hook; do
   path="$BIN_DIR/$f"
   if [ -e "$path" ] || [ -L "$path" ]; then
     rm -f "$path"

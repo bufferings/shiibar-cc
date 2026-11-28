@@ -1,0 +1,16 @@
+[package]
+name = "shiibar-cc-hook"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The hook-only executable (DESIGN.md §4.1). Kept to the minimum: no tokio,
+# no client crate. libc is for the ancestor walk's proc_pidinfo(2) and
+# devname(3); it is already in the tree.
+[dependencies]
+shiibar-cc-proto = { path = "../shiibar-cc-proto" }
+serde_json = { workspace = true }
+libc = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

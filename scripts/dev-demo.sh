@@ -43,9 +43,10 @@
 # and daemon parts against a daemon started by hand on the demo state dir
 # with the stub `claude` first on PATH
 # (`PATH=<root>/bin:$PATH SHIIBAR_CC_STATE_DIR=<root>/state shiibar-ccd --foreground`).
-# SHIIBAR_CC_DEMO_CLI overrides the shiibar-cc binary used for the reports
-# (default: the copy's bundled one, else the installed app's, else
-# shiibar-cc on PATH).
+# SHIIBAR_CC_DEMO_HOOK overrides the shiibar-cc-hook binary used for the
+# hook reports, and SHIIBAR_CC_DEMO_CLI the shiibar-cc binary used for
+# `seen` and `remove` (default for each: the copy's bundled one, else the
+# installed app's, else the one on PATH).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -122,21 +123,32 @@ require_root() {
   printf '%s\n' "$root"
 }
 
-# Sets CLI to the shiibar-cc binary for the reports. Called as a plain
-# statement (not in a command substitution) so a missing binary stops the
-# script.
-CLI=""
-resolve_cli() {
-  if [ -n "${SHIIBAR_CC_DEMO_CLI:-}" ]; then
-    CLI="$SHIIBAR_CC_DEMO_CLI"
-  elif [ -x "$DEMO_APP/Contents/Helpers/shiibar-cc" ]; then
-    CLI="$DEMO_APP/Contents/Helpers/shiibar-cc"
-  elif [ -x "$APP_PATH/Contents/Helpers/shiibar-cc" ]; then
-    CLI="$APP_PATH/Contents/Helpers/shiibar-cc"
+# Prints the path of the bundled helper <name>: the override when set, else
+# the copy's, else the installed app's, else the one on PATH (empty when
+# none is found).
+find_helper() { # find_helper <name> <override>
+  local name="$1" override="$2"
+  if [ -n "$override" ]; then
+    printf '%s\n' "$override"
+  elif [ -x "$DEMO_APP/Contents/Helpers/$name" ]; then
+    printf '%s\n' "$DEMO_APP/Contents/Helpers/$name"
+  elif [ -x "$APP_PATH/Contents/Helpers/$name" ]; then
+    printf '%s\n' "$APP_PATH/Contents/Helpers/$name"
   else
-    CLI="$(command -v shiibar-cc || true)"
+    command -v "$name" || true
   fi
+}
+
+# Sets CLI to the shiibar-cc binary (seen, remove) and HOOK to the
+# shiibar-cc-hook binary (the hook reports). Called as a plain statement
+# (not in a command substitution) so a missing binary stops the script.
+CLI=""
+HOOK=""
+resolve_cli() {
+  CLI="$(find_helper shiibar-cc "${SHIIBAR_CC_DEMO_CLI:-}")"
   [ -n "$CLI" ] || die "shiibar-cc not found (install the app or set SHIIBAR_CC_DEMO_CLI)"
+  HOOK="$(find_helper shiibar-cc-hook "${SHIIBAR_CC_DEMO_HOOK:-}")"
+  [ -n "$HOOK" ] || die "shiibar-cc-hook not found (install the app or set SHIIBAR_CC_DEMO_HOOK)"
 }
 
 # Runs shiibar-cc against the demo daemon only (after resolve_cli).
@@ -198,7 +210,7 @@ start_placeholder() { # start_placeholder <root> <name> <slot> <session_id> <end
   TERM_PROGRAM="iTerm.app" ITERM_SESSION_ID="$slot:$(iterm_uuid "$sid")" \
     HOME="$root/home" SHIIBAR_CC_STATE_DIR="$root/state" \
     python3 "$HELPER" placeholder --root "$root" --name "$name" \
-    --cli "$CLI" --session "$sid" --end "$end" \
+    --hook "$HOOK" --session "$sid" --end "$end" \
     </dev/null >>"$root/run/$name.log" 2>&1
   # (The placeholder outlives this script; without the redirects it would
   # hold this script's stdout open, and `dev-demo.sh stage | ...` would hang.)

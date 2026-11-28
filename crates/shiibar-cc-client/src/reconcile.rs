@@ -13,7 +13,7 @@ use crate::terminal::{
     parse_ps_tty_output,
 };
 use crate::{apple_terminal, ghostty, iterm2};
-use shiibar_cc_proto::extract::{is_non_interactive_entrypoint, process_target_for_pid};
+use shiibar_cc_proto::session::{is_non_interactive_entrypoint, process_target_for_pid};
 use shiibar_cc_proto::{ReconcileSession, Status};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

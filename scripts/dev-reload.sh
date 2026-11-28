@@ -29,8 +29,8 @@ source "$ROOT/scripts/lib/bundle.sh"
 # shellcheck source=scripts/lib/app-lifecycle.sh
 source "$ROOT/scripts/lib/app-lifecycle.sh"
 
-echo "==> Building shiibar-ccd / shiibar-cc (debug)..."
-(cd "$ROOT" && cargo build -p shiibar-ccd -p shiibar-cc)
+echo "==> Building shiibar-ccd / shiibar-cc / shiibar-cc-hook (debug)..."
+(cd "$ROOT" && cargo build -p shiibar-ccd -p shiibar-cc -p shiibar-cc-hook)
 
 echo "==> Building the menu bar app (debug)..."
 (cd "$ROOT/app" && swift build)
@@ -40,6 +40,7 @@ echo
 echo "Built:"
 echo "  $ROOT/target/debug/shiibar-ccd"
 echo "  $ROOT/target/debug/shiibar-cc"
+echo "  $ROOT/target/debug/shiibar-cc-hook"
 echo "  $APP_BIN_DIR/ShiibarCcApp"
 
 if [ -d "$APP_PATH" ]; then
@@ -54,6 +55,7 @@ if [ -d "$APP_PATH" ]; then
   install -m 755 "$APP_BIN_DIR/ShiibarCcApp" "$APP_PATH/Contents/MacOS/ShiibarCcApp"
   install -m 755 "$ROOT/target/debug/shiibar-ccd" "$APP_PATH/Contents/Helpers/shiibar-ccd"
   install -m 755 "$ROOT/target/debug/shiibar-cc" "$APP_PATH/Contents/Helpers/shiibar-cc"
+  install -m 755 "$ROOT/target/debug/shiibar-cc-hook" "$APP_PATH/Contents/Helpers/shiibar-cc-hook"
 
   # Re-sign with the stable local identity looked up from the keychain by
   # common name (scripts/lib/signing.sh — same lookup scripts/dev-install.sh

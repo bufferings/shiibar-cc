@@ -50,7 +50,7 @@ use crate::terminal::{
     bad_output, build_resume_shell_command, escape_as_string_literal, is_permission_denied,
     normalize_tty, parse_ps_tty_output,
 };
-use shiibar_cc_proto::extract::{GHOSTTY_MIN_VERSION, parse_version_triple};
+use shiibar_cc_proto::session::{GHOSTTY_MIN_VERSION, parse_version_triple};
 
 /// The target prefix for Ghostty sessions (§2), with the trailing `:`.
 /// The target prefix this module owns, without the `:` (§2): reported by

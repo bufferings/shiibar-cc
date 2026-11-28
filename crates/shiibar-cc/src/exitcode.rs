@@ -1,5 +1,4 @@
-//! Exit codes shared by every subcommand except `report` (DESIGN.md §4.4:
-//! `report` always exits 0, hooks must never see a "failure").
+//! Exit codes shared by every subcommand (DESIGN.md §4.4).
 
 /// Success.
 pub const OK: i32 = 0;

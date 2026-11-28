@@ -8,8 +8,8 @@ the `elicitation_dialog` / `elicitation_response` notifications and a
 the 2026-07-16 pair was captured inside a macOS Terminal.app tab for the
 Terminal.app support work). The daemon's
 integration tests (`crates/shiibar-ccd/tests/fixtures_replay.rs` and
-friends) replay these through the same extraction pipeline the real
-`shiibar-cc report` uses.
+friends) replay these as `hook` requests, the way `shiibar-cc-hook` sends
+them, through the daemon's extraction.
 
 Sanitization applied to every captured file (CLAUDE.md rules — fixtures
 must be portable and English-only); everything not listed here is

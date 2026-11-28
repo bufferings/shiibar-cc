@@ -130,13 +130,13 @@ impl TestDaemon {
         resp
     }
 
-    /// Send a raw `report` request directly to the socket (fire-and-forget,
-    /// bypassing `shiibar-cc report`'s hook-JSON parsing — this harness
-    /// just needs to put the daemon into a known state).
-    pub fn report(&self, payload: shiibar_cc_proto::ReportPayload) {
-        let mut stream = UnixStream::connect(&self.sock_path).expect("connect for report");
-        let line = codec::encode_line(&Request::Report(payload)).expect("encode report");
-        stream.write_all(line.as_bytes()).expect("write report");
+    /// Send a `hook` request directly to the socket (no response), as
+    /// `shiibar-cc-hook` does — this harness just needs to put the daemon
+    /// into a known state.
+    pub fn hook(&self, request: shiibar_cc_proto::HookRequest) {
+        let mut stream = UnixStream::connect(&self.sock_path).expect("connect for hook");
+        let line = codec::encode_line(&Request::Hook(request)).expect("encode hook");
+        stream.write_all(line.as_bytes()).expect("write hook");
     }
 
     pub fn remove(&self, target: &str) {
@@ -166,26 +166,52 @@ impl Drop for TestDaemon {
     }
 }
 
-pub fn report_payload(
+/// The tty the hook requests below report for the session's `claude`
+/// process (any absolute tty path works: the daemon only uses it as the
+/// `apple-terminal:` / `ghostty:` key, §2).
+const HOOK_TTY: &str = "/dev/ttys900";
+
+/// A `hook` request (§4.2) from a session running directly in iTerm2 with
+/// `$ITERM_SESSION_ID` `w0t0p0:<name>`: the daemon registers it as
+/// `iterm2:<name>` (§4.1). Each name gets its own pid, so sessions with
+/// different names are never merged by pid (§3.6).
+pub fn iterm_hook_request(
     event: shiibar_cc_proto::HookEvent,
-    target: &str,
+    name: &str,
     cwd: &str,
     ts: i64,
-) -> shiibar_cc_proto::ReportPayload {
-    shiibar_cc_proto::ReportPayload {
+) -> shiibar_cc_proto::HookRequest {
+    let pid = 10_000 + name.bytes().map(u32::from).sum::<u32>();
+    shiibar_cc_proto::HookRequest {
         event,
-        target: Some(target.to_string()),
-        session_id: "sess-1".to_string(),
-        cwd: cwd.to_string(),
-        transcript_path: None,
+        payload: serde_json::json!({"session_id": "sess-1", "cwd": cwd}),
+        env: shiibar_cc_proto::HookEnv {
+            term_program: Some("iTerm.app".to_string()),
+            iterm_session_id: Some(format!("w0t0p0:{name}")),
+            ..Default::default()
+        },
+        pid: Some(pid),
+        tty: Some(HOOK_TTY.to_string()),
         ts,
-        source: None,
-        notification_type: None,
-        message: None,
-        prompt: None,
-        background_tasks: None,
-        last_assistant_message: None,
-        pid: None,
+    }
+}
+
+/// A `hook` request from a session in a terminal Shiibar CC can't drive,
+/// run by the `claude` process `pid`: the daemon registers it as
+/// `process:<pid>` (§4.1).
+pub fn process_hook_request(
+    event: shiibar_cc_proto::HookEvent,
+    pid: u32,
+    cwd: &str,
+    ts: i64,
+) -> shiibar_cc_proto::HookRequest {
+    shiibar_cc_proto::HookRequest {
+        event,
+        payload: serde_json::json!({"session_id": "sess-1", "cwd": cwd}),
+        env: shiibar_cc_proto::HookEnv::default(),
+        pid: Some(pid),
+        tty: Some(HOOK_TTY.to_string()),
+        ts,
     }
 }
 

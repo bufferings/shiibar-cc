@@ -9,7 +9,8 @@
 //! wall-clock time to make it fire would add complexity for no additional
 //! coverage of the behavior this test cares about.
 
-use shiibar_cc_proto::{HookEvent, RemovalReason, ReportPayload, Status};
+use shiibar_ccd::report::ReportPayload;
+use shiibar_cc_proto::{HookEvent, RemovalReason, Status};
 use shiibar_ccd::clock::FakeClock;
 use shiibar_ccd::core::{BroadcastEvent, Core, BROADCAST_CAPACITY};
 use shiibar_ccd::logging::{Level, Logger};

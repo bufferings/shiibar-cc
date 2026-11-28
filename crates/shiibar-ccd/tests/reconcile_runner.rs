@@ -16,7 +16,7 @@ use shiibar_cc_client::reconcile::{ClaudeAgentsRunner, SessionFileEntrypoints};
 use shiibar_cc_client::terminal::{AppleScriptOutput, AppleScriptRunner, PsOutput, PsRunner};
 use shiibar_cc_proto::{
     codec, HookEvent, InfoResponse, ListResponse, ReconcileResponse, ReconcileSession, ReconcileStatus,
-    ReportPayload, Request, SessionStartSource, Status, SubscribeEvent,
+    HookEnv, HookRequest, Request, Status, SubscribeEvent,
 };
 use shiibar_ccd::clock::FakeClock;
 use shiibar_ccd::reconcile::{RunnerGatherer, PERIODIC_CHECK, STARTUP_HOLD_LIMIT};
@@ -191,22 +191,17 @@ async fn wait_until(mut condition: impl FnMut() -> bool) {
     .expect("timed out waiting for a condition");
 }
 
-/// A SessionStart report from the session behind `process:222`.
-fn session_start_222(now: i64) -> ReportPayload {
-    ReportPayload {
+/// A SessionStart hook request from the session behind `process:222`: a
+/// terminal other than the supported three, so the daemon derives the
+/// `process:` target from the walk's pid (§4.1).
+fn session_start_222(now: i64) -> HookRequest {
+    HookRequest {
         event: HookEvent::SessionStart,
-        target: Some("process:222".to_string()),
-        session_id: "s-2".to_string(),
-        cwd: "/Users/example/b".to_string(),
-        transcript_path: None,
-        ts: now,
-        source: Some(SessionStartSource::Startup),
-        notification_type: None,
-        message: None,
-        prompt: None,
-        background_tasks: None,
-        last_assistant_message: None,
+        payload: serde_json::json!({"session_id": "s-2", "cwd": "/Users/example/b", "source": "startup"}),
+        env: HookEnv::default(),
         pid: Some(222),
+        tty: Some("/dev/ttys222".to_string()),
+        ts: now,
     }
 }
 
@@ -233,7 +228,7 @@ async fn startup_holds_the_snapshot_and_list_until_the_startup_round_is_applied(
     // Not held: info, and a report, which is applied while the gather runs.
     let info: InfoResponse = h.daemon.request(&Request::Info).await.unwrap();
     assert!(info.ok);
-    h.daemon.report(session_start_222(1_000_000)).await;
+    h.daemon.hook(session_start_222(1_000_000)).await;
     let core = h.daemon.core.clone();
     wait_until(|| core.lock().unwrap().agents.iter().any(|a| a.target == "process:222")).await;
 
@@ -297,7 +292,7 @@ async fn startup_hold_is_released_after_the_limit_and_the_round_still_applies() 
 async fn startup_hold_is_released_when_the_gather_fails() {
     let mut h = start(false).await;
     h.gate.next_started().await;
-    h.daemon.report(session_start_222(1_000_000)).await;
+    h.daemon.hook(session_start_222(1_000_000)).await;
     let core = h.daemon.core.clone();
     wait_until(|| core.lock().unwrap().agents.iter().any(|a| a.target == "process:222")).await;
 
@@ -356,7 +351,7 @@ async fn reports_are_applied_while_a_gather_runs() {
 
     let pending = spawn_request::<ReconcileResponse>(&h.daemon.sock_path, Request::Reconcile);
     h.gate.next_started().await;
-    h.daemon.report(session_start_222(1_000_000)).await;
+    h.daemon.hook(session_start_222(1_000_000)).await;
     match sub.next_any_event().await {
         SubscribeEvent::StatusChanged { agent } => assert_eq!(agent.target, "process:222"),
         other => panic!("expected the report's status_changed during the gather, got {other:?}"),

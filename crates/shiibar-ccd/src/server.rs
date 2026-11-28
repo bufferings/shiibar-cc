@@ -137,16 +137,9 @@ async fn handle_connection(
     };
 
     match request {
-        Request::Report(payload) => {
-            // A report missing its target on an event other than SessionEnd
-            // is invalid: answer like any other invalid request and change
-            // nothing. A valid report gets no response (§4.2:
-            // fire-and-forget).
-            if let Err(e) = payload.validate() {
-                respond(&mut write_half, &ErrorResponse::new(format!("invalid request: {e}"))).await;
-                return;
-            }
-            core.lock().expect("core mutex poisoned").handle_report(payload);
+        Request::Hook(hook) => {
+            // No response (§4.2): the hook writes one line and closes.
+            core.lock().expect("core mutex poisoned").handle_hook(hook);
         }
         Request::List => {
             // Held until the startup reconcile has been applied (§4.2).

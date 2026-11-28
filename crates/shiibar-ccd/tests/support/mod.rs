@@ -11,7 +11,10 @@ use shiibar_ccd::logging::{Level, Logger};
 use shiibar_ccd::paths::StateDir;
 use shiibar_ccd::reconcile::{Gatherer, Reconciler, Sleeper};
 use shiibar_ccd::server;
-use shiibar_cc_proto::{codec, ReconcileResponse, ReconcileSession, ReconcileStatus, Request, SubscribeEvent};
+use shiibar_cc_proto::{
+    codec, HookEnv, HookEvent, HookRequest, ReconcileResponse, ReconcileSession, ReconcileStatus, Request,
+    SubscribeEvent,
+};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -201,14 +204,15 @@ impl TestDaemon {
         Ok(codec::decode_line(&resp_line)?)
     }
 
-    /// Send a `report` (fire-and-forget: write one line, then close).
-    pub async fn report(&self, payload: shiibar_cc_proto::ReportPayload) {
+    /// Send a `hook` request (no response: write one line, then close), as
+    /// `shiibar-cc-hook` does.
+    pub async fn hook(&self, request: HookRequest) {
         let mut stream = UnixStream::connect(&self.sock_path)
             .await
-            .expect("connect for report");
-        let line = codec::encode_line(&Request::Report(payload)).expect("encode report");
-        stream.write_all(line.as_bytes()).await.expect("write report");
-        // Drop closes the connection (EOF), as a real report client does.
+            .expect("connect for hook");
+        let line = codec::encode_line(&Request::Hook(request)).expect("encode hook");
+        stream.write_all(line.as_bytes()).await.expect("write hook");
+        // Drop closes the connection (EOF), as the hook does.
     }
 
     /// Open a `subscribe` connection and return a cursor over its event
@@ -266,4 +270,34 @@ pub fn load_fixture(name: &str) -> serde_json::Value {
     let contents = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("failed to read fixture {}: {e}", path.display()));
     serde_json::from_str(&contents).unwrap_or_else(|e| panic!("invalid JSON in {}: {e}", path.display()))
+}
+
+/// The hook environment of a session running directly in iTerm2 with this
+/// `$ITERM_SESSION_ID` (§4.1).
+pub fn iterm_env(iterm_session_id: &str) -> HookEnv {
+    HookEnv {
+        term_program: Some("iTerm.app".to_string()),
+        iterm_session_id: Some(iterm_session_id.to_string()),
+        ..HookEnv::default()
+    }
+}
+
+/// A `hook` request as `shiibar-cc-hook` sends it (§4.2): the hook JSON
+/// `payload`, the environment, and the ancestor walk's `(pid, tty)` (`None`
+/// when the walk found no controlling terminal).
+pub fn hook_request(
+    event: HookEvent,
+    payload: serde_json::Value,
+    env: HookEnv,
+    walk: Option<(u32, &str)>,
+    ts: i64,
+) -> HookRequest {
+    HookRequest {
+        event,
+        payload,
+        env,
+        pid: walk.map(|(pid, _)| pid),
+        tty: walk.map(|(_, tty)| tty.to_string()),
+        ts,
+    }
 }

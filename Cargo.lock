@@ -380,6 +380,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "shiibar-cc-hook"
+version = "0.11.1"
+dependencies = [
+ "libc",
+ "serde_json",
+ "shiibar-cc-proto",
+ "tempfile",
+]
+
+[[package]]
 name = "shiibar-cc-proto"
 version = "0.11.1"
 dependencies = [

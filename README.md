@@ -234,7 +234,7 @@ brew install --cask bufferings/tap/shiibar-cc
 ```
 
 This installs `Shiibar CC.app` to `/Applications` and symlinks
-`shiibar-cc` / `shiibar-ccd` into Homebrew's `bin`. **It also automatically
+`shiibar-cc` / `shiibar-ccd` / `shiibar-cc-hook` into Homebrew's `bin`. **It also automatically
 installs the hooks plugin** on first install (skipped if you disabled or
 removed the plugin, or if it can't find the `claude` CLI), and while the
 plugin stays enabled, every `brew upgrade` of this cask also updates the
@@ -288,9 +288,10 @@ cd shiibar-cc
 ./scripts/dev-install.sh
 ```
 
-This builds the daemon and CLI, builds and bundles the menu bar app as
-`Shiibar CC.app` (installed to `~/Applications` by default), code-signs it
-locally, symlinks `shiibar-cc` / `shiibar-ccd` onto `~/.local/bin`, and
+This builds the daemon, the CLI and the hook executable, builds and bundles
+the menu bar app as `Shiibar CC.app` (installed to `~/Applications` by
+default), code-signs it locally, symlinks `shiibar-cc` / `shiibar-ccd` /
+`shiibar-cc-hook` onto `~/.local/bin`, and
 launches the app once (which registers it as a Login Item and starts the
 daemon). It then prints the two commands to install the hooks plugin, and
 points you at `shiibar-cc doctor` to verify everything end to end:
@@ -318,7 +319,7 @@ can revoke it.
 
 ```mermaid
 flowchart LR
-    hooks[Claude Code hooks] --> report["plugin/hooks/report.sh<br>(shiibar-cc report)"]
+    hooks[Claude Code hooks] --> report["plugin/hooks/report.sh<br>(shiibar-cc-hook)"]
     report -- "Unix socket, NDJSON" --> daemon[shiibar-ccd daemon]
     daemon --> app[menu bar app]
     daemon --> cli[shiibar-cc CLI]
@@ -326,14 +327,16 @@ flowchart LR
     cli -- "AppleScript" --> term[iTerm2 / Terminal.app / Ghostty tab]
 ```
 
-- Every Claude Code hook event runs `plugin/hooks/report.sh`, which shells
-  out to `shiibar-cc report` to forward it to the daemon (`shiibar-ccd`)
-  over a Unix domain socket.
+- Every Claude Code hook event runs `plugin/hooks/report.sh`, which runs
+  `shiibar-cc-hook`. It sends what only the session itself can see (the
+  hook's JSON, the `claude` process and its terminal, a few environment
+  variables) to the daemon (`shiibar-ccd`) over a Unix domain socket, and
+  the daemon decides which terminal (and tab) the session runs in.
 - The daemon holds all session state in memory (and persists it to
   `~/.local/state/shiibar-cc/state.json`) and pushes changes to every
   connected subscriber.
-- The `shiibar-cc` CLI is mostly internal glue: hooks call
-  `shiibar-cc report`, and the app shells out to it for jumping (`focus`),
+- The `shiibar-cc` CLI is mostly internal glue: the app shells out to it
+  for jumping (`focus`),
   resuming and branching (`resume`), the Setup Check (`doctor`), and the
   Conversations index. The exceptions you may want to run yourself are
   `doctor` (troubleshooting) and `conversations search` (scripted search,

@@ -3,11 +3,12 @@
 # and scripts/release/build-release-app.sh so local install, dev-reload,
 # and the release build share one bundle layout and one signing order.
 #
-# The .app is a LSUIElement menu bar app whose two Rust helpers live under
-# Contents/Helpers/ (DESIGN.md §4.5). Signing has to cover EVERY executable
-# in the bundle, not just the main app — for notarization the helpers need
-# the hardened runtime too, so callers pass their extra codesign flags and
-# this library applies them to all three codesign invocations.
+# The .app is a LSUIElement menu bar app whose three Rust helpers
+# (shiibar-ccd, shiibar-cc, shiibar-cc-hook) live under Contents/Helpers/
+# (DESIGN.md §4.5). Signing has to cover EVERY executable in the bundle, not
+# just the main app — for notarization the helpers need the hardened runtime
+# too, so callers pass their extra codesign flags and this library applies
+# them to every codesign invocation.
 
 # Absolute directory of this library, resolved at source time so the icon
 # generator (scripts/generate-app-icon.swift) can be found regardless of the
@@ -33,14 +34,14 @@ read_workspace_version() {
   ' "$cargo_toml"
 }
 
-# assemble_app_bundle <app_path> <app_bin> <ccd_bin> <cc_bin> <version> <bundle_version>
+# assemble_app_bundle <app_path> <app_bin> <ccd_bin> <cc_bin> <hook_bin> <version> <bundle_version>
 #
 # Builds the whole bundle from scratch: fresh Contents/MacOS + Contents/Helpers,
-# the three binaries installed 755, the Info.plist (with the two version fields
+# the four binaries installed 755, the Info.plist (with the two version fields
 # parameterized), and the generated app icon under Contents/Resources.
 assemble_app_bundle() {
-  local app_path="$1" app_bin="$2" ccd_bin="$3" cc_bin="$4"
-  local version="$5" bundle_version="$6"
+  local app_path="$1" app_bin="$2" ccd_bin="$3" cc_bin="$4" hook_bin="$5"
+  local version="$6" bundle_version="$7"
 
   rm -rf "$app_path"
   mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Helpers"
@@ -48,6 +49,7 @@ assemble_app_bundle() {
   install -m 755 "$app_bin" "$app_path/Contents/MacOS/ShiibarCcApp"
   install -m 755 "$ccd_bin" "$app_path/Contents/Helpers/shiibar-ccd"
   install -m 755 "$cc_bin" "$app_path/Contents/Helpers/shiibar-cc"
+  install -m 755 "$hook_bin" "$app_path/Contents/Helpers/shiibar-cc-hook"
 
   cat > "$app_path/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -97,15 +99,16 @@ PLIST
 
 # sign_app_bundle <identity> <app_path> [extra codesign flags...]
 #
-# Signs the two Helpers binaries individually, then the bundle itself last
+# Signs the three Helpers binaries individually, then the bundle itself last
 # (inside-out so the enclosing signature seals the already-signed helpers).
 # Any extra flags (e.g. --options runtime --timestamp for notarization) are
-# applied to ALL THREE codesign calls, since every executable in the bundle
-# must satisfy the same requirements.
+# applied to EVERY codesign call, since every executable in the bundle must
+# satisfy the same requirements.
 sign_app_bundle() {
   local identity="$1" app_path="$2"
   shift 2
   codesign --force --sign "$identity" "$@" "$app_path/Contents/Helpers/shiibar-ccd"
   codesign --force --sign "$identity" "$@" "$app_path/Contents/Helpers/shiibar-cc"
+  codesign --force --sign "$identity" "$@" "$app_path/Contents/Helpers/shiibar-cc-hook"
   codesign --force --sign "$identity" "$@" --identifier "$BUNDLE_ID" "$app_path"
 }

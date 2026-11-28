@@ -19,7 +19,7 @@
 //!   (assistant text blocks), in appearance order.
 
 use serde_json::Value;
-use shiibar_cc_proto::extract::NON_INTERACTIVE_ENTRYPOINT;
+use shiibar_cc_proto::session::NON_INTERACTIVE_ENTRYPOINT;
 use std::collections::{HashMap, HashSet};
 
 /// One kept utterance, in appearance order along the active path.

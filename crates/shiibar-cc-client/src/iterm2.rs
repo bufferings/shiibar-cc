@@ -30,7 +30,7 @@ const ITERM2_PREFIX: &str = "iterm2:";
 
 /// Extract the UUID a target refers to (DESIGN.md §2/§4.3). A target is
 /// normally already a bare UUID (that's the wire format since the M1M2
-/// respec: `shiibar-cc report` and `iterm2_targets` both derive the *same*
+/// respec: the daemon's hook classification and `iterm2_targets` both derive the *same*
 /// bare UUID for the same session, §2). The `wNtNpN:UUID` shape (the raw
 /// `$ITERM_SESSION_ID` value, §7-1) is also accepted — for pre-respec
 /// callers and defensiveness — by taking the part after the `:`; anything

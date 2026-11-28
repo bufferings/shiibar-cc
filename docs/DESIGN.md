@@ -11,8 +11,9 @@ Claude Code のエージェント状態(working / waiting / idle と、未確認
 ターミナルを持たないセッション(制御端末を持つ祖先のプロセスが無いセッション。エディタの拡張機能、常駐プロセスが起動する実行など)は追跡しない(§4.1)。
 対話でない方法で起動したセッション(`claude -p`)は、追跡せず、会話の一覧にも表示しない(§4.1・§4.6・§8.67)。
 同じ一覧で過去の会話を検索して読み、再開・分岐できる(§4.6)。
-CLI(`shiibar-cc`)は hooks とアプリをつなぐ**裏方**(report / focus / reconcile / resume / conversations / doctor)であり、
+CLI(`shiibar-cc`)はアプリの**裏方**(focus / reconcile / resume / conversations / doctor)であり、
 利用者向けの表面はメニューバーと通知に集約する(`wait` / `watch` などのスクリプト利用も可能だが主役ではない)。
+hook の報告は、hook 専用の実行ファイル `shiibar-cc-hook` が daemon に送る(§4.1)。
 
 ### 設計原則
 
@@ -41,7 +42,7 @@ launchd 常駐(§8.8)、PreToolUse 連携による waiting 解除の厳密化(§
 ## 2. アーキテクチャ
 
 ```
-Claude Code hooks ──(Unix socket, NDJSON)──► shiibar-ccd
+shiibar-cc-hook ──(Unix socket, NDJSON)────► shiibar-ccd
                                                │ 状態保持 + イベント配信
                         ┌──────────────────────┼──────────────────────┐
                         ▼                      ▼                      ▼
@@ -52,7 +53,7 @@ Claude Code hooks ──(Unix socket, NDJSON)──► shiibar-ccd
 - **target は prefix つきの不透明文字列**(`<prefix>:<セッション識別子>`)。対応ターミナルの 3 種類と、
   それ以外のセッションの 1 種類である:
   - `iterm2:<UUID>` — UUID は `$ITERM_SESSION_ID` の `:` 以降。位置プレフィックス `wNtNpN` は**含めない** —
-    hooks(report)と reconcile(iterm2_targets)が同一セッションに**同じ target を導出できる**ことが
+    daemon の hook の判定(§4.1)と reconcile(iterm2_targets)が同一セッションに**同じ target を導出できる**ことが
     突き合わせ(§3.5)の前提で、AppleScript からは wNtNpN を再現できない(§7-1)ため
   - `apple-terminal:<tty パス>` — 例 `apple-terminal:/dev/ttys006`。Terminal.app では tty が
     「中(hook の環境)と外(AppleScript)の両方から同一セッションに導出できる」唯一の鍵(§7-7。
@@ -68,12 +69,15 @@ Claude Code hooks ──(Unix socket, NDJSON)──► shiibar-ccd
     自己記述性だけが価値。§8.47)。ターミナルが増えたら同じ規則で 1 種類ずつ増える
   - **ジャンプできるかどうかは、prefix で決まる**: `iterm2:` / `apple-terminal:` / `ghostty:` はジャンプできる。
     `process:` と、クライアントが知らない prefix は、ジャンプできない(§4.2「プロトコル契約」)
-  - shiibar-ccd は解釈せず保持・転送するだけ。意味を知るのは shiibar-cc-client の
-    ターミナルモジュール(iterm2 / apple_terminal / ghostty)と、target を生成する `shiibar-cc report` と reconcile の gather のみ。
-    例外は、次のとおりである: アプリは、prefix でジャンプできるかどうかを判定する(§4.2「プロトコル契約」)。
-    `shiibar-cc report` は、環境変数で target の種類を判定する(§4.1)。アプリは、Resume と Branch を開くターミナルが使用できるかどうかを、
-    バンドル ID とバージョンで判定する(§4.5「Settings ウィンドウ」)。daemon は、`process:` を含めて、どの prefix も見分けない
-    (§3.6「pid による統合」は、target の文字列の一致と `pid` だけで判定する)
+  - **target を生成するのは daemon である**。生成する場所は 2 つで、`hook` の要求の値からの判定(環境変数と祖先 walk の結果 — §4.1)と、
+    daemon が実行する reconcile の gather(コードは shiibar-cc-client — §3.5)である。
+    **生成した後のエントリの統合では、daemon は target を解釈しない**: `process:` を含めて、どの prefix も見分けず、
+    target の文字列の一致と `pid` だけで判定する(§3.6「pid による統合」)。
+    target の意味を知るのは、shiibar-cc-client のターミナルモジュール(iterm2 / apple_terminal / ghostty)と、上記の 2 つの生成の場所である
+    (`hook` の要求の環境変数による判定は `crates/shiibar-ccd/src/report.rs` にある — §4.1)。2 つの生成の場所は、`process:<pid>` の target の生成と、
+    Ghostty の最小のバージョン(§9)とバージョンの解釈を、`shiibar-cc-proto` の `session` のモジュールで共有する(ghostty のターミナルモジュールも、同じものを使用する)。
+    例外は、次のとおりである: アプリは、prefix でジャンプできるかどうかを判定する(§4.2「プロトコル契約」)。アプリは、Resume と Branch を開くターミナルが使用できるかどうかを、
+    バンドル ID とバージョンで判定する(§4.5「Settings ウィンドウ」)
   - **旧形式からの移行**: prefix 導入前の state.json は無印 UUID(iTerm2)を持ち得る。daemon は
     state 読み込み時に `:` を含まない target へ `iterm2:` を前置する(保存形式の 1 回きりの移行。
     target の意味の解釈ではない)
@@ -143,9 +147,9 @@ hooks が主でリアルタイム。reconcile はイベントを取りこぼし�
 last_seen も更新しない** — §4.2)。「登録」列は未登録 target の新規作成。
 **ターミナルで実行しているセッションを、すべて追跡する**: 対応ターミナルの target を導出できたセッション(§4.1 の 3 分岐)は、その target で、
 導出できないセッションは `process:<pid>` で登録する(§2・§8.66)。**この表は、target の種類に関係なく、
-同じ遷移を適用する**。制御端末を持つ祖先が無い report(ターミナルを持たないセッション)は drop する(§4.1)。
-**SessionEnd だけは、制御端末を持つ祖先が無い場合も、`target` を持たない report として送る**(ターミナルのウィンドウを閉じて終了したセッションは、
-SessionEnd の時点で制御端末を持たない — §7-12)。daemon は、`session_id` が一致するエントリを削除する(§3.6「`target` を持たない SessionEnd」。
+同じ遷移を適用する**。`hook` の要求が祖先 walk の結果(`pid` と `tty`)を持たない場合(ターミナルを持たないセッション)は、daemon は何もしない(§4.1)。
+**SessionEnd だけは、祖先 walk の結果が無い場合も、daemon が `target` を持たない report として適用する**(ターミナルのウィンドウを閉じて終了したセッションは、
+SessionEnd の時点で制御端末を持たない — §7-12。`CLAUDE_CODE_ENTRYPOINT` が `sdk-cli` の要求では、SessionEnd を含めて何もしない — §4.1 の 1)。daemon は、`session_id` が一致するエントリを削除する(§3.6「`target` を持たない SessionEnd」。
 表の SessionEnd の行と同じ結果である。未登録の列の「無視」も同じで、一致するエントリが無い場合は、何もしない)。
 1 つのセッションを 2 つの target で登録しない規則は §3.6「pid による統合」。**表の「未登録」の列と状態の列は、
 §3.6「pid による統合」の「hook の report」で、適用するエントリを決めた後の状態で読む**(target が未登録でも、pid が同じエントリがあれば、
@@ -314,7 +318,7 @@ reconcile は Claude 自身の権威ある登録簿を正とするので、「�
     登録されている場合も、統合しない。走査に無い側は、完全な回の prune が削除する
   - `pid` が不明のエントリ(daemon の起動の後、最初の report または reconcile を受け取る前)は、target だけで突き合わせる
 - **入れ子のセッション**(実行中のセッションが起動した、別の `claude` のプロセスの report を、親のエントリに適用しない。§8.66):
-  `claude -p` の report は、hook が送らない(§4.1・§8.67)ので、下記の判定の対象になるのは、hook が drop しない report だけである
+  `claude -p` の hook の要求では、daemon は何もしない(§4.1・§8.67)ので、下記の判定の対象になるのは、daemon が適用する report だけである
   (`CLAUDE_CODE_ENTRYPOINT` が `sdk-cli` 以外の値である子のプロセス)。この規則は、その report に適用する。
   実行中のセッションが、制御端末を持たない子の `claude` のプロセスを起動すると、子の hook の祖先 walk は、親の `claude` のプロセスに到達する。
   子の report(SessionStart / UserPromptSubmit / Stop / SessionEnd など)は、親と同じ pid、同じ tty、同じ環境変数(`ITERM_SESSION_ID` を含む)から導出した、
@@ -326,7 +330,7 @@ reconcile は Claude 自身の権威ある登録簿を正とするので、「�
   3. `session_id` が異なり、`pid` が同じ場合は、同じプロセスの別のセッションの report である。**SessionStart で、`source` が `clear` または `resume` のものだけを適用する**
      (そのプロセスの中でのセッションの切り替え。`session_id` を上書きして、§3.4 の SessionStart の行を適用する)。
      **それ以外の report は無視する**(エントリを変更しない。`last_seen` と `last_report_at` も更新しない。SessionEnd でも削除しない)。
-     daemon の `info` の `last_report_at`(daemon が最後に report を受信した時刻 — §4.2)は、無視した report でも更新する(hook が届いていることの診断に使用する値である)。
+     daemon の `info` の `last_report_at`(daemon が最後に `hook` の要求を受信した時刻 — §4.2)は、無視した report でも更新する(hook が届いていることの診断に使用する値である)。
 
   規則が前提にしている順序は、次のとおりである(§7-3)。`/clear` は、SessionEnd(`reason` が `clear`。切り替えの前の `session_id`)、SessionStart(`source` が `clear`。新しい `session_id`)の順に
   report を送信する。SessionEnd は 1 で適用してエントリを削除し、SessionStart は未登録として登録する。daemon が 2 つの report を逆の順で受信した場合は、SessionStart を 3 で適用し、
@@ -339,17 +343,16 @@ reconcile は Claude 自身の権威ある登録簿を正とするので、「�
     Claude Code が送信する report の `source` と `reason` は、`/clear` 以外は実測していない(§7-9)
 - **`target` を持たない SessionEnd**(制御端末が無くなった後の SessionEnd で、エントリを削除する。§8.66): ターミナルのウィンドウを閉じて終了したセッションでは、
   SessionEnd の hook が実行される時点で、`claude` のプロセスも、その祖先も、制御端末を持たない(§7-12)。hook は、祖先 walk で pid と tty を取れないので、
-  `target` と `pid` を持たない SessionEnd の report を送る(§4.1)。daemon は、次の規則で適用する
+  `pid` と `tty` を持たない `hook` の要求を送る。daemon は、この SessionEnd を、`target` と `pid` を持たない report として、次の規則で適用する(§4.1)
   - **`session_id` が、report の `session_id` と同じエントリを、すべて削除する**(通常は 1 つである。配信は、エントリごとの `agent_removed` で、
     reason は、`target` を持つ SessionEnd と同じ `session_end` である)
   - 一致するエントリが無い場合は、何もしない(エントリを登録せず、配信せず、`state.json` を書き込まない)
-  - この report に、応答は返さない(`target` を持つ report と同じ — §4.2)。daemon の `info` の `last_report_at` は、一致するエントリの有無に関係なく更新する
+  - `hook` の要求には、応答を返さない(§4.2)。daemon の `info` の `last_report_at` は、一致するエントリの有無に関係なく更新する(`hook` の要求を受け取った時点で更新する — §4.2)
   - **上記「入れ子のセッション」の判定は行わない**: 対象を `session_id` の一致だけで決めるので、子の SessionEnd(`session_id` が親と異なる)が、
     親のエントリを削除することは無い
   - エントリの `session_id` は、target の付け替えで引き継ぎ(上記「付け替え」)、`state.json` にも保存するので、ウィンドウを閉じた直後の reconcile で
     `process:<pid>` に付け替わったエントリ(§3.5)と、daemon の起動の後の、`pid` が不明のエントリも、同じ規則で削除する
-  - `target` を持たない、SessionEnd 以外の report は、不正な要求である(hook は送らない — §4.1)。daemon は、エラーの応答を返し(§4.2)、
-    状態を変更しない(`info` の `last_report_at` も更新しない)
+  - 祖先 walk の結果を持たない、SessionEnd 以外のイベントの `hook` の要求では、daemon は何もしない(ターミナルを持たないセッション — §4.1)
   - `target` を持つ SessionEnd は、上記「pid による統合」の「hook の report」のとおりである
 
   この規則で対応できない場合は、次のとおりである。hook が実行されない終了(プロセスの強制終了、クラッシュなど)では、report が無いので、
@@ -365,51 +368,68 @@ reconcile は Claude 自身の権威ある登録簿を正とするので、「�
 
 ### 4.1 hooks(Claude Code プラグイン、`plugin/`)
 
-- `plugin/hooks/report.sh`: stdin の hook JSON をそのまま `shiibar-cc report <event>` に渡すだけの薄いスクリプト
-  (`shiibar-cc` が PATH にない場合も黙って成功終了。プラグインだけ入れて本体未導入でも Claude Code を阻害しない)
-- ペイロードの抽出(`session_id` / `transcript_path` / `cwd` / `hook_event_name` / `notification_type` /
-  `source` / `message` /(UserPromptSubmit 時)`prompt`(先頭 80 文字に切り詰め。`<task-notification>` で始まる
-  自動 wake-up は prompt をペイロードから落とす — task を上書きしないため。§3.6)/(Stop 時)`background_tasks` と
-  `last_assistant_message`(先頭 200 文字に切り詰め。§9))、
-  target の生成、socket への書き込みはすべて `shiibar-cc report` 側(Rust)で行う。外部ツール(nc / jq)依存なし
-- **`last_assistant_message` は切り詰めの前に軽量なマークダウン記法を除去する**(通知バナーは生テキスト
-  表示のため、記法がそのまま見える — ドッグフーディングで実観測)。除去するのは:
-  バッククォート(内容は残す)/ `**`・`__` のペア(内容は残す)/ 行頭の `#` 見出しマーカー /
-  `[text](url)` → `text`。**単独の `*` と `_` は触らない**(snake_case やパスへの誤爆を避ける。
-  取り切れない記法が残るのは許容 — 誤って壊すより残す方を選ぶ)
-- **target の生成規則**(§2 の対応ターミナルの 3 種のどれかを導出し、どれも導出できなければ **`process:<pid>` にする** —
-  ジャンプはできないが、状態と通知の対象にする。§8.66):
-  - **対話でない方法で起動したセッションの report は、すべて drop する**(§8.67): hook の環境変数 `CLAUDE_CODE_ENTRYPOINT` の値が `sdk-cli` の場合は、
-    祖先 walk を実行せず、何も送らずに exit 0 で終了する(SessionEnd も送らない。エントリを登録していないため)。
-    `claude -p` のセッションの hook は、どのイベントでも、この値を持つ(§7-13)。変数が無い場合、空の場合、値が `sdk-cli` 以外の場合は、下記の処理に進む
-  - **上記に該当しない report では、最初に祖先 walk を実行する**: hook のプロセスは端末から切り離されて起動される(`ps` で `??`。§7-7)ので、
+- `plugin/hooks/report.sh`: stdin の hook JSON をそのまま `shiibar-cc-hook <event>` に渡すだけの薄いスクリプト。
+  `shiibar-cc-hook` が PATH にない場合は、何もせずに成功終了する(プラグインだけ入れて本体未導入でも Claude Code を阻害しない)。
+  `shiibar-cc-hook` を実行した場合も、その結果に関係なく成功終了する
+- **`shiibar-cc-hook`**(`crates/shiibar-cc-hook`): hook 専用の実行ファイル。**そのセッションの中でしか取れない値だけを集めて、daemon に `hook` の要求(§4.2)を 1 行送り、終了する**。
+  何もしないかどうか、target、項目の抽出と加工は、すべて daemon が判定する(下記「daemon が判定する規則」。判断の規則を 1 か所にするため)。外部ツール(nc / jq)依存なし
+  - **約束**: どの入力、どの失敗(引数が無い、引数がイベントの名前でない、標準入力が JSON でない、daemon が無い、接続と書き込みが §9 の時間を超える、祖先 walk の失敗、panic)でも、
+    exit 0 で終了し、標準出力と標準エラー出力に何も出力しない(hooks が Claude Code の動作を阻害しないこと)。daemon が無い場合の切り分けは `shiibar-cc doctor` で行う(§4.4)
+  - **送らない場合**: 引数が無い場合、引数が `plugin/hooks/hooks.json` の 7 つのイベントの名前でない場合、標準入力が JSON として解釈できない場合は、送らない(daemon に不正な値を送らない)
+  - **`tool_input` と `tool_response` を削除して送る**: hook の JSON の最上位の、この 2 つの項目を、送る前に削除する
+    (PostToolUse などのペイロードは、ツールの入力と出力の全体を含み、大きくなる。daemon は使用しない。§9 の時間の中で送り切れずに、waiting を解除する PostToolUse を失わないため)
+  - **送信の時間**: daemon への接続と書き込みを合わせて、§9 の時間で諦める。daemon は応答を返さない(§4.2)
+- **`shiibar-cc-hook` が集める値**(どれも、そのセッションの中でしか取れない。祖先 walk は、hook のプロセスが終了すると辿れない):
+  - hook の JSON(標準入力の全体。上記の 2 つの項目を除く)と、イベントの名前(引数)
+  - 環境変数 `TERM_PROGRAM`、`TERM_PROGRAM_VERSION`、`ITERM_SESSION_ID`、`CLAUDE_CODE_ENTRYPOINT`。設定されていて、値が空でない変数だけを送る
+    (値が空の変数は、下記の判定で、設定されていない変数と同じ結果になる)
+  - **祖先 walk の pid と tty**: hook のプロセスは端末から切り離されて起動される(`ps` で `??`。§7-7)ので、
     **親方向に、最初に制御端末を持つプロセスまで辿り、そのプロセスの pid と tty を取る**(Terminal.app、iTerm2、Ghostty の実測では、hook の `sh` の親の `claude` 本体が持つ —
-    §7-7・§7-8・§7-9。上限は §9)。**上限まで見つからなければ、report を drop する**(ターミナルを持たないセッション —
-    エディタの拡張機能、常駐プロセスが起動する実行など — は追跡しない。§8.66)。
-    **ただし、イベントが SessionEnd のときは、drop せずに、`target` と `pid` を持たない report を送る**(ターミナルのウィンドウを閉じて終了したセッションは、
-    SessionEnd の時点で、`claude` のプロセスも祖先も制御端末を持たない — §7-12。daemon は、`session_id` が一致するエントリを削除し、
-    一致するエントリが無ければ何もしないので、ターミナルを持たないセッションの SessionEnd を送っても、エントリは登録されない — §3.6「`target` を持たない SessionEnd」)。
-    この report では、下記の target の分岐を実行しない(環境変数の `ITERM_SESSION_ID` などが残っていても、target にしない)。
-    取った pid は、target の種類に関係なく、report の `pid` として送る(§4.2)。
-    walk は、`shiibar-cc report` のプロセス自身から開始する。**この規則は、hook のプロセスと、その親のシェルが、制御端末を持たないことに依存する**
+    §7-7・§7-8・§7-9。上限は §9)。上限まで見つからなければ、`pid` と `tty` を持たない要求を送る。
+    walk は、`shiibar-cc-hook` のプロセス自身から開始する。**この規則は、hook のプロセスと、その親のシェルが、制御端末を持たないことに依存する**
     (持つ場合は、`claude` ではなく、hook のプロセスの pid を取る。ターミナルの種類ごとの確認は §7-9)。
     実行中のセッションが起動した、制御端末を持たない子の `claude` の hook は、親の `claude` の pid と tty を取る
-    (daemon が、`session_id` の違いで無視する — §3.6「入れ子のセッション」。子が `claude -p` の場合は、上記のとおり、hook が report を送らない)
-  - `TERM_PROGRAM` が `iTerm.app` で、**かつ** `$ITERM_SESSION_ID`(形式 `wNtNpN:UUID`。§7-1)があれば
-    `iterm2:<UUID>`(`:` 以降の UUID。reconcile が AppleScript から導出する target と一致させるため。
-    `wNtNpN` は含めない。§2)。`ITERM_SESSION_ID` の有無だけでは判定しない —
-    iTerm2 から起動した VS Code 等に相続されて残り、起動元タブの UUID を誤って指すため(§7-1)
-  - `TERM_PROGRAM` が `Apple_Terminal` なら `apple-terminal:<tty パス>`(tty は祖先 walk で取った値)。
-    `TERM_SESSION_ID` は判定にも target にも使わない(AppleScript 側に対応物が無い。§7-7)
-  - `TERM_PROGRAM` が `ghostty` で、**かつ** `TERM_PROGRAM_VERSION` が 1.4.0 以上(§9)なら `ghostty:<tty パス>`(tty は祖先 walk で取った値)。
-    バージョンは、最初の `-` または `+` より前の部分を、`major.minor.patch` の 3 つの数値として解釈する(リリースではないビルドの値は、
-    `1.4.0-main+abc1234` のように、3 つの数値の後ろに `-` と `+` で始まる部分を持つ — §7-8)。`TERM_PROGRAM_VERSION` が無い、
-    解釈できない、1.4.0 未満のいずれかのときは `process:<pid>` にする(1.4.0 未満の Ghostty の扱いは §7-8)。
-    `GHOSTTY_SURFACE_ID` は判定にも target にも使わない(AppleScript の `id` と一致しない。§7-8)
-  - 上のどれにも該当しない(`TERM_PROGRAM` が別の値、または無い。`iTerm.app` で、`ITERM_SESSION_ID` が無い、空、`:` を含まない、
-    `:` の後が空、のいずれかの場合を含む)ときは `process:<pid>`(pid は祖先 walk で取った値)
-- shiibar-ccd 不在時は **黙って成功終了**する(hooks が Claude Code の動作を阻害しないこと。タイムアウト 1 秒)。
-  切り分けは `shiibar-cc doctor` で行う(§4.4)
+    (daemon が、`session_id` の違いで無視する — §3.6「入れ子のセッション」。子が `claude -p` の場合は、下記の 1 で、daemon が何もしない)
+  - **`CLAUDE_CODE_ENTRYPOINT` が `sdk-cli` の場合は、祖先 walk を実行しない**(`claude -p` の hook で、プロセスを辿らないため)。
+    この場合も要求は送り(`pid` と `tty` を持たない)、何もしない判断は daemon が行う
+- **daemon が判定する規則**(`hook` の要求を受け取った daemon が、次の順に判定する):
+  1. **対話でない方法で起動したセッションの要求では、何もしない**(§8.67): `CLAUDE_CODE_ENTRYPOINT` の値が `sdk-cli` の場合は、どのイベントでも何もしない
+     (SessionEnd も適用しない。エントリを登録していないため)。`claude -p` のセッションの hook は、どのイベントでも、この値を持つ(§7-13)。
+     変数が無い場合と、値が `sdk-cli` 以外の場合は、次に進む
+  2. **祖先 walk の結果(`pid` と `tty`)が無い要求では、SessionEnd だけを適用する**: ターミナルを持たないセッション —
+     エディタの拡張機能、常駐プロセスが起動する実行など — は追跡しない(§8.66)ので、SessionEnd 以外のイベントでは何もしない。
+     **SessionEnd は、`target` と `pid` を持たない report として適用する**(ターミナルのウィンドウを閉じて終了したセッションは、
+     SessionEnd の時点で、`claude` のプロセスも祖先も制御端末を持たない — §7-12。daemon は、`session_id` が一致するエントリを削除し、
+     一致するエントリが無ければ何もしないので、ターミナルを持たないセッションの SessionEnd を適用しても、エントリは登録されない — §3.6「`target` を持たない SessionEnd」)。
+     この report では、下記の 3 の分岐を実行しない(環境変数の `ITERM_SESSION_ID` などが残っていても、target にしない)。
+     `pid` と `tty` の片方だけを持つ要求は、どちらも持たない要求と同じに扱う
+  3. **環境変数で target を判定する**(§2 の対応ターミナルの 3 種のどれかを導出し、どれも導出できなければ **`process:<pid>` にする** —
+     ジャンプはできないが、状態と通知の対象にする。§8.66)。祖先 walk の pid は、target の種類に関係なく、report の `pid` にする(§3.6):
+    - `TERM_PROGRAM` が `iTerm.app` で、**かつ** `$ITERM_SESSION_ID`(形式 `wNtNpN:UUID`。§7-1)があれば
+      `iterm2:<UUID>`(`:` 以降の UUID。reconcile が AppleScript から導出する target と一致させるため。
+      `wNtNpN` は含めない。§2)。`ITERM_SESSION_ID` の有無だけでは判定しない —
+      iTerm2 から起動した VS Code 等に相続されて残り、起動元タブの UUID を誤って指すため(§7-1)
+    - `TERM_PROGRAM` が `Apple_Terminal` なら `apple-terminal:<tty パス>`(tty は祖先 walk で取った値)。
+      `TERM_SESSION_ID` は判定にも target にも使わない(AppleScript 側に対応物が無い。§7-7)
+    - `TERM_PROGRAM` が `ghostty` で、**かつ** `TERM_PROGRAM_VERSION` が 1.4.0 以上(§9)なら `ghostty:<tty パス>`(tty は祖先 walk で取った値)。
+      バージョンは、最初の `-` または `+` より前の部分を、`major.minor.patch` の 3 つの数値として解釈する(リリースではないビルドの値は、
+      `1.4.0-main+abc1234` のように、3 つの数値の後ろに `-` と `+` で始まる部分を持つ — §7-8)。`TERM_PROGRAM_VERSION` が無い、
+      解釈できない、1.4.0 未満のいずれかのときは `process:<pid>` にする(1.4.0 未満の Ghostty の扱いは §7-8)。
+      `GHOSTTY_SURFACE_ID` は判定にも target にも使わない(AppleScript の `id` と一致しない。§7-8)
+    - 上のどれにも該当しない(`TERM_PROGRAM` が別の値、または無い。`iTerm.app` で、`ITERM_SESSION_ID` が無い、空、`:` を含まない、
+      `:` の後が空、のいずれかの場合を含む)ときは `process:<pid>`(pid は祖先 walk で取った値)
+  4. **項目を抽出し、加工して切り詰める**: hook の JSON から `session_id` / `transcript_path` / `cwd` / `notification_type` /
+     `source` / `message` /(UserPromptSubmit 時)`prompt`(先頭 80 文字に切り詰め。`<task-notification>` で始まる
+     自動 wake-up は prompt を落とす — task を上書きしないため。§3.6)/(Stop 時)`background_tasks` と
+     `last_assistant_message`(先頭 200 文字に切り詰め。§9)を取り出す。イベントは、要求の `event`(hook の引数)である。`session_id` または `cwd` が無い、または空の要求では、何もしない
+  5. 取り出した report を、§3.4・§3.6 の規則で適用する
+  - **`last_assistant_message` は切り詰めの前に軽量なマークダウン記法を除去する**(通知バナーは生テキスト
+    表示のため、記法がそのまま見える — ドッグフーディングで実観測)。除去するのは:
+    バッククォート(内容は残す)/ `**`・`__` のペア(内容は残す)/ 行頭の `#` 見出しマーカー /
+    `[text](url)` → `text`。**単独の `*` と `_` は触らない**(snake_case やパスへの誤爆を避ける。
+    取り切れない記法が残るのは許容 — 誤って壊すより残す方を選ぶ)
+  - daemon は、どの判定の結果でも、`info` の `last_report_at` を、要求を受け取った時点で更新する(§4.2。hook が届いていることの診断に使用する)
+- shiibar-ccd 不在時は、`shiibar-cc-hook` が **黙って成功終了**する(上記の約束。daemon 不在中の hook の報告は失われる — §4.2「運用」)
 - **配布は Claude Code のプラグイン機構**で行う(§8.19)。リポジトリ自体がマーケットプレイスを兼ねる:
   - `.claude-plugin/marketplace.json`(リポジトリルート): マーケットプレイス名 `shiibar-cc`。
     プラグイン `shiibar-cc`(source `./plugin`)を列挙する
@@ -434,22 +454,18 @@ Rust 製 daemon。tokio + Unix socket。
 #### リクエスト種別
 
 ```jsonc
-// hooks からの報告。クライアントは 1 行書いて close する。daemon はレスポンスを返さない
-// (fire-and-forget。EOF を接続終了として扱う)。
-// どの report も "pid":48213 の形で、そのセッションを実行している claude のプロセスの pid を運ぶ(§4.1。任意の項目。
-// 無い report は、pid が不明として扱う — §3.6「pid による統合」)
-{"cmd":"report","event":"Notification","notification_type":"permission_prompt","message":"Bash: cargo test",
- "target":"iterm2:D2DA6A1F-…","session_id":"…","cwd":"/path","transcript_path":"…","pid":48213,"ts":1751600000}
-{"cmd":"report","event":"UserPromptSubmit","prompt":"focus の AppleScript を実装して",
- "target":"…","session_id":"…","cwd":"…","transcript_path":"…","ts":1751600060}
-{"cmd":"report","event":"Stop","target":"…","session_id":"…","cwd":"…","transcript_path":"…",
- "background_tasks":[],"last_assistant_message":"Done. All 54 tests pass.","ts":1751600123}
-// 制御端末を持つ祖先が無い状態で実行された SessionEnd(ターミナルのウィンドウを閉じて終了したセッション。§4.1)。
-// target と pid の項目を持たない(項目を出力しない。daemon は、"target":null も、項目が無い場合と同じに読む)。
-// daemon は、session_id が一致するエントリを削除する(§3.6「target を持たない SessionEnd」)。応答は返さない
-{"cmd":"report","event":"SessionEnd","session_id":"…","cwd":"…","transcript_path":"…","ts":1751600200}
-// target を持たない report は、SessionEnd だけである。ほかのイベントの、target を持たない report には、次のエラーを返し、状態を変更しない
-// → {"ok":false,"error":"invalid request: report without target is only valid for SessionEnd"}
+// hooks からの報告(shiibar-cc-hook が送る。§4.1)。クライアントは 1 行書いて close する。daemon はレスポンスを返さない
+// (EOF を接続終了として扱う)。daemon は、受け取った値から、何もしないかどうか、target、項目を判定して、report として適用する
+// (§4.1「daemon が判定する規則」)。payload は hook の JSON(最上位の tool_input と tool_response を除く)。
+// env は、設定されていて値が空でない変数だけを持つ。pid と tty は祖先 walk の結果(制御端末を持つ最初の祖先 = claude のプロセス)で、
+// 見つからなかった場合と、CLAUDE_CODE_ENTRYPOINT が sdk-cli で walk を実行しなかった場合は、項目を出力しない。ts は hook の時計の epoch 秒(表示用)
+{"cmd":"hook","event":"Stop","payload":{"session_id":"…","cwd":"/path","transcript_path":"…","hook_event_name":"Stop",
+ "background_tasks":[],"last_assistant_message":"Done. All 54 tests pass."},
+ "env":{"TERM_PROGRAM":"iTerm.app","ITERM_SESSION_ID":"w0t0p0:D2DA6A1F-…"},"pid":48213,"tty":"/dev/ttys006","ts":1751600000}
+// 制御端末を持つ祖先が無い状態で実行された SessionEnd(ターミナルのウィンドウを閉じて終了したセッション。§4.1)。pid と tty の項目を持たない。
+// daemon は、target を持たない SessionEnd として、session_id が一致するエントリを削除する(§3.6「target を持たない SessionEnd」)
+{"cmd":"hook","event":"SessionEnd","payload":{"session_id":"…","cwd":"…","hook_event_name":"SessionEnd","reason":"other"},
+ "env":{"TERM_PROGRAM":"iTerm.app","ITERM_SESSION_ID":"w0t0p0:D2DA6A1F-…"},"ts":1751600200}
 
 // 現在の全エージェント状態。daemon の起動の直後は、起動時の reconcile の適用まで応答を保留する(下記「reconcile の実行」)
 {"cmd":"list"}
@@ -495,29 +511,30 @@ Rust 製 daemon。tokio + Unix socket。
 
 // daemon 自己情報(doctor 用)
 {"cmd":"info"}      // → {"ok":true,"version":"…","started_at":…,"last_report_at":…}
+                    //    last_report_at は、daemon が最後に hook の要求を受け取った時刻(daemon が何もしなかった要求を含む。§4.1)。
+                    //    受け取っていなければ項目を出力しない
 ```
 
 #### プロトコル契約
 
-- 接続は 1 リクエスト 1 レスポンス(`report` はレスポンスなし、`subscribe` のみストリームとして接続維持)
+- 接続は 1 リクエスト 1 レスポンス(`hook` はレスポンスなし、`subscribe` のみストリームとして接続維持)
 - 不正な JSON・未知の `cmd` には `{"ok":false,"error":"…"}` を返して接続を閉じる
 - **処理順序**: daemon は接続の accept 順・受信順に直列で処理する。観測可能な順序は subscribe ストリームが定義する
   (テストは watch の出力列を assert すればよい。sleep 同期は不要)。
   例外は、daemon の起動の直後の `subscribe` の snapshot と `list` の保留と、reconcile の gather である(下記「reconcile の実行」。
   gather は直列の流れの外で実行し、その結果の適用は直列の流れで実行する)
 - **前方互換**: クライアントは未知の `event` / `status` / フィールドを無視すること(バージョン番号は設けない)
-- **target の種類**: daemon は target を解釈しない(§2。§3.6「pid による統合」は、target の文字列の一致と `pid` だけで判定する)。
+- **target の種類**: daemon は、`hook` の要求の値からの判定(§4.1)と reconcile の gather(§3.5)で target を生成する。生成した後のエントリの統合では、target を解釈せず、文字列の一致と `pid` だけで判定する(§2・§3.6「pid による統合」)。
   クライアントは、target の prefix で、そのセッションのタブへジャンプできるかどうかを判定する —
   `iterm2:` / `apple-terminal:` / `ghostty:` はジャンプできる。`:` を含まない、空でない target と、`wNtNpN:UUID` の形式の target
   (`:` の後が空でないもの)も、ジャンプできる(iTerm2 に振り分ける互換の形式 — §4.3「振り分けの規則」)。
   `process:`、クライアントが知らない prefix、空の target、`wNtNpN:` の後が空の target は、ジャンプできない。
-  ジャンプできるかどうかを示す項目は、ワイヤに設けない(`target` は、SessionEnd の `report` を除いて、どの要求と応答でも必須の文字列である。§8.66。
-  `target` を持たない SessionEnd の `report` は、§3.6「`target` を持たない SessionEnd」。この `report` は、`target` の項目を出力しない。
-  daemon は、値が `null` の `target` も、項目が無い場合と同じに読む)
+  ジャンプできるかどうかを示す項目は、ワイヤに設けない(`target` は、`hook` の要求を除いて、どの要求と応答でも必須の文字列である。§8.66。
+  `hook` の要求は `target` を持たない — target は daemon が判定する。§4.1)
 - **`pid` は、一覧と購読の応答には含めない**(エントリの `pid` は、daemon が統合に使用する値で、クライアントは使用しない)
 - **付け替えの後の target**: reason が `rekey` の `agent_removed` の後は、古い target を指定した `seen` と `remove` は、未登録の target への要求と同じ結果になる
   (`ok` を返して、何も変更しない)。古い target を対象にした `wait` は、エントリが削除されたものとして終了する
-- **アプリ、daemon、CLI は、同じバージョンを一緒に配布する**(アプリのバンドルに同梱する)。アプリは、バージョンが異なる daemon に
+- **アプリ、daemon、CLI、`shiibar-cc-hook` は、同じバージョンを一緒に配布する**(アプリのバンドルに同梱する)。アプリは、バージョンが異なる daemon に
   アタッチしない(起動中の daemon を終了させて、同梱の daemon を起動する — §4.5「daemon のライフサイクル管理」)ので、
   アプリを起動している間は、`rekey`、`to`、`pid`、reconcile の状態(snapshot の `reconcile`、`reconcile_status`、`reconcile` の応答)を知らない daemon との組み合わせにならない
   (バージョンが異なる daemon にアタッチする場合の例外は、§4.5「daemon のライフサイクル管理」)
@@ -536,10 +553,10 @@ Rust 製 daemon。tokio + Unix socket。
   (reconcile は report と同様、last_seen のみの更新も変化に含む)
 - **ログ**: stderr に 1 行 1 イベントで出力。メニューバーアプリが spawn する場合(§4.5)は、アプリが stderr を
   state dir の `shiibar-ccd.log` にリダイレクトする(上書きでよい。ログレスで切り分け不能な状態を作らない)。
-  レベルは `SHIIBAR_CC_LOG`(error / info / debug、既定 info)。report 受信は debug、状態遷移と削除は info で記録する
+  レベルは `SHIIBAR_CC_LOG`(error / info / debug、既定 info)。`hook` の要求の受信と、何もしなかった理由は debug、状態遷移と削除は info で記録する
 - **ライフサイクル**: daemon はメニューバーアプリが起動・停止を管理する(launchd には常駐させない。§8.8)。
   開発時および M4 以前のドッグフーディングは `shiibar-ccd --foreground` で手動起動する。
-  daemon 不在中の report は失われる(許容。§8.8)
+  daemon 不在中の hook の報告は失われる(許容。§8.8)
 
 #### reconcile の実行
 
@@ -551,12 +568,12 @@ Rust 製 daemon。tokio + Unix socket。
   `pid`(`claude agents` の一覧の pid)/ `update_only`(更新専用。登録済みのエントリ — target が同じ、無ければ pid が同じ — の更新だけに使用し、
   エントリの作成と target の付け替えを行わない。§3.5・§3.6「pid による統合」)を持つ
 - **gather は、要求の直列の処理(上記「処理順序」)を止めない**: gather は別のスレッドで実行し、結果の適用だけを、ほかの要求と同じ直列の流れで実行する。
-  gather の実行中に届いた report などの要求は、通常どおり先に処理する
+  gather の実行中に届いた `hook` などの要求は、通常どおり先に処理する
 - **同時に実行する gather は 1 つまで**: gather の実行中に新しい契機(`reconcile` の要求、定期)が来た場合は、実行中の回の完了の後に、もう 1 回だけ実行する
   (その間に来た契機は、すべてその 1 回にまとめる)。`reconcile` の要求への応答は、その要求を受け取った後に開始した回の適用の後に返す
   (要求を受け取った時点で実行中だった回の結果では、応答しない)
 - **起動時**: socket の bind と state.json の復元の後に、最初の回を開始する。**その回の適用が終わるまで、`subscribe` の snapshot と `list` の応答を保留し、
-  適用の後に返す**(report、`info`、`seen`、`remove`、`shutdown`、`reconcile` は保留しない)。gather が §9 の上限の時間を超えた場合は、保留を解除して、
+  適用の後に返す**(`hook`、`info`、`seen`、`remove`、`shutdown`、`reconcile` は保留しない)。gather が §9 の上限の時間を超えた場合は、保留を解除して、
   その時点の状態で応答する(回は続け、完了した時点で通常どおり適用して配信する)。gather が失敗した回(§3.5)も、その時点で保留を解除する。
   これにより、アプリを終了している間に待ち始めたセッションは、アプリの起動の後の最初の snapshot(通知の基準 — §4.5「デスクトップ通知」)に、未確認の状態で含まれる
 - **定期**: 直前の回(契機に関係なく)の完了から §9 の間隔が過ぎたら、次の回を開始する。最初の間隔は、起動時の回の完了から計る。
@@ -572,7 +589,9 @@ Rust 製 daemon。tokio + Unix socket。
 
 ### 4.3 shiibar-cc-proto / shiibar-cc-client(`crates/shiibar-cc-proto`, `crates/shiibar-cc-client`)
 
-- `shiibar-cc-proto`: メッセージ型(serde)と NDJSON codec。daemon / ctl で共有
+- `shiibar-cc-proto`: メッセージ型(serde)と NDJSON codec。daemon / ctl / `shiibar-cc-hook` で共有。
+  `session` のモジュールに、祖先 walk(`shiibar-cc-hook` が使用する)、`sdk-cli` の判定(§4.1・§3.5・§4.6)、`process:` の target の生成と
+  Ghostty のバージョンの解釈(daemon の判定と、reconcile の gather と ghostty のターミナルモジュールが共有する)の純粋な関数も置く
   (メニューバーアプリは Swift なので共有しない。プロトコル = NDJSON 自体を安定境界とする)
 - `shiibar-cc-client`: socket 接続、list / subscribe / wait のクライアント実装と、
   **ターミナルモジュール(iterm2 / apple_terminal / ghostty)**
@@ -710,7 +729,6 @@ Rust 製 daemon。tokio + Unix socket。
 ### 4.4 shiibar-cc(`crates/shiibar-cc`)
 
 ```
-shiibar-cc report <event>     # hooks 専用: stdin の hook JSON を整形して daemon に送信(M1 で前倒し実装)
 shiibar-cc list [--json]      # 非 --json は「状態 / ラベル / 経過時間 / target」の整列テキスト
 shiibar-cc wait <selector> --status waiting|idle|working [--timeout SEC]
 shiibar-cc watch              # subscribe のイベントを行 JSON で標準出力へ
@@ -739,7 +757,6 @@ shiibar-cc doctor             # 診断(下記)
 - **exit code(全サブコマンド共通)**: 0 成功 / 1 接続・内部エラー(daemon 不在含む。stderr に理由) /
   2 該当なし(wait では対象消滅。理由は stderr に出す) /
   3 osascript 権限(TCC)エラー / 124 wait タイムアウト。
-  **例外は `report` のみ**: hooks を阻害しないため、daemon 不在・タイムアウトを含め常に exit 0(§4.1)。
   **reconcile の exit code** は、応答の reconcile の状態(§4.2)で決める: 0 完了(`complete` が false の回も 0 で、stderr に、その回の prune を省いた旨を出す)/
   1 daemon に接続できない、応答を受け取れない、または `error` が null でない(stderr に理由)/
   3 `permission_denied` が空でない(stderr に、拒否されたターミナルを出す。権限の拒否があった回も、ほかのターミナルの走査の結果は適用されている — §3.5)。
@@ -783,9 +800,11 @@ shiibar-cc doctor             # 診断(下記)
   §4.6「追いつき」「索引の更新」が正。CLI 契約として保証するのは「どの `index` を呼んでも
   同じ形の進捗ストリームが得られ、呼び出し側は子プロセスの管理を持たなくてよい」こと
 - **doctor**: 以下を順に検査して人間向けに報告する —
-  socket 疎通(`info` の応答)/ daemon の version・last_report_at / hooks プラグインの有無
+  socket 疎通(`info` の応答)/ daemon の version・last_report_at(daemon が最後に `hook` の要求を受け取った時刻。
+  daemon が何もしなかった要求 — `sdk-cli`、ターミナルを持たないセッション — でも更新する。§4.1・§4.2)/ hooks プラグインの有無
   (`~/.claude/settings.json` の `enabledPlugins` に `shiibar-cc@shiibar-cc` が有効値で入っているか。§4.1)/
-  `shiibar-cc` が PATH にあるか /
+  `shiibar-cc-hook` が PATH にあるか(検査の id は `hook_path`。無ければ fail — hook が実行するのは `shiibar-cc-hook` で、無い間は hook の報告が daemon に届かない)/
+  `shiibar-cc` が PATH にあるか(検査の id は `path`。無ければ warn — hook は使用しない)/
   osascript の TCC 権限(**起動中の対応ターミナルごとに**無害な走査を 1 回試す。未起動のターミナルは
   probe しない — 使っていないターミナルへの権限プロンプトを誘発しないため(§8.47)。スキップは
   人間向け出力に `[info]` で明示し、黙って省略しない。検査の id は `tcc_iterm2` / `tcc_apple_terminal` / `tcc_ghostty` で、この順に検査する。
@@ -1695,9 +1714,10 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   追従できないので、固定の値にする —「未確認を知らせる見張り」の一言。状態記号の縦積みは持たない)。32px 以下は ✻ のみ(中央)の簡略版
   (点は小サイズで潰れるため付けない)。install スクリプトが生成スクリプトから `.icns` を
   作って同梱する(`CFBundleIconFile`)。ジオメトリの正は生成スクリプト(リポジトリ内)
-- **同梱**: `shiibar-ccd` / `shiibar-cc` は .app の `Contents/Helpers/` に同梱する。アプリは同梱バイナリを
-  絶対パスで呼ぶ(PATH 非依存)。install スクリプトが `~/.local/bin/shiibar-cc` → 同梱バイナリへの
-  シンボリックリンクを張り、hooks や手動 CLI は PATH 経由で同じ実体を使う(**アプリを入れれば全部入る**)
+- **同梱**: `shiibar-ccd` / `shiibar-cc` / `shiibar-cc-hook` は .app の `Contents/Helpers/` に同梱し、それぞれ署名する。アプリは同梱バイナリを
+  絶対パスで呼ぶ(PATH 非依存)。install スクリプトが `~/.local/bin/` の `shiibar-cc` / `shiibar-ccd` / `shiibar-cc-hook` → 同梱バイナリへの
+  シンボリックリンクを張り(brew cask は、`binary` で同じリンクを Homebrew の `bin` に張る)、hooks(`shiibar-cc-hook`)や手動 CLI は
+  PATH 経由で同じ実体を使う(**アプリを入れれば全部入る**)
 
 ### 4.6 Conversations(会話の一覧・検索・閲覧・再開)
 
@@ -2255,7 +2275,8 @@ shiibar-cc/
 │   ├── shiibar-cc-proto/
 │   ├── shiibar-cc-client/
 │   ├── shiibar-ccd/
-│   └── shiibar-cc/
+│   ├── shiibar-cc/
+│   └── shiibar-cc-hook/    # hook 専用の実行ファイル(§4.1)
 ├── app/                    # SwiftUI メニューバーアプリ(Swift Package。dev-install.sh が .app 化)
 ├── .claude-plugin/
 │   └── marketplace.json    # リポジトリ = プラグインマーケットプレイス(§4.1)
@@ -2266,7 +2287,7 @@ shiibar-cc/
 │       ├── hooks.json
 │       └── report.sh
 ├── scripts/
-│   ├── dev-install.sh      # バイナリ配置 + .app 化(shiibar-ccd・shiibar-cc 同梱)+ CLI symlink + Login Items + プラグイン導入案内
+│   ├── dev-install.sh      # バイナリ配置 + .app 化(shiibar-ccd・shiibar-cc・shiibar-cc-hook 同梱)+ symlink + Login Items + プラグイン導入案内
 │   ├── dev-uninstall.sh
 │   ├── dev-reload.sh       # 開発中の daemon / app 差し替え(ドッグフーディング用)
 │   ├── dev-demo.sh         # README のスクリーンショット用の、実際の会話と設定から分離した撮影用の環境を用意する
@@ -4568,7 +4589,7 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
 | ---------------------------- | -------------------- | ------------------------ |
 | 状態ディレクトリ             | `~/.local/state/shiibar-cc/` | `SHIIBAR_CC_STATE_DIR` |
 | ログレベル                   | info                 | `SHIIBAR_CC_LOG`            |
-| hooks 送信タイムアウト       | 1 秒                 | 固定                     |
+| hooks 送信タイムアウト       | 1 秒(`shiibar-cc-hook` の、daemon への接続と書き込みを合わせた時間。§4.1) | 固定 |
 | stale 閾値                   | 24h                  | 固定                     |
 | reconcile 定期間隔           | 60 秒(daemon が実行する。直前の回の完了から計る。daemon は 5 秒ごとに経過を確認し、壁時計の経過、または daemon が動作していた時間が 60 秒以上で次の回を開始する。システムのスリープの間に過ぎた回は、復帰の後に 1 回だけ実行する — §4.2「reconcile の実行」) | 固定 |
 | 起動時の reconcile を待つ上限 | 10 秒(daemon の起動時の回の gather がこの時間を超えたら、`subscribe` の snapshot と `list` の保留を解除する。回は続ける — §4.2「reconcile の実行」) | 固定 |
@@ -4578,7 +4599,7 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
 | 遅延通知                     | 3 秒(発火時に再確認) | 固定                     |
 | task(prompt)の切り詰め      | 先頭 80 文字         | 固定                     |
 | バージョンが異なる daemon の停止を待つ時間 | 3 秒(`shutdown` の送信から。停止したかどうかを 0.1 秒の間隔で確認する。停止しなければ、spawn せずに入れ替えを保留にする — §4.5「daemon のライフサイクル管理」) | 固定 |
-| report の祖先 walk 上限      | 10 段(上限まで、制御端末を持つプロセスが見つからなければ、report を drop する。SessionEnd だけは、`target` を持たない report として送る。§4.1) | 固定 |
+| 祖先 walk 上限               | 10 段(`shiibar-cc-hook` が実行する。上限まで、制御端末を持つプロセスが見つからなければ、`pid` と `tty` を持たない要求を送る。daemon は、SessionEnd だけを `target` を持たない report として適用し、ほかのイベントでは何もしない。§4.1) | 固定 |
 | Ghostty の最小のバージョン   | 1.4.0(AppleScript の `terminal` に `tty` があることを確認したバージョン。`v1.3.1` には無い。比較は、最初の `-` または `+` より前の部分で行う。これ未満の Ghostty のセッションは `process:` になり、Resume / Branch の開く先にできない。§4.1・§4.3・§7-8) | 固定 |
 | 対応ターミナルのバンドル ID  | iTerm2 = `com.googlecode.iterm2` / Terminal = `com.apple.Terminal` / Ghostty = `com.mitchellh.ghostty`(Settings の Terminal の、インストールの判定に使用する。§4.5) | 固定 |
 | Resume / Branch のターミナル | UserDefaults の `cc.shiibar.resumeTerminal`(`iterm2` / `apple-terminal` / `ghostty`)。最初の値の決め方は §4.5「Settings ウィンドウ」の Terminal | Settings ウィンドウ |

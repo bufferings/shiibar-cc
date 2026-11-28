@@ -1,4 +1,4 @@
-//! shiibar-cc: CLI for shiibar-ccd (report / list / wait / watch / focus / ...).
+//! shiibar-cc: CLI for shiibar-ccd (list / wait / watch / focus / ...).
 //!
 //! Spec: docs/DESIGN.md §4.4. Thin by design: argument parsing and wiring
 //! the real environment (socket path, `$HOME/.claude/settings.json`,
@@ -13,16 +13,6 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let cmd = args.next();
     let rest: Vec<String> = args.collect();
-
-    // §4.4: `report` is the sole exception to the exit-code rules — always
-    // exit 0, even on failure, so hooks are never blocked.
-    if cmd.as_deref() == Some("report") {
-        shiibar_cc::report_cmd::run(
-            rest.into_iter().next(),
-            &shiibar_cc_client::resolve_socket_path(),
-        );
-        std::process::exit(0);
-    }
 
     let code = match cmd.as_deref() {
         Some("list") => cmd_list(&rest),
@@ -46,7 +36,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "usage: shiibar-cc <report|list|wait|watch|focus|focused|reconcile|remove|seen|resume|conversations|doctor> ..."
+        "usage: shiibar-cc <list|wait|watch|focus|focused|reconcile|remove|seen|resume|conversations|doctor> ..."
     );
     eprintln!("see docs/DESIGN.md §4.4 for each subcommand's arguments");
 }
