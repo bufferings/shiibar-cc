@@ -14,9 +14,10 @@ final class WireDecodingTests: XCTestCase {
         {"event":"snapshot","agents":[{"target":"t","status":"waiting","unreviewed":true,\
         "session_id":"s","cwd":"/c","task":"do it","message":"perm","since":1,"last_seen":2}]}
         """
-        guard case .snapshot(let agents) = try decode(json) else {
+        guard case .snapshot(let agents, let reconcile) = try decode(json) else {
             return XCTFail("expected snapshot")
         }
+        XCTAssertNil(reconcile, "a snapshot without the field: no completed round")
         XCTAssertEqual(agents.count, 1)
         XCTAssertEqual(agents[0].target, "t")
         XCTAssertEqual(agents[0].status, .waiting)
@@ -166,5 +167,60 @@ final class WireDecodingTests: XCTestCase {
         let valid = #"{"event":"agent_removed","target":"a","reason":"remove"}"# + "\n"
         let events = buffer.feed(Data((malformed + valid).utf8))
         XCTAssertEqual(events, [.agentRemoved(target: "a", reason: .remove)])
+    }
+
+    // ---- Reconcile status (§4.2 "running reconcile") ----
+
+    func testSnapshotDecodesTheReconcileStatus() throws {
+        let json = """
+        {"event":"snapshot","agents":[],"reconcile":{"complete":false,"permission_denied":["iterm2","ghostty"],\
+        "error":null,"finished_at":1751600300}}
+        """
+        guard case .snapshot(let agents, let reconcile) = try decode(json) else {
+            return XCTFail("expected snapshot")
+        }
+        XCTAssertTrue(agents.isEmpty)
+        XCTAssertEqual(
+            reconcile,
+            ReconcileStatus(complete: false, permissionDenied: ["iterm2", "ghostty"], error: nil, finishedAt: 1751600300))
+    }
+
+    func testSnapshotWithANullReconcileStatusHasNoCompletedRound() throws {
+        guard case .snapshot(_, let reconcile) = try decode(#"{"event":"snapshot","agents":[],"reconcile":null}"#) else {
+            return XCTFail("expected snapshot")
+        }
+        XCTAssertNil(reconcile)
+    }
+
+    func testSnapshotWithAnUnreadableReconcileStatusStillDecodesItsAgents() throws {
+        let json = """
+        {"event":"snapshot","agents":[{"target":"t","status":"idle","unreviewed":false,\
+        "session_id":"s","cwd":"/c","since":1,"last_seen":2}],"reconcile":{"complete":"maybe"}}
+        """
+        guard case .snapshot(let agents, let reconcile) = try decode(json) else {
+            return XCTFail("expected snapshot")
+        }
+        XCTAssertEqual(agents.map(\.target), ["t"])
+        XCTAssertNil(reconcile)
+    }
+
+    func testReconcileStatusEventDecodes() throws {
+        let json = """
+        {"event":"reconcile_status","reconcile":{"complete":false,"permission_denied":[],\
+        "error":"claude agents could not be run: not found","finished_at":9,"future_field":1}}
+        """
+        XCTAssertEqual(
+            try decode(json),
+            .reconcileStatus(ReconcileStatus(
+                complete: false, permissionDenied: [], error: "claude agents could not be run: not found", finishedAt: 9)))
+    }
+
+    func testReconcileResponseParsesTheStatusAndRejectsAnErrorResponse() {
+        let answered = Data(#"{"ok":true,"reconcile":{"complete":true,"permission_denied":[],"error":null,"finished_at":7}}"#.utf8)
+        XCTAssertEqual(
+            ReconcileResponse.parse(answered),
+            ReconcileStatus(complete: true, permissionDenied: [], error: nil, finishedAt: 7))
+        XCTAssertNil(ReconcileResponse.parse(Data(#"{"ok":false,"error":"reconcile round did not complete"}"#.utf8)))
+        XCTAssertNil(ReconcileResponse.parse(Data("not json".utf8)))
     }
 }

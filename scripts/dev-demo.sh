@@ -41,7 +41,8 @@
 # or relaunching any app. `cleanup` still removes a leftover copy (refusing
 # while it runs) and the demo defaults domain. Use it to exercise the data
 # and daemon parts against a daemon started by hand on the demo state dir
-# (`SHIIBAR_CC_STATE_DIR=<root>/state shiibar-ccd --foreground`).
+# with the stub `claude` first on PATH
+# (`PATH=<root>/bin:$PATH SHIIBAR_CC_STATE_DIR=<root>/state shiibar-ccd --foreground`).
 # SHIIBAR_CC_DEMO_CLI overrides the shiibar-cc binary used for the reports
 # (default: the copy's bundled one, else the installed app's, else
 # shiibar-cc on PATH).
@@ -214,18 +215,17 @@ reset_session() { # reset_session <root> <name> <session_id>
   kill_placeholders "$1" "$2"
 }
 
-# The stub `claude` the demo app finds first on PATH. `shiibar-cc reconcile`
-# runs `claude agents --json` through PATH; the real one lists no sessions
-# under the demo HOME, so every reconcile would be a complete round with an
-# empty live set and would remove the staged rows within about a minute.
-# The stub prints nothing, so the gather cannot parse a session list and
-# sends an incomplete round, which removes nothing. The CLI still exits 0 for
-# an incomplete round, so the app shows no warning.
+# The stub `claude` the demo daemon finds first on PATH. The daemon's
+# reconcile runs `claude agents --json` through PATH; the real one lists no
+# sessions under the demo HOME, so every reconcile would be a complete round
+# with an empty live set and would remove the staged rows within about a
+# minute. The stub fails, so every round's gather fails and changes no
+# entry. A failed gather raises no warning row in the app.
 write_claude_stub() { # write_claude_stub <root>
   mkdir -p "$1/bin"
   cat >"$1/bin/claude" <<'EOF'
 #!/bin/sh
-# dev-demo.sh stub: no session list, so every reconcile is incomplete.
+# dev-demo.sh stub: no session list, so every reconcile's gather fails.
 exit 1
 EOF
   chmod 755 "$1/bin/claude"
@@ -328,8 +328,8 @@ cmd_start() {
 
   if [ "$NO_APP" = "1" ]; then
     echo "SHIIBAR_CC_DEMO_NO_APP=1: not stopping or launching any app. Start a daemon with"
-    echo "  SHIIBAR_CC_STATE_DIR=$root/state shiibar-ccd --foreground"
-    echo "and put $root/bin first on PATH for any shiibar-cc reconcile."
+    echo "  PATH=$root/bin:\$PATH SHIIBAR_CC_STATE_DIR=$root/state shiibar-ccd --foreground"
+    echo "(its reconcile must find the stub claude first on PATH)."
     return 0
   fi
 

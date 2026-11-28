@@ -58,9 +58,8 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Claude Code's pid registry, `$HOME/.claude/sessions` (DESIGN.md §4.6,
-/// §3.5): the live/past flag of `conversations` and the reconcile gather's
-/// `entrypoint` lookup read the same directory.
+/// Claude Code's pid registry, `$HOME/.claude/sessions` (DESIGN.md §4.6):
+/// the source of the live/past flag of `conversations`.
 fn claude_sessions_dir() -> PathBuf {
     home_dir().join(".claude/sessions")
 }
@@ -163,19 +162,7 @@ fn cmd_focused(_args: &[String]) -> i32 {
 }
 
 fn cmd_reconcile(_args: &[String]) -> i32 {
-    let claude_runner = shiibar_cc_client::RealClaudeAgents;
-    let entrypoints = shiibar_cc::conversations::live::SessionFileEntrypoints {
-        sessions_dir: claude_sessions_dir(),
-    };
-    let ps_runner = shiibar_cc_client::terminal::RealPs;
-    let script_runner = Osascript;
-    let (code, err) = shiibar_cc::reconcile_cmd::run_reconcile(
-        &shiibar_cc_client::resolve_socket_path(),
-        &claude_runner,
-        &entrypoints,
-        &ps_runner,
-        &script_runner,
-    );
+    let (code, err) = shiibar_cc::reconcile_cmd::run_reconcile(&shiibar_cc_client::resolve_socket_path());
     if let Some(e) = err {
         eprintln!("{e}");
     }

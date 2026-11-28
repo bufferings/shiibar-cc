@@ -335,7 +335,7 @@ public enum UnifiedListEffect: Equatable, Sendable {
     /// Empty the search field (a notification click — §4.5 "notification
     /// click"). The state already counts the search as ended.
     case clearSearchText
-    /// Run Refresh (§4.6: the search and `shiibar-cc reconcile`), the same
+    /// Run Refresh (§4.6: the search and the daemon's reconcile), the same
     /// as the header row's Refresh button.
     case refresh
     case nextMatch

@@ -4,7 +4,7 @@
 // (§4.6). The actual `NSBackgroundActivityScheduler` lives in AppState
 // (AppKit, not unit-testable in this target) — this type holds just the two
 // tunable numbers so they have one place of truth and can be checked against
-// DESIGN.md §9 in a test, mirroring `PeriodicReconcile`.
+// DESIGN.md §9 in a test.
 
 import Foundation
 

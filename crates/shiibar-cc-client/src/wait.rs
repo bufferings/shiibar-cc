@@ -68,7 +68,7 @@ pub fn wait(
     let Some(first) = sub.next_event(deadline)? else {
         return Ok(WaitOutcome::TimedOut);
     };
-    let SubscribeEvent::Snapshot { agents } = first else {
+    let SubscribeEvent::Snapshot { agents, .. } = first else {
         return Err(WaitError::Client(ClientError::Protocol(
             "expected a snapshot as the first subscribe event".into(),
         )));
@@ -108,10 +108,13 @@ pub fn wait(
                     return Ok(WaitOutcome::Removed);
                 }
             }
-            SubscribeEvent::Snapshot { .. } | SubscribeEvent::Unknown => {
+            SubscribeEvent::Snapshot { .. }
+            | SubscribeEvent::ReconcileStatus { .. }
+            | SubscribeEvent::Unknown => {
                 // A second snapshot never happens on a live subscribe
-                // connection, and unknown events are forward-compat noise
-                // (§4.2) — both are simply not relevant to wait.
+                // connection, the reconcile status says nothing about one
+                // agent, and unknown events are forward-compat noise (§4.2)
+                // — none is relevant to wait.
             }
         }
     }

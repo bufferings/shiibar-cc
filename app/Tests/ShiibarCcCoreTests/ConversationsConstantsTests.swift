@@ -1,8 +1,7 @@
 import XCTest
 @testable import ShiibarCcCore
 
-/// Pins the Conversations tunables to DESIGN.md §9 (same role as
-/// `PeriodicReconcileTests`).
+/// Pins the Conversations tunables to DESIGN.md §9.
 final class ConversationsConstantsTests: XCTestCase {
     func testSearchDebounceMatchesSpec() {
         // §9: UI search debounce = 200ms.

@@ -54,15 +54,37 @@ pub struct TestDaemon {
 
 impl TestDaemon {
     /// Spawn the real `shiibar-ccd --foreground` binary against a fresh temp
-    /// dir, and wait until its socket accepts a connection. Checking that
-    /// the socket file merely exists is not enough: the file appears at
-    /// bind(2), but connects are refused until listen(2) — a real race seen
-    /// as a CI flake (connect panicking right after startup).
+    /// dir, and wait until its socket accepts a connection and its startup
+    /// reconcile round has finished.
+    ///
+    /// The daemon runs reconcile itself (DESIGN.md §4.2 "running
+    /// reconcile"), so it is started with `PATH` set to an empty directory
+    /// and `HOME` to an empty one inside `state_dir`: its gather finds no
+    /// `claude` and fails before it would run `ps` or `osascript` or read a
+    /// sessions registry, and no round changes an entry.
     pub fn start(state_dir: &Path) -> Self {
+        Self::start_with_tools(state_dir, &[])
+    }
+
+    /// Like `start`, with these executable shell scripts (name, body) in the
+    /// daemon's `PATH`, standing in for `claude`, `ps` and `osascript`.
+    pub fn start_with_tools(state_dir: &Path, tools: &[(&str, &str)]) -> Self {
+        let bin = state_dir.join("isolated-bin");
+        let home = state_dir.join("isolated-home");
+        std::fs::create_dir_all(&bin).expect("create the isolated PATH");
+        std::fs::create_dir_all(&home).expect("create the isolated HOME");
+        for (name, body) in tools {
+            use std::os::unix::fs::PermissionsExt as _;
+            let path = bin.join(name);
+            std::fs::write(&path, body).expect("write a stand-in tool");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod a stand-in tool");
+        }
         let child = Command::new(shiibar_ccd_bin_path())
             .arg("--foreground")
             .env("SHIIBAR_CC_STATE_DIR", state_dir)
             .env("SHIIBAR_CC_LOG", "error")
+            .env("PATH", &bin)
+            .env("HOME", &home)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -74,6 +96,10 @@ impl TestDaemon {
         // treats a zero-byte connection as a benign disconnect) proves the
         // daemon is accepting; every later connect in the harness can then
         // expect success.
+        // Checking that the socket file merely exists is not enough: the
+        // file appears at bind(2), but connects are refused until listen(2)
+        // — a real race seen as a CI flake (connect panicking right after
+        // startup).
         while UnixStream::connect(&sock_path).is_err() {
             assert!(
                 Instant::now() < deadline,
@@ -82,11 +108,26 @@ impl TestDaemon {
             std::thread::sleep(Duration::from_millis(10));
         }
 
-        Self {
+        let daemon = Self {
             state_dir: state_dir.to_path_buf(),
             sock_path,
             child,
-        }
+        };
+        // `list` is held until the startup round has been applied (§4.2),
+        // so after its answer no startup round can race the test's reports.
+        daemon.request_line(&Request::List);
+        daemon
+    }
+
+    /// One request, its response line.
+    fn request_line(&self, req: &Request) -> String {
+        let mut stream = UnixStream::connect(&self.sock_path).expect("connect");
+        let line = codec::encode_line(req).expect("encode request");
+        stream.write_all(line.as_bytes()).expect("write request");
+        let mut reader = BufReader::new(stream);
+        let mut resp = String::new();
+        reader.read_line(&mut resp).expect("read response");
+        resp
     }
 
     /// Send a raw `report` request directly to the socket (fire-and-forget,
@@ -110,17 +151,11 @@ impl TestDaemon {
         reader.read_line(&mut resp).expect("read remove ack");
     }
 
-    /// Send a `reconcile` request (§3.5/§4.2) and wait for its ack, so the
-    /// daemon has applied it (and broadcast any resulting events) by the
-    /// time this returns.
-    pub fn reconcile(&self, complete: bool, sessions: Vec<shiibar_cc_proto::ReconcileSession>) {
-        let mut stream = UnixStream::connect(&self.sock_path).expect("connect for reconcile");
-        let req = Request::Reconcile { complete, sessions };
-        let line = codec::encode_line(&req).expect("encode reconcile");
-        stream.write_all(line.as_bytes()).expect("write reconcile");
-        let mut reader = BufReader::new(stream);
-        let mut resp = String::new();
-        reader.read_line(&mut resp).expect("read reconcile ack");
+    /// Send a `reconcile` request (§4.2) and wait for its response, so the
+    /// daemon has run and applied a round (and broadcast any resulting
+    /// events) by the time this returns.
+    pub fn reconcile(&self) -> String {
+        self.request_line(&Request::Reconcile)
     }
 }
 

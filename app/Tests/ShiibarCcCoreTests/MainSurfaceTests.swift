@@ -241,6 +241,30 @@ final class MainSurfaceTests: XCTestCase {
         }
     }
 
+    /// The reconcile request's outcome, read as the `shiibar-cc reconcile`
+    /// exit code (§4.4) that the table above takes.
+    func testReconcileRequestOutcomeMapsToTheReconcileExitCode() {
+        func status(complete: Bool = true, denied: [String] = [], error: String? = nil) -> ReconcileStatus {
+            ReconcileStatus(complete: complete, permissionDenied: denied, error: error, finishedAt: 1)
+        }
+        struct Case {
+            let name: String
+            let outcome: ReconcileRequestOutcome
+            let exitCode: Int32
+        }
+        let cases = [
+            Case(name: "complete round", outcome: .answered(status()), exitCode: 0),
+            Case(name: "incomplete round", outcome: .answered(status(complete: false)), exitCode: 0),
+            Case(name: "denied terminal", outcome: .answered(status(complete: false, denied: ["apple-terminal"])),
+                 exitCode: 3),
+            Case(name: "failed gather", outcome: .answered(status(complete: false, error: "e")), exitCode: 1),
+            Case(name: "no answer", outcome: .failed, exitCode: 1),
+        ]
+        for c in cases {
+            XCTAssertEqual(c.outcome.exitCode, c.exitCode, c.name)
+        }
+    }
+
     func testIndexProgressGrouping() {
         XCTAssertEqual(MessageLine.indexProgressText(done: 0, total: 0), "Indexing 0 of 0…")
         XCTAssertEqual(MessageLine.indexProgressText(done: 999, total: 1000), "Indexing 999 of 1,000…")

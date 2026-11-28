@@ -1,13 +1,14 @@
-// Subprocess calls into the `shiibar-cc` CLI (DESIGN.md §4.5): focus and
-// reconcile. Exit codes per DESIGN.md §4.4: 0 success, 2 not found, 3
-// TCC (osascript permission) error.
+// Subprocess calls into the `shiibar-cc` CLI (DESIGN.md §4.5): focus, the
+// row verbs, `doctor` and the Conversations commands. Exit codes per
+// DESIGN.md §4.4: 0 success, 2 not found, 3 TCC (osascript permission)
+// error.
 //
 // Every failure (nonzero exit, or failure to launch at all) is recorded to
 // os_log with the exit code and (bounded) stderr — §4.5: subprocess
 // failures must never be silently swallowed. The menu bar app needs its
 // OWN Automation (TCC) permission for iTerm2, separate from any terminal's,
-// so an app-run `reconcile`/`focus` can fail with exit 3 even though the
-// same command works from a shell; the log line tells the two failure
+// so an app-run `focus` can fail with exit 3 even though the same command
+// works from a shell; the log line tells the two failure
 // shapes apart (a run that exited nonzero logs code + stderr; a subprocess
 // that never ran logs a launch failure; no line at all means the call path
 // never executed).
@@ -33,15 +34,13 @@ private let stderrLogLimitBytes = 500
 /// the spawned daemon): the inherited environment with an augmented PATH.
 ///
 /// An app launched from Finder/Login Items inherits launchd's minimal PATH
-/// (`/usr/bin:/bin:/usr/sbin:/sbin`). The `shiibar-cc` helper itself is
-/// called by absolute path, but `shiibar-cc reconcile` internally spawns
-/// `claude` via PATH — and claude's native install location is
-/// `~/.local/bin`, which the minimal PATH lacks. On-device evidence: in
-/// that environment reconcile printed "scan was incomplete; sent
-/// complete:false" and exited 0, silently reducing every app-run reconcile
-/// to a no-op (the §3.5 degrade is correct CLI behavior; the app just has
-/// to provide a PATH where claude can be found). Homebrew's bin dirs are
-/// appended for good measure; duplicate entries are harmless.
+/// (`/usr/bin:/bin:/usr/sbin:/sbin`). The helpers themselves are called by
+/// absolute path, but the daemon's reconcile spawns `claude` via PATH
+/// (§4.2 "running reconcile") — and claude's native install location is
+/// `~/.local/bin`, which the minimal PATH lacks. Without it every gather
+/// fails to run `claude agents`, and reconcile is reduced to a no-op.
+/// Homebrew's bin dirs are appended for good measure; duplicate entries
+/// are harmless.
 enum SubprocessEnvironment {
     static func withAugmentedPath() -> [String: String] {
         var environment = ProcessInfo.processInfo.environment
@@ -122,12 +121,9 @@ enum CLIRunner {
                 )
             }
         } else if !stderr.isEmpty {
-            // Success with a warning on stderr: notably `shiibar-cc
-            // reconcile` exits 0 but prints "scan was incomplete; sent
-            // complete:false" when the gather degraded (§3.5 — the CLI
-            // contract is correct, but a permanently degraded backstop must
-            // not be invisible). Info level: visible with `log show --info`,
-            // out of the error stream.
+            // Success with a warning on stderr: a degraded result must not
+            // be invisible. Info level: visible with `log show --info`, out
+            // of the error stream.
             subprocessLog.info(
                 "\(commandLine, privacy: .public) succeeded with stderr output: \(stderr, privacy: .public)"
             )
@@ -142,15 +138,6 @@ enum CLIRunner {
     static func focus(target: String, helpersDirectory: URL?) -> CLIRunResult {
         run(["focus", target], helpersDirectory: helpersDirectory, expectedExitCodes: [0, 2])
     }
-
-    /// `shiibar-cc reconcile` (startup / reconnect / periodic / Refresh,
-    /// §3.5/§4.5). Only 0 is expected: any failure (1 = daemon/gather
-    /// error, 3 = TCC) silently loses the backstop and must error-log.
-    static func reconcile(helpersDirectory: URL?) -> CLIRunResult {
-        run(reconcileArguments, helpersDirectory: helpersDirectory)
-    }
-
-    static let reconcileArguments = ["reconcile"]
 
     /// The arguments of `shiibar-cc seen <target>` (§4.4): clears one
     /// target's unreviewed flag (the lasting selection and `Mark all as

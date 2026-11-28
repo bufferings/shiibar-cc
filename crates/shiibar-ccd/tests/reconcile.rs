@@ -1,7 +1,8 @@
 //! `reconcile` integration tests (§3.5, M1M2 respec acceptance criterion):
 //! add / update / prune / flag semantics, driven through a real in-process
-//! daemon over the `reconcile` protocol command, asserting on the
-//! `subscribe` output and a follow-up `list`.
+//! daemon over the `reconcile` protocol command (whose gather returns the
+//! live list each test sets), asserting on the `subscribe` output and a
+//! follow-up `list`.
 
 mod support;
 
@@ -39,10 +40,7 @@ fn session(target: &str, status: Status, waiting_for: Option<&str>) -> Reconcile
 }
 
 async fn reconcile(daemon: &TestDaemon, complete: bool, sessions: Vec<ReconcileSession>) {
-    let _ack: AckResponse = daemon
-        .request(&Request::Reconcile { complete, sessions })
-        .await
-        .expect("reconcile ack");
+    daemon.reconcile(complete, sessions).await;
 }
 
 #[tokio::test]
@@ -264,7 +262,7 @@ async fn rekey_reaches_subscribers_with_to_and_the_old_target_then_behaves_as_un
 
     let mut late = daemon.subscribe().await;
     match late.next_event().await {
-        SubscribeEvent::Snapshot { agents } => assert_eq!(agents.len(), 1),
+        SubscribeEvent::Snapshot { agents, .. } => assert_eq!(agents.len(), 1),
         other => panic!("expected snapshot, got {other:?}"),
     }
 

@@ -1,8 +1,10 @@
-// Central app state (DESIGN.md §4.5): owns the agent table (kept in sync via
-// the daemon subscribe stream), drives reconcile at startup/reconnect,
-// dispatches CLI subprocess calls for focus/reconcile, wires `agent_removed`
-// into notification cleanup, and owns the shared model of the popover and
-// the window (`MainSurfaceModel`).
+// Central app state (DESIGN.md §4.5): owns the agent table and the
+// daemon's reconcile status (kept in sync via the daemon subscribe stream),
+// dispatches CLI subprocess calls for focus, sends Refresh's `reconcile`
+// request to the daemon, wires `agent_removed` into notification cleanup,
+// and owns the shared model of the popover and the window
+// (`MainSurfaceModel`). Reconcile itself runs in the daemon (§4.2 "running
+// reconcile").
 
 import AppKit
 import Combine
@@ -21,10 +23,11 @@ final class AppState: ObservableObject {
     @Published private(set) var connected = false {
         didSet { pushWarnings() }
     }
-    /// Either focus, resume, or reconcile returned exit 3 (§4.5: not
-    /// focus-only — a reconcile silenced by a missing Automation permission
-    /// would silently lose the whole backstop).
-    @Published var tccWarning = false {
+    /// The Automation (TCC) warning row (§4.5 "making failures visible"):
+    /// the daemon's reconcile status lists a denied terminal (a reconcile
+    /// silenced by a missing permission would silently lose the whole
+    /// backstop), or a focus, Resume or Branch exited 3.
+    @Published private(set) var automationWarning = AutomationWarningState() {
         didSet { pushWarnings() }
     }
     /// Settings > General "Appearance" (§4.5/§8.30, M27 T5): System /
@@ -50,8 +53,7 @@ final class AppState: ObservableObject {
     let resumeTerminal: ResumeTerminalSetting
     private let lifecycle: DaemonLifecycleManager
     /// Not `private`: the Setup Check tab (§4.5) also needs it to run
-    /// `shiibar-cc doctor --json` via `CLIRunner`, same as `focus` /
-    /// `runReconcile` below.
+    /// `shiibar-cc doctor --json` via `CLIRunner`, same as `focus` below.
     let helpersDirectory: URL?
     /// The Settings window's tabs and models (§4.5 "Settings window"),
     /// created on first use and kept for the app's lifetime, like the
@@ -74,11 +76,6 @@ final class AppState: ObservableObject {
                 loginItemEnabledProvider: { [weak self] in self?.loginItemEnabled ?? false }),
             resumeTerminal: resumeTerminal)
     }()
-    /// Drives periodic reconcile (§4.5/§8.22/§9): started once in `start()`,
-    /// invalidated in `deinit`. The interval/tolerance values live in
-    /// `PeriodicReconcile` (ShiibarCcCore) — the scheduler itself is
-    /// AppKit-only and can't move there.
-    private var periodicReconcileScheduler: NSBackgroundActivityScheduler?
     /// Drives the Conversations index warming (§4.6/§8.22/§9): kicked once at
     /// launch and then ~every 10 minutes so a `conversations search`'s
     /// catch-up stays small (interval/tolerance in `ConversationsIndexWarming`,
@@ -125,19 +122,17 @@ final class AppState: ObservableObject {
             runCommand: { arguments, completion in
                 DispatchQueue.global(qos: .userInitiated).async {
                     // Exit 2 (Jump: no such tab) is an expected outcome of
-                    // the row verbs; any failure of Refresh's reconcile
-                    // silently loses the backstop and must error-log
-                    // (`CLIRunner.reconcile`).
-                    let expected: Set<Int32> = arguments == CLIRunner.reconcileArguments ? [0] : [0, 2]
-                    let result = CLIRunner.run(arguments, helpersDirectory: helpersDirectory, expectedExitCodes: expected)
+                    // the row verbs.
+                    let result = CLIRunner.run(arguments, helpersDirectory: helpersDirectory, expectedExitCodes: [0, 2])
                     Task { @MainActor in completion(result.exitCode) }
                 }
             }
         )
 
         let root = StateDirectory.resolveRoot() ?? (NSHomeDirectory() + "/.local/state/shiibar-cc")
+        let socketPath = StateDirectory.socketPath(root: root)
         self.lifecycle = DaemonLifecycleManager(
-            socketPath: StateDirectory.socketPath(root: root),
+            socketPath: socketPath,
             daemonLogPath: StateDirectory.daemonLogPath(root: root),
             helpersDirectory: helpersDirectory,
             bundleVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -152,7 +147,19 @@ final class AppState: ObservableObject {
             self?.showRowForNotification(target)
         }
         surface.helpersDirectory = helpersDirectory
-        surface.onPermissionDenied = { [weak self] in self?.tccWarning = true }
+        surface.requestReconcile = { completion in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let outcome = DaemonSocketProbe.requestReconcile(socketPath: socketPath)
+                if case .failed = outcome {
+                    reconcileLog.error("Refresh's reconcile request got no answer from the daemon")
+                } else if case .answered(let status) = outcome, let error = status.error {
+                    reconcileLog.error("Refresh's reconcile round failed: \(error, privacy: .public)")
+                }
+                Task { @MainActor in completion(outcome) }
+            }
+        }
+        surface.onPermissionDenied = { [weak self] in self?.automationWarning.noteVerbPermissionDenied() }
+        surface.onReconcileStatus = { [weak self] status in self?.automationWarning.observeReconcile(status) }
         surface.onSurfaceShown = { [weak self] in
             // §4.5: re-evaluate the notification-permission warning row every
             // time the popover or the window shows (a permission changed in
@@ -180,12 +187,11 @@ final class AppState: ObservableObject {
         var warnings: [SurfaceWarning] = []
         if !connected { warnings.append(.disconnected) }
         if notificationManager.permissionDenied { warnings.append(.notificationsDenied) }
-        if tccWarning { warnings.append(.automationPermission) }
+        if automationWarning.isShown { warnings.append(.automationPermission) }
         surface.setWarnings(warnings)
     }
 
     deinit {
-        periodicReconcileScheduler?.invalidate()
         conversationsIndexScheduler?.invalidate()
     }
 
@@ -267,64 +273,26 @@ final class AppState: ObservableObject {
         // §4.5 "global hotkey": register the stored combination (M45 T1).
         hotKey.start()
         notificationManager.requestAuthorizationIfNeeded()
+        // Reconcile at startup, on reconnect and periodically is the
+        // daemon's (§4.2 "running reconcile"); the app only follows its
+        // status through the subscribe stream.
         lifecycle.onConnectedChanged = { [weak self] isConnected in
             self?.connected = isConnected
-            if isConnected {
-                // §4.5: reconcile on startup and on every reconnect
-                // (post-snapshot self-repair of daemon-absence gaps).
-                self?.runReconcile()
-            }
         }
         lifecycle.onEvent = { [weak self] event in
             self?.handle(event: event)
         }
         lifecycle.start()
-        schedulePeriodicReconcile()
         scheduleConversationsIndexWarming()
         kickConversationsIndexWarming()
-    }
-
-    /// Start the §4.5/§8.22 periodic reconcile: an `NSBackgroundActivityScheduler`
-    /// (interval/tolerance from `PeriodicReconcile`, ShiibarCcCore) that calls
-    /// `runReconcile` on the cadence in DESIGN.md §9.
-    /// Started once here at app launch; the OS scheduler owns "don't run
-    /// while asleep" (§8.22 — no custom screen-state/sleep detection is
-    /// written here; the activity simply doesn't fire during sleep and
-    /// resumes naturally on wake).
-    ///
-    /// The scheduler's block runs on its own background queue (not the main
-    /// actor), so the reconcile call is hopped onto `@MainActor` the same
-    /// way every other AppState entry point is. `completionHandler` is
-    /// invoked only after the reconcile subprocess actually finishes
-    /// (`runReconcile`'s completion callback) — per `NSBackgroundActivityScheduler`
-    /// docs, failing to call it would stop the activity from ever
-    /// rescheduling, silently ending the repeats.
-    private func schedulePeriodicReconcile() {
-        let scheduler = NSBackgroundActivityScheduler(identifier: "cc.shiibar.menubar.reconcile")
-        scheduler.interval = PeriodicReconcile.intervalSeconds
-        scheduler.tolerance = PeriodicReconcile.toleranceSeconds
-        scheduler.repeats = true
-        scheduler.qualityOfService = .utility
-        scheduler.schedule { [weak self] completionHandler in
-            guard let self else {
-                completionHandler(.finished)
-                return
-            }
-            Task { @MainActor in
-                self.runReconcile {
-                    completionHandler(.finished)
-                }
-            }
-        }
-        periodicReconcileScheduler = scheduler
     }
 
     /// Start the §4.6/§8.22 Conversations index warming: an
     /// `NSBackgroundActivityScheduler` (interval/tolerance from
     /// `ConversationsIndexWarming`, ShiibarCcCore) that runs
     /// `conversations index` on the §9 ~10-minute cadence so a search's
-    /// catch-up stays small. Same flow as `schedulePeriodicReconcile` above;
-    /// the OS scheduler owns "don't run while asleep" (§8.22). NO FSEvents —
+    /// catch-up stays small. The OS scheduler owns "don't run while asleep"
+    /// (§8.22). NO FSEvents —
     /// display freshness is driven by user actions, not file watching (§4.6).
     private func scheduleConversationsIndexWarming() {
         let scheduler = NSBackgroundActivityScheduler(identifier: "cc.shiibar.menubar.conversations-index")
@@ -374,9 +342,14 @@ final class AppState: ObservableObject {
 
     func handle(event: SubscribeEvent) {
         switch event {
-        case .snapshot(let snapshotAgents):
+        case .snapshot(let snapshotAgents, let reconcile):
+            // A missing or null status (no round completed yet) is no
+            // denial (§4.5 "making failures visible").
+            automationWarning.observeReconcile(reconcile)
             agents = snapshotAgents
             notificationManager.observeSnapshot(agents: agents)
+        case .reconcileStatus(let status):
+            automationWarning.observeReconcile(status)
         case .statusChanged(let agent):
             if let index = agents.firstIndex(where: { $0.target == agent.target }) {
                 agents[index] = agent
@@ -461,11 +434,11 @@ final class AppState: ObservableObject {
 
     // MARK: - Actions (§8.4: only read/jump/refresh/UX-setting verbs live here)
 
-    /// Raise the TCC warning row when a subprocess reported exit 3 (§4.5).
-    /// The nonzero-exit os_log line is emitted centrally by CLIRunner.
+    /// Raise the TCC warning row when focus reported exit 3 (§4.5). The
+    /// nonzero-exit os_log line is emitted centrally by CLIRunner.
     private func noteExitCode(_ exitCode: Int32) {
         if exitCode == 3 {
-            tccWarning = true
+            automationWarning.noteVerbPermissionDenied()
         }
     }
 
@@ -497,29 +470,6 @@ final class AppState: ObservableObject {
         // while one runs resends it to the new target.
         for target in MarkAllAsRead.targets(agents: agents) {
             surface.markRead(target: target)
-        }
-    }
-
-    /// Reconcile via the CLI (§3.5/§4.5 "running reconcile") for the
-    /// startup, daemon reconnect (`onConnectedChanged`) and periodic
-    /// triggers, so a permission failure surfaces even before the user ever
-    /// clicks anything. These runs show no transient on the message line;
-    /// exit 3 raises the warning row (§4.5). Refresh runs its own reconcile
-    /// through `MainSurfaceModel` (§4.6).
-    ///
-    /// `completion`: called after the subprocess finishes (any exit code),
-    /// on the main actor. Only the periodic reconcile scheduler
-    /// (`schedulePeriodicReconcile`) passes this — it needs to know when the
-    /// run is done to hand `NSBackgroundActivityScheduler` its completion
-    /// handler. Reconcile is idempotent, so overlapping runs from different
-    /// triggers need no serialization.
-    func runReconcile(completion: (() -> Void)? = nil) {
-        DispatchQueue.global(qos: .utility).async { [weak self, helpersDirectory] in
-            let result = CLIRunner.reconcile(helpersDirectory: helpersDirectory)
-            Task { @MainActor [weak self] in
-                self?.noteExitCode(result.exitCode)
-                completion?()
-            }
         }
     }
 
@@ -587,6 +537,14 @@ final class AppState: ObservableObject {
         lifecycle.shutdown {}
     }
 }
+
+/// os_log sink for Refresh's reconcile request: a request the daemon did
+/// not answer, or a round whose gather failed, must not be silent (§4.5).
+///   log show --last 1h --predicate 'subsystem == "cc.shiibar.menubar" AND category == "reconcile"'
+private let reconcileLog = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "cc.shiibar.menubar",
+    category: "reconcile"
+)
 
 /// os_log sink for Login Item toggle diagnostics. Same subsystem/category
 /// convention as `ShiibarCcMenuBarApp`'s auto-registration logger and

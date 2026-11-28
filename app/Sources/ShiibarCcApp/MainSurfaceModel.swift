@@ -6,12 +6,12 @@
 // open, the debounced `conversations search`, `conversations show` for the
 // conversation pane and its reload (§4.6 "conversation pane reload"), the
 // row verbs (focus / resume / resume --fork), and Refresh (the search plus
-// `shiibar-cc reconcile` — §4.6).
+// a `reconcile` request to the daemon — §4.6).
 // Both surfaces' views render from this object only; decisions live in Core.
 //
 // Every outward action is injectable (subprocess launchers, the row-verb
-// runner, UserDefaults, the clock) so tests drive it with spies and never
-// touch the real CLI, state dir, or defaults.
+// runner, the daemon request, UserDefaults, the clock) so tests drive it
+// with spies and never touch the real CLI, daemon, state dir, or defaults.
 
 import AppKit
 import Combine
@@ -249,15 +249,24 @@ final class MainSurfaceModel: ObservableObject {
     // MARK: - Injected dependencies
 
     var launchers: ConversationsLaunchers
-    /// Run `shiibar-cc` with these arguments (the row verbs, and `reconcile`
-    /// for Refresh); the completion receives the exit code on the main
-    /// actor.
+    /// Run `shiibar-cc` with these arguments (the row verbs); the
+    /// completion receives the exit code on the main actor.
     var runCommand: (_ arguments: [String], _ completion: @escaping @MainActor (Int32) -> Void) -> Void
+    /// Send `{"cmd":"reconcile"}` to the daemon for Refresh (§4.5 "running
+    /// reconcile") and hand the outcome to the completion on the main
+    /// actor. Set by AppState; until then (and in tests that do not set a
+    /// spy) the request never completes, like an unanswered one.
+    var requestReconcile: (_ completion: @escaping @MainActor (ReconcileRequestOutcome) -> Void) -> Void = { _ in }
+    /// The reconcile status Refresh's request was answered with: one more
+    /// observation of the daemon's latest status, as from the subscribe
+    /// stream (AppState: the warning row — §4.5).
+    var onReconcileStatus: (ReconcileStatus) -> Void = { _ in }
     /// The `--terminal` value for Resume / Branch: the Settings `Terminal`
     /// value (§4.6 "Resume and Branch"); the agent list plays no part.
     var resumeTerminal: () -> String
-    /// Exit 3 from a row verb or from Refresh's reconcile (§4.5: the shared
-    /// TCC warning row).
+    /// Exit 3 from a row verb (§4.5: the TCC warning row, shown until the
+    /// app quits). Refresh's denial reaches the row through
+    /// `onReconcileStatus` instead.
     var onPermissionDenied: () -> Void = {}
     var helpersDirectory: URL?
     private let defaults: UserDefaults
@@ -307,7 +316,9 @@ final class MainSurfaceModel: ObservableObject {
     /// The current Refresh's search result (true = success); nil until it
     /// lands.
     private var refreshSearchSucceeded: Bool?
-    /// The current Refresh's reconcile exit code; nil until it lands.
+    /// The current Refresh's reconcile result, as the `shiibar-cc
+    /// reconcile` exit code (`ReconcileRequestOutcome.exitCode`); nil until
+    /// it lands.
     private var refreshReconcileExitCode: Int32?
     private var refreshGeneration = 0
 
@@ -794,9 +805,9 @@ final class MainSurfaceModel: ObservableObject {
     // MARK: - Refresh
 
     /// Refresh (§4.6), from the header row's Refresh button and from ⌘R:
-    /// re-run the search with the same query (History) and run `shiibar-cc
-    /// reconcile` (Running), then wait for both. A Refresh while one is in
-    /// flight does nothing.
+    /// re-run the search with the same query (History) and send the daemon
+    /// a `reconcile` request (Running), then wait for both. A Refresh while
+    /// one is in flight does nothing.
     func refresh() {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -812,9 +823,13 @@ final class MainSurfaceModel: ObservableObject {
         // at once still counts for it.
         requestPaneReload(.refresh)
         performSearch()
-        runCommand(CLIRunner.reconcileArguments) { [weak self] exitCode in
-            guard let self, generation == self.refreshGeneration, self.isRefreshing else { return }
-            self.refreshReconcileExitCode = exitCode
+        requestReconcile { [weak self] outcome in
+            guard let self else { return }
+            if case .answered(let status) = outcome {
+                self.onReconcileStatus(status)
+            }
+            guard generation == self.refreshGeneration, self.isRefreshing else { return }
+            self.refreshReconcileExitCode = outcome.exitCode
             self.settleRefreshIfFinished()
         }
     }
@@ -1173,10 +1188,10 @@ final class MainSurfaceModel: ObservableObject {
         guard isRefreshing,
               let searchSucceeded = refreshSearchSucceeded,
               let reconcileExitCode = refreshReconcileExitCode else { return }
+        // A denial (`raisesAutomationWarning`) needs nothing more here: the
+        // warning row follows the reconcile status, which reached AppState
+        // through `onReconcileStatus` and the subscribe stream.
         let outcome = RefreshOutcome.decide(searchSucceeded: searchSucceeded, reconcileExitCode: reconcileExitCode)
-        if outcome.raisesAutomationWarning {
-            onPermissionDenied()
-        }
         isRefreshing = false
         if let transient = outcome.transient {
             setTransient(transient, autoClear: true)

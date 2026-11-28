@@ -13,6 +13,7 @@ pub mod core;
 pub mod logging;
 pub mod merge;
 pub mod paths;
+pub mod reconcile;
 pub mod server;
 pub mod state;
 pub mod transitions;

@@ -10,8 +10,9 @@ use crate::transitions::{self, Outcome};
 use crate::{log_debug, log_info};
 use crate::logging::Logger;
 use crate::paths::StateDir;
+use shiibar_cc_client::reconcile::GatherResult;
 use shiibar_cc_proto::{
-    Agent, InfoResponse, ListResponse, ReconcileSession, RemovalReason, ReportPayload,
+    Agent, InfoResponse, ListResponse, ReconcileSession, ReconcileStatus, RemovalReason, ReportPayload,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -27,7 +28,7 @@ pub const SWEEP_INTERVAL_SECS: u64 = 60;
 /// forever.
 pub const BROADCAST_CAPACITY: usize = 1024;
 
-/// The two live-update kinds pushed to subscribers after their initial
+/// The live-update kinds pushed to subscribers after their initial
 /// snapshot (§4.2). `Snapshot` itself isn't part of this: it's built fresh
 /// per new subscriber from the current table, not broadcast.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,6 +40,8 @@ pub enum BroadcastEvent {
         reason: RemovalReason,
         to: Option<String>,
     },
+    /// A reconcile round's outcome changed (§4.2 `reconcile_status`).
+    ReconcileStatus(ReconcileStatus),
 }
 
 pub struct Core {
@@ -49,6 +52,10 @@ pub struct Core {
     pub events_tx: broadcast::Sender<BroadcastEvent>,
     started_at: i64,
     last_report_at: Option<i64>,
+    /// The last completed reconcile round's result (§4.2 "reconcile
+    /// status"). In memory only: `None` until a round completes after
+    /// startup.
+    reconcile_status: Option<ReconcileStatus>,
 }
 
 impl Core {
@@ -68,6 +75,7 @@ impl Core {
             events_tx,
             started_at,
             last_report_at: None,
+            reconcile_status: None,
         })
     }
 
@@ -269,12 +277,12 @@ impl Core {
         }
     }
 
-    /// Handle `{"cmd":"reconcile","complete":...,"sessions":[...]}` (§3.5).
-    /// `sessions` is the client's gathered live list from `claude agents`
-    /// (already translated to shiibar's status vocabulary and given targets,
-    /// §3.5); `complete` says whether every terminal scan the client
-    /// attempted was trustworthy enough to prune from (§7-1: a partial or
-    /// failed scan must never be treated as "this session is gone").
+    /// Apply one reconcile live list (§3.5). `sessions` is the gather's live
+    /// list from `claude agents` (already translated to shiibar's status
+    /// vocabulary and given targets, §3.5); `complete` says whether every
+    /// terminal scan the gather attempted was trustworthy enough to prune
+    /// from (§7-1: a partial or failed scan must never be treated as "this
+    /// session is gone").
     ///
     /// Application order (§3.6 "merging by pid"), so that the result does not
     /// depend on the order of `sessions`:
@@ -384,6 +392,38 @@ impl Core {
         for event in broadcasts {
             let _ = self.events_tx.send(event);
         }
+    }
+
+    /// Apply one reconcile round's gather result (§3.5, §4.2 "running
+    /// reconcile") and record it as the reconcile status. A failed gather
+    /// (`error`) has no live list, so nothing is applied. `reconcile_status`
+    /// is broadcast, after the round's agent events, when `complete`,
+    /// `permission_denied` or `error` differ from the previous round's (the
+    /// first round always counts as a change); `finished_at` alone does not.
+    pub fn apply_reconcile_round(&mut self, result: &GatherResult) -> ReconcileStatus {
+        if result.error.is_none() {
+            self.handle_reconcile(result.complete, &result.sessions);
+        }
+        let status = ReconcileStatus {
+            complete: result.complete,
+            permission_denied: result.permission_denied.clone(),
+            error: result.error.clone(),
+            finished_at: self.clock.now(),
+        };
+        let changed = self
+            .reconcile_status
+            .as_ref()
+            .is_none_or(|previous| status.differs_in_outcome_from(previous));
+        self.reconcile_status = Some(status.clone());
+        if changed {
+            let _ = self.events_tx.send(BroadcastEvent::ReconcileStatus(status.clone()));
+        }
+        status
+    }
+
+    /// The last completed round's result, for the `subscribe` snapshot.
+    pub fn reconcile_status(&self) -> Option<ReconcileStatus> {
+        self.reconcile_status.clone()
     }
 
     /// Apply one reconcile session (§3.5 step 3) to the entry at `idx`

@@ -49,7 +49,7 @@ async fn fixtures_replay_matches_expected_subscribe_sequence() {
     let mut sub = daemon.subscribe().await;
     // Initial snapshot: nothing registered yet.
     match sub.next_event().await {
-        SubscribeEvent::Snapshot { agents } => assert!(agents.is_empty()),
+        SubscribeEvent::Snapshot { agents, .. } => assert!(agents.is_empty()),
         other => panic!("expected empty snapshot, got {other:?}"),
     }
 
@@ -169,7 +169,7 @@ async fn elicitation_and_prompt_input_exit_fixtures_replay() {
 
     let mut sub = daemon.subscribe().await;
     match sub.next_event().await {
-        SubscribeEvent::Snapshot { agents } => assert!(agents.is_empty()),
+        SubscribeEvent::Snapshot { agents, .. } => assert!(agents.is_empty()),
         other => panic!("expected empty snapshot, got {other:?}"),
     }
 

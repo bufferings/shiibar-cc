@@ -14,12 +14,37 @@ use shiibar_ccd::clock::SystemClock;
 use shiibar_ccd::core::Core;
 use shiibar_ccd::logging::{Level, Logger};
 use shiibar_ccd::paths::StateDir;
+use shiibar_ccd::reconcile::{Gatherer, Reconciler, Sleeper};
 use shiibar_ccd::server;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// The daemon's gather in these tests: always a failed gather, so no
+/// reconcile round runs `claude`, `ps` or `osascript` or changes an entry.
+struct NoGather;
+
+impl Gatherer for NoGather {
+    fn gather(&self) -> shiibar_cc_client::reconcile::GatherResult {
+        shiibar_cc_client::reconcile::GatherResult {
+            complete: false,
+            sessions: Vec::new(),
+            permission_denied: Vec::new(),
+            error: Some("no gather in these tests".to_string()),
+        }
+    }
+}
+
+/// Timers that never fire: no periodic round and no hold limit.
+struct NeverSleeper;
+
+impl Sleeper for NeverSleeper {
+    fn sleep(&self, _duration: Duration) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        Box::pin(std::future::pending())
+    }
+}
 
 pub struct TestDaemon {
     pub sock_path: PathBuf,
@@ -53,7 +78,14 @@ impl TestDaemon {
                 let core = Arc::new(Mutex::new(core));
                 let shutdown = Arc::new(tokio::sync::Notify::new());
                 let sock = state_dir.socket();
-                server::serve(listener, core, shutdown, sock).await;
+                let reconciler = Reconciler::new(
+                    core.clone(),
+                    Arc::new(NoGather),
+                    Arc::new(SystemClock),
+                    Logger::new(Level::Debug),
+                );
+                reconciler.start(Arc::new(NeverSleeper), shutdown.clone());
+                server::serve(listener, core, reconciler, shutdown, sock).await;
             });
         });
 

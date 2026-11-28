@@ -128,7 +128,8 @@ reconcile で `waiting` への遷移に気づいた場合も、未確認とし�
 ### 3.3 status の source(2 つ)
 
 - **hooks(リアルタイム push・主軸)**: イベントを受けて即座に status を更新(§3.4)
-- **`claude agents --json`(reconcile)**: アプリ起動時・daemon 再接続時・定期(約 1 分。§4.5/§9)・Refresh(§4.6)で実行(§3.5)。
+- **`claude agents --json`(reconcile)**: daemon が、起動時・定期(約 1 分。§9)・`reconcile` の要求(アプリの Refresh — §4.6、
+  `shiibar-cc reconcile` — §4.4)で実行する(§3.5。契機と実行の流れは §4.2「reconcile の実行」)。
   Claude 自身の権威ある一覧を **status の正**として突き合わせ、daemon 不在中の取りこぼしを直す backstop。
   claude agents の status(4 値)は shiibar の status に `busy` / `shell` → working、`waiting` → waiting、
   `idle` → idle と対応する
@@ -181,43 +182,49 @@ SessionEnd の時点で制御端末を持たない — §7-12)。daemon は、`s
 
 ### 3.5 reconcile(claude agents ベース)
 
-gather は client 側(ターミナルモジュール。§4.3)、適用は daemon の `reconcile` コマンド(§4.2)。client は
-`claude agents --json` を実行し、各セッションについて:
+gather と適用の両方を daemon が実行する(契機と実行の流れは §4.2「reconcile の実行」)。gather のコード(ターミナルモジュールと reconcile のモジュール)は
+`shiibar-cc-client` にあり、daemon が呼び出す(§4.3)。gather は `claude agents --json` を実行し、各セッションについて、次の手順で live 一覧
+(適用の入力)を作成する:
 
 1. **target を導出**: `pid → tty(`ps`)` を取り、**起動中の対応ターミナル**の走査結果と突き合わせる —
    iTerm2 のセッション tty に一致すれば `iterm2:<UUID>`(§7-1)、Terminal.app のタブ tty に一致すれば
    `apple-terminal:<tty パス>`(§7-7。`ps` の tty は `/dev/` 無しなので前置して正規化する)、
    Ghostty の terminal の tty に一致すれば `ghostty:<tty パス>`(§7-8。正規化は同じ)。
-   **tty を持ち、どの走査にも一致しないセッションは、`process:<pid>` で送る**(対応ターミナル以外で実行しているセッション。§8.66)。
+   **tty を持ち、どの走査にも一致しないセッションは、`process:<pid>` で live 一覧に含める**(対応ターミナル以外で実行しているセッション。§8.66)。
    ターミナルのウィンドウを閉じた直後の、終了の途中のセッションも、この条件に該当する(ウィンドウを閉じてから SessionEnd の hook までの約 3.5〜5.5 秒の間、
    `claude` のプロセスは tty を持ったまま動作し、ターミナルの走査には無い — §7-12)。この間に走査が完全な回があると、エントリは `process:<pid>` に付け替わり
    (§3.6「pid による統合」)、その後の SessionEnd が、`session_id` の一致で削除する(§3.6「`target` を持たない SessionEnd」)。
    `ps` の出力に無い pid(`claude agents` の実行の後に終了したプロセス)と、tty を持たない pid(ターミナルを持たないセッション。
-   実行中のセッションの Bash ツールが起動した `claude -p` のプロセスも、tty を持たない — §7-9)は、送らない。
-   **対話でない方法で起動したセッションの pid も、送らない**: `claude agents` の一覧は、`claude -p` のプロセスも `kind` が `interactive` のセッションとして返す(§7-13)。
+   実行中のセッションの Bash ツールが起動した `claude -p` のプロセスも、tty を持たない — §7-9)は、含めない。
+   **対話でない方法で起動したセッションの pid も、含めない**: `claude agents` の一覧は、`claude -p` のプロセスも `kind` が `interactive` のセッションとして返す(§7-13)。
    pid ごとに、Claude Code の `~/.claude/sessions/<pid>.json` の `entrypoint` を読み取り、値が `sdk-cli` の pid を除外する(§8.67。
-   このファイルを読み取る処理は、live/past の判定と同じく、`crates/shiibar-cc` の会話のモジュールに配置し、client には、pid から値を返す処理として渡す — §4.6)。
+   このファイルを読み取る処理は、gather と同じく `shiibar-cc-client` の reconcile のモジュールに配置し、gather には、pid から値を返す処理として渡す。
+   テストでは、この処理を差し替える — §4.3)。
    ファイルが無い、読み取れない、JSON として解釈できない、`entrypoint` が無い、値が `sdk-cli` 以外の場合は、除外しない。
-   どのセッションにも、`claude agents` の一覧の pid を付けて送る(§4.2 の `pid`)。
-   ただし、**試みた走査のいずれかが失敗/不完全なときは、どの走査にも一致しないセッションを、更新専用(§4.2 の `update_only`)として送る**
+   どのセッションにも、`claude agents` の一覧の pid を付けて含める(live 一覧の `pid`。live 一覧の項目は §4.2「reconcile の実行」)。
+   ただし、**試みた走査のいずれかが失敗/不完全なときは、どの走査にも一致しないセッションを、更新専用(live 一覧の `update_only`)として含める**
    (target は、完全な回と同じ `process:<pid>` である)
    (走査が取りこぼした対応ターミナルのセッションを、`process:` の target で二重に登録しないため。daemon は、更新専用のセッションでは、
    登録済みのエントリの更新だけを行い、エントリの作成と target の付け替えを行わない — §3.6「pid による統合」)。
-   **1 つのターミナルの走査の失敗(オートメーションの権限の拒否を含む)は、ほかのターミナルの走査と、その結果の送信を止めない**
-   (失敗したターミナルは、その回の走査を不完全にするだけである。権限の拒否があった回は、送信の後に exit 3 で終了する — §4.4)。
+   **1 つのターミナルの走査の失敗(オートメーションの権限の拒否を含む)は、ほかのターミナルの走査と、その結果の適用を止めない**
+   (失敗したターミナルは、その回の走査を不完全にするだけである。権限の拒否があったターミナルは、その回の結果の `permission_denied` に、
+   target の prefix で記録する — §4.2「reconcile の状態」)。
    未起動のターミナルには AppleScript を投げない(is-running 照会は起動を誘発しない。§7-7)—
    未起動 = そのターミナルのセッションは存在しないので、空の走査結果と同じ扱いでよい。
    **試みた走査のいずれかが失敗/不完全なとき(-1719 等。§7-1)は、その回は prune を行わない**(生存確認できないものを消さない。
-   client は `complete:false` を付けて送り、daemon は prune だけを省いて add / update は行う。§4.2)。
+   gather は live 一覧に `complete:false` を付け、daemon は prune だけを省いて add / update は行う)。
    **`ps` の実行が失敗した回(実行のエラー、または 0 以外の終了コード)も、走査が不完全な回として扱う**: ターミナルの走査の結果に関係なく、
-   `complete:false` で送る(起動中のターミナルが無く、どのターミナルの走査も完全である回を含む)。この回は、`process:<pid>` のセッションを送らない
-   (どの pid が tty を持つかを確認できないため)。ターミナルの走査で一致したセッションは、送る。
+   `complete:false` にする(起動中のターミナルが無く、どのターミナルの走査も完全である回を含む)。この回は、`process:<pid>` のセッションを含めない
+   (どの pid が tty を持つかを確認できないため)。ターミナルの走査で一致したセッションは、含める。
    tty を確認できなかったセッションを、prune で削除しないためである
-2. **status をマップ**(client 側): `busy` / `shell` → working、`waiting` → waiting、`idle` → idle。
+2. **status をマップ**(gather の中): `busy` / `shell` → working、`waiting` → waiting、`idle` → idle。
    **未知の status 値は working とみなす**(セッションを live 一覧から落とすと prune で生きたエントリを
    消しかねない。追跡を維持し、flag は立てない)
 
-daemon は受け取った live 一覧(target / status / cwd / session_id / waitingFor)を **claude agents を正として**適用する:
+**`claude agents --json` を実行できない、または出力を一覧として解釈できない回は、gather の失敗である**: live 一覧を作成せず、適用もしない
+(エントリを変更しない)。その回の結果の `error` に理由を記録する(§4.2「reconcile の状態」)。
+
+daemon は gather の live 一覧(target / status / cwd / session_id / waitingFor)を **claude agents を正として**適用する:
 
 3. **突き合わせ(キー = target。適用する順序と、pid が同じエントリの target の付け替えは §3.6「pid による統合」の「reconcile」)**:
    - 未追跡 → **追加**。`idle` / `waiting` なら unreviewed を立てる(新発見 = あなたが未確認)
@@ -226,7 +233,7 @@ daemon は受け取った live 一覧(target / status / cwd / session_id / waiti
      既知セッションが `idle` へ遷移した場合は立てない(完了は claude agents から判別できない。§8.12)が、
      `waiting` → `idle` で**既に立っている flag は保持**する(まだ見ていない事実は変わらない。§3.2)。
      status が不変なら flag は触らず、`last_seen` を更新する(生きたエントリを stale sweep で消さないため)。
-     `waiting` の場合は `message` を `waitingFor`(ワイヤ上は `waiting_for`。§4.2)で更新する
+     `waiting` の場合は `message` を `waitingFor`(live 一覧の項目では `waiting_for`。§4.2)で更新する
    - **prune**: 走査が成功し、かつ claude agents の live 集合に無い target を削除し `agent_removed` を配信
      (その回のセッションをすべて適用し、target の付け替えを終えた後のエントリで判定する)。
      `process:` のエントリも、同じ規則で削除する(`claude agents` の一覧から無くなった時点で、終了とみなす)
@@ -291,7 +298,7 @@ reconcile は Claude 自身の権威ある登録簿を正とするので、「�
   - **reconcile(走査が不完全な回)の更新専用のセッション**(§3.5): 適用するエントリを、hook の report の (a)、(b) と同じ順で決め、
     §3.5 の 3 の「既知」の規則をそのまま適用する(status、unreviewed、`message`、`since`、`last_seen`。`session_id` と `cwd` も上書きする)。
     該当するエントリが無ければ、何も実行しない。エントリの作成、target の付け替え、prune は実行しない。
-    daemon は、更新専用のセッションを、`complete` の値に関係なく、この規則で適用する(client は、更新専用のセッションを、走査が不完全な回にだけ送る)
+    daemon は、更新専用のセッションを、`complete` の値に関係なく、この規則で適用する(gather は、更新専用のセッションを、走査が不完全な回の live 一覧にだけ含める)
   - **reconcile(走査が不完全な回)の、更新専用でないセッション**(成功した走査に一致したセッション。target T、pid P): target が T のエントリがあれば、
     「既知」として適用する。無くて、pid が P と同じエントリがあれば、そのエントリに「既知」を適用する(target は付け替えない。エントリは作成しない)。
     どちらも無ければ、「未追跡」として追加する(§3.5 の 3)。prune は実行しない。
@@ -444,7 +451,7 @@ Rust 製 daemon。tokio + Unix socket。
 // target を持たない report は、SessionEnd だけである。ほかのイベントの、target を持たない report には、次のエラーを返し、状態を変更しない
 // → {"ok":false,"error":"invalid request: report without target is only valid for SessionEnd"}
 
-// 現在の全エージェント状態
+// 現在の全エージェント状態。daemon の起動の直後は、起動時の reconcile の適用まで応答を保留する(下記「reconcile の実行」)
 {"cmd":"list"}
 // → {"ok":true,"agents":[{"target":"…","status":"waiting","unreviewed":true,"session_id":"…","cwd":"…",
 //      "task":"…","message":"…","last_assistant_message":"…","since":…,"last_seen":…,
@@ -452,7 +459,9 @@ Rust 製 daemon。tokio + Unix socket。
 
 // イベント購読(接続を保持し、1 行ずつ push)
 {"cmd":"subscribe"}
-// → 最初に {"event":"snapshot","agents":[…]} を 1 行 push(初期スナップショット)。以降:
+// → 最初に {"event":"snapshot","agents":[…],"reconcile":{…}} を 1 行 push(初期スナップショット)。
+//    reconcile は reconcile の状態(§4.2「reconcile の状態」。reconcile の応答の "reconcile" と同じ形)で、
+//    まだ完了した回が無い場合は null。daemon の起動の直後は、起動時の reconcile の適用まで、この行を保留する(下記「reconcile の実行」)。以降:
 //    {"event":"status_changed","agent":{…}}   … status / unreviewed / session_id / cwd / task / message /
 //                                                last_assistant_message / last_report_at のいずれかが変わったとき
 //                                                (created_at は不変。last_report_at は hook report ごとに変わるため
@@ -463,19 +472,18 @@ Rust 製 daemon。tokio + Unix socket。
 //      直後に、新しい target の status_changed が続く)。
 //      アプリは通知の掃除で session_end を除外するのに使う(§4.5)。未知の reason は "remove" と同扱いでよい
 //    (last_seen だけの更新では配信しない)
+//    {"event":"reconcile_status","reconcile":{…}}   … reconcile の回が完了し、reconcile の状態の complete / permission_denied / error の
+//                                                    いずれかが、前に完了した回と変わったとき(最初に完了した回では常に配信する。
+//                                                    finished_at だけの変化では配信しない)。その回の status_changed / agent_removed の後に配信する
 
-// reconcile(claude agents の live 一覧を client が gather して送る。§3.5)
-// daemon が claude agents を正として add / update / prune / flag を適用する。
-// complete = 試みたターミナル走査がすべて完全だったか。false(または欠落)なら prune を行わない(§3.5)
-// pid = claude agents の一覧の pid(任意の項目)。update_only = true のセッションは、登録済みのエントリ(target が同じ、
-// 無ければ pid が同じ)の更新だけに使用し、エントリの作成と target の付け替えを行わない
-// (走査が不完全な回の、どの走査にも一致しないセッション。§3.5・§3.6「pid による統合」。欠落は false)
-{"cmd":"reconcile","complete":true,"sessions":[
-  {"target":"…","session_id":"…","cwd":"…","status":"waiting","waiting_for":"permission prompt","pid":48213}
-]}  // → {"ok":true}
-{"cmd":"reconcile","complete":false,"sessions":[
-  {"target":"process:48301","session_id":"…","cwd":"…","status":"idle","pid":48301,"update_only":true}
-]}  // → {"ok":true}
+// reconcile(§3.5)。daemon が gather と適用を実行し、適用の後に、その回の reconcile の状態を返す(下記「reconcile の実行」)。
+// 応答を返す回は、この要求を受け取った後に開始した回である(実行中の回があれば、その次の回)
+{"cmd":"reconcile"}
+// → {"ok":true,"reconcile":{"complete":true,"permission_denied":[],"error":null,"finished_at":1751600300}}
+// 権限の拒否があった回:
+// → {"ok":true,"reconcile":{"complete":false,"permission_denied":["iterm2"],"error":null,"finished_at":1751600360}}
+// gather が失敗した回(§3.5)も、ok は true である(要求は処理した。結果は reconcile の内容で表す):
+// → {"ok":true,"reconcile":{"complete":false,"permission_denied":[],"error":"claude agents could not be run: …","finished_at":1751600420}}
 
 // エントリの手動削除・既読化(shiibar-cc remove / seen。seen は、focus の成功時、アプリで利用者が選択した行の選択が続いた時点、Mark all as read で送られる)
 {"cmd":"remove","target":"…"}   // → {"ok":true}(未登録でも ok)
@@ -494,7 +502,9 @@ Rust 製 daemon。tokio + Unix socket。
 - 接続は 1 リクエスト 1 レスポンス(`report` はレスポンスなし、`subscribe` のみストリームとして接続維持)
 - 不正な JSON・未知の `cmd` には `{"ok":false,"error":"…"}` を返して接続を閉じる
 - **処理順序**: daemon は接続の accept 順・受信順に直列で処理する。観測可能な順序は subscribe ストリームが定義する
-  (テストは watch の出力列を assert すればよい。sleep 同期は不要)
+  (テストは watch の出力列を assert すればよい。sleep 同期は不要)。
+  例外は、daemon の起動の直後の `subscribe` の snapshot と `list` の保留と、reconcile の gather である(下記「reconcile の実行」。
+  gather は直列の流れの外で実行し、その結果の適用は直列の流れで実行する)
 - **前方互換**: クライアントは未知の `event` / `status` / フィールドを無視すること(バージョン番号は設けない)
 - **target の種類**: daemon は target を解釈しない(§2。§3.6「pid による統合」は、target の文字列の一致と `pid` だけで判定する)。
   クライアントは、target の prefix で、そのセッションのタブへジャンプできるかどうかを判定する —
@@ -509,7 +519,7 @@ Rust 製 daemon。tokio + Unix socket。
   (`ok` を返して、何も変更しない)。古い target を対象にした `wait` は、エントリが削除されたものとして終了する
 - **アプリ、daemon、CLI は、同じバージョンを一緒に配布する**(アプリのバンドルに同梱する)。アプリは、バージョンが異なる daemon に
   アタッチしない(起動中の daemon を終了させて、同梱の daemon を起動する — §4.5「daemon のライフサイクル管理」)ので、
-  アプリを起動している間は、`rekey`、`to`、`pid`、`update_only` を知らない daemon との組み合わせにならない
+  アプリを起動している間は、`rekey`、`to`、`pid`、reconcile の状態(snapshot の `reconcile`、`reconcile_status`、`reconcile` の応答)を知らない daemon との組み合わせにならない
   (バージョンが異なる daemon にアタッチする場合の例外は、§4.5「daemon のライフサイクル管理」)
 - 送信が詰まった subscriber は切断され得る(実装は bounded channel。容量は実装定数でありプロトコル契約ではない。
   クライアントは再接続すれば snapshot で回復する)
@@ -517,7 +527,7 @@ Rust 製 daemon。tokio + Unix socket。
 #### 運用
 
 - **起動シーケンス**: socket ファイルが既に存在する場合、接続を試行 → 応答があれば二重起動として即終了、
-  応答がなければ stale socket として unlink してから bind
+  応答がなければ stale socket として unlink してから bind。bind と state.json の復元の後に、最初の reconcile を開始する(下記「reconcile の実行」)
 - **状態スナップショット**: 状態が実際に変化したとき(report は **last_seen のみの更新も変化に含む**。
   remove / seen / stale スイープは効果があった場合のみ。無視されたイベントでは書かない)に
   全状態を `state.json` へ atomic に上書き(tmp + rename)。起動時に読み込んで復元する(daemon 再起動で waiting の存在が消えないこと。
@@ -531,14 +541,47 @@ Rust 製 daemon。tokio + Unix socket。
   開発時および M4 以前のドッグフーディングは `shiibar-ccd --foreground` で手動起動する。
   daemon 不在中の report は失われる(許容。§8.8)
 
+#### reconcile の実行
+
+- **daemon が gather と適用の両方を実行する**(§3.5)。gather のコードは `shiibar-cc-client` にあり(§4.3)、daemon は、実際の `claude agents --json`、`ps`、
+  `osascript` を実行して呼び出す。daemon はアプリが `Process` で起動するので、daemon が送る Apple Events の許可は、アプリの名前で扱われる(§7-14)
+- **契機**: (1) daemon の起動時(下記)、(2) 定期(下記)、(3) `reconcile` の要求(アプリの Refresh — §4.6、`shiibar-cc reconcile` — §4.4)
+- **live 一覧**(gather の結果で、適用の入力。ワイヤには載らない): 回の全体に `complete`(試みた走査がすべて完全だったか。false なら prune を行わない — §3.5)を持ち、
+  セッションごとに `target` / `session_id` / `cwd` / `status`(shiibar の 3 値)/ `waiting_for`(`claude agents` の `waitingFor`。status が waiting のときだけ)/
+  `pid`(`claude agents` の一覧の pid)/ `update_only`(更新専用。登録済みのエントリ — target が同じ、無ければ pid が同じ — の更新だけに使用し、
+  エントリの作成と target の付け替えを行わない。§3.5・§3.6「pid による統合」)を持つ
+- **gather は、要求の直列の処理(上記「処理順序」)を止めない**: gather は別のスレッドで実行し、結果の適用だけを、ほかの要求と同じ直列の流れで実行する。
+  gather の実行中に届いた report などの要求は、通常どおり先に処理する
+- **同時に実行する gather は 1 つまで**: gather の実行中に新しい契機(`reconcile` の要求、定期)が来た場合は、実行中の回の完了の後に、もう 1 回だけ実行する
+  (その間に来た契機は、すべてその 1 回にまとめる)。`reconcile` の要求への応答は、その要求を受け取った後に開始した回の適用の後に返す
+  (要求を受け取った時点で実行中だった回の結果では、応答しない)
+- **起動時**: socket の bind と state.json の復元の後に、最初の回を開始する。**その回の適用が終わるまで、`subscribe` の snapshot と `list` の応答を保留し、
+  適用の後に返す**(report、`info`、`seen`、`remove`、`shutdown`、`reconcile` は保留しない)。gather が §9 の上限の時間を超えた場合は、保留を解除して、
+  その時点の状態で応答する(回は続け、完了した時点で通常どおり適用して配信する)。gather が失敗した回(§3.5)も、その時点で保留を解除する。
+  これにより、アプリを終了している間に待ち始めたセッションは、アプリの起動の後の最初の snapshot(通知の基準 — §4.5「デスクトップ通知」)に、未確認の状態で含まれる
+- **定期**: 直前の回(契機に関係なく)の完了から §9 の間隔が過ぎたら、次の回を開始する。最初の間隔は、起動時の回の完了から計る。
+  回の実行中は、定期の契機を出さない(完了から計るため)。daemon の時計(壁時計の epoch 秒)での経過と、daemon が動作していた時間のどちらかが §9 の間隔以上になったら、次の回を開始する(§9)。
+  **システムのスリープの間に過ぎた回は、復帰の後に 1 回だけ実行する**(壁時計はスリープの間も進むので、復帰の後の最初の確認で間隔が過ぎている。
+  たまった回をまとめて実行しない)
+- **reconcile の状態**: daemon は、最後に完了した回の結果を保持する。`complete`(その回の live 一覧の `complete`。gather が失敗した回は false)/
+  `permission_denied`(その回にオートメーションの権限の拒否(TCC)があったターミナルの target の prefix — `iterm2` / `apple-terminal` / `ghostty` — の配列。
+  §4.3「振り分けの規則」の順に並べる。拒否が無ければ空の配列)/ `error`(gather が失敗した回の理由の文字列。それ以外の回は null)/
+  `finished_at`(回が完了した時刻。epoch 秒)。`subscribe` の snapshot に含め、変化を `reconcile_status` で配信する(上記「リクエスト種別」)。
+  state.json には保存しない(daemon の起動の直後は、完了した回が無い)
+- **ログ**: 回の開始(契機)と完了(`complete`、`permission_denied`)を info、gather の失敗(理由)を error で記録する
+
 ### 4.3 shiibar-cc-proto / shiibar-cc-client(`crates/shiibar-cc-proto`, `crates/shiibar-cc-client`)
 
 - `shiibar-cc-proto`: メッセージ型(serde)と NDJSON codec。daemon / ctl で共有
   (メニューバーアプリは Swift なので共有しない。プロトコル = NDJSON 自体を安定境界とする)
 - `shiibar-cc-client`: socket 接続、list / subscribe / wait のクライアント実装と、
   **ターミナルモジュール(iterm2 / apple_terminal / ghostty)**
-    (モジュール名は target の prefix と同名 — ハイフンは Rust の識別子制約でアンダースコアになる)
+    (モジュール名は target の prefix と同名 — ハイフンは Rust の識別子制約でアンダースコアになる)と、reconcile の gather(`reconcile` モジュール)
   - `wait` は subscribe 1 本で実装する(最初に snapshot が来るので、別途 list を叩く必要はない)
+  - **reconcile の gather**(§3.5 の 1・2): `claude agents --json` の解釈、`ps`、各ターミナルモジュールの `<ターミナル>_targets` を組み合わせて、
+    live 一覧(§4.2「reconcile の実行」)と、権限の拒否があったターミナルの prefix と、gather の失敗の理由を返す。**gather を呼び出すのは daemon である**
+    (shiibar-ccd はこのクレートに依存する。§4.2「reconcile の実行」)。`~/.claude/sessions/<pid>.json` の `entrypoint` を読み取る処理(§3.5 の 1)も、このモジュールに置く。
+    `claude agents` の実行、`ps` の実行、osascript の実行、`entrypoint` の読み取りは、それぞれ差し替え可能にする(テストは実物を実行しない)
   - **ターミナルモジュールの共通規則**: 各ターミナルの知識(ID 形式・AppleScript)はそのモジュールに
     のみ存在させる。target の prefix(§2)で同名のモジュールに振り分ける入口を 1 箇所だけ持ち、
     trait 等の抽象層は作らない(§8.2・§8.66 — 実物 3 例の共通部分は「対になる 5 関数」
@@ -673,7 +716,7 @@ shiibar-cc wait <selector> --status waiting|idle|working [--timeout SEC]
 shiibar-cc watch              # subscribe のイベントを行 JSON で標準出力へ
 shiibar-cc focus <selector>   # ジャンプ。成功時: daemon に seen を送る
 shiibar-cc focused            # 前面の対応ターミナル(iTerm2 / Terminal.app / Ghostty)の前面セッションの target を出力(なければ exit 2)
-shiibar-cc reconcile          # claude agents + ターミナル走査(iterm2_targets / apple_terminal_targets / ghostty_targets)を gather → daemon に reconcile を送る(§3.5)。アプリが起動時・再接続時・定期(§4.5)・Refresh で呼ぶ
+shiibar-cc reconcile          # daemon に reconcile の要求を送り、daemon が実行した回の結果を待つ(gather は daemon が実行する。§3.5・§4.2「reconcile の実行」)
 shiibar-cc remove <selector>  # 幽霊エントリの手動削除(通常は reconcile が自動で消す)
 shiibar-cc seen <selector>    # unreviewed フラグを消す(daemon に seen を送る。アプリが、利用者が選択した行の選択が続いた時点と、Mark all as read で target ごとに呼ぶ。§4.5)
 shiibar-cc resume --cwd <dir> [--terminal iterm2|apple-terminal|ghostty] [--fork] <session-id>  # 新しいターミナルウィンドウを開き <dir> で claude --resume を実行(既定 iterm2。--fork は分岐。アプリの Resume / Branch が呼ぶ。§4.6)
@@ -697,8 +740,10 @@ shiibar-cc doctor             # 診断(下記)
   2 該当なし(wait では対象消滅。理由は stderr に出す) /
   3 osascript 権限(TCC)エラー / 124 wait タイムアウト。
   **例外は `report` のみ**: hooks を阻害しないため、daemon 不在・タイムアウトを含め常に exit 0(§4.1)。
-  **reconcile は、1 つのターミナルの走査が TCC エラーになっても、ほかのターミナルの走査の結果を daemon に送ってから、exit 3 で終了する**
-  (その回は `complete:false` である — §3.5。1 つのターミナルの権限の拒否で、ほかのターミナルと、対応ターミナル以外のセッションの照合を止めない)
+  **reconcile の exit code** は、応答の reconcile の状態(§4.2)で決める: 0 完了(`complete` が false の回も 0 で、stderr に、その回の prune を省いた旨を出す)/
+  1 daemon に接続できない、応答を受け取れない、または `error` が null でない(stderr に理由)/
+  3 `permission_denied` が空でない(stderr に、拒否されたターミナルを出す。権限の拒否があった回も、ほかのターミナルの走査の結果は適用されている — §3.5)。
+  CLI は gather を実行しない(`claude agents`、`ps`、`osascript` を実行しない)
 - **wait の selector 解決**: 開始時に 1 回解決し、以降はその target を追う(未登録なら出現を待つ)。
   `--timeout` 省略時は無限に待つ
 - **resume は daemon に接続しない**(ターミナルモジュール直呼び。§4.3 の `open_resume_window`)。
@@ -1517,6 +1562,8 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   - 発火は unreviewed の立ち上がりごとに 1 回(再接続 snapshot / reconcile 経由で気づいた unreviewed も含む。切断中の遷移を取りこぼさない)。同じ立ち上がりを二重に通知しないよう発火済みを記録する。
     ただし**アプリ起動後の最初の snapshot は基準線**とし、そこに既に立っている unreviewed には通知しない
     (起動時に過去の未読を再通知しない — 積み残しは未確認の点が示す。起動後の再接続 snapshot は発火対象のまま)。
+    daemon は、起動時の reconcile を適用してから最初の snapshot を返す(§4.2「reconcile の実行」)ので、アプリを終了している間に
+    待ち始めたセッションは、アプリが daemon を起動した場合も、この基準線に含まれる(通知されず、未確認の点が付く)。
     **reason が `rekey` の `agent_removed`(§3.6「pid による統合」。`to` が新しい target)は、削除ではなく、target の付け替えとして扱う**:
     発火済みの記録、発火を待っている遅延通知、一覧の行の選択、会話ペインの表示を、`to` の target に引き継ぐ
     (target が付け替わっただけのエントリを、新しい立ち上がりとして通知しない。待っている遅延通知は、`to` の target の最新の状態で再確認し、
@@ -1574,8 +1621,11 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   (切断はトレイ全体のグレー化が一次シグナルなので、一覧を優先し警告を下に配置する) —
   daemon と切断中(再接続バックオフ中。古いスナップショットを正常と誤認させない。
   **切断中はトレイ全体もグレー化**する)/ 通知権限が denied /
-  **focus・reconcile のいずれかが TCC エラー(exit 3)を返した**(reconcile が権限で沈黙すると
-  backstop ごと失われるため、focus に限定しない)。
+  **ターミナルのオートメーションの権限(TCC)のエラー**: 次の 2 つの原因のどちらかがある間、1 つの警告行を表示する(文言は原因に関係なく同じである)。
+  (1) daemon の reconcile の状態(§4.2「reconcile の実行」)の `permission_denied` が空でない(snapshot と `reconcile_status` で受け取る。
+  reconcile が権限で沈黙すると backstop ごと失われるため)。`permission_denied` が空の状態を受け取ったら、この原因は無くなる。
+  snapshot の `reconcile` が無い場合と null の場合は、まだ完了した回が無いものとして扱い、この原因は無い。
+  (2) アプリが実行した focus、Resume、Branch の CLI が exit 3 を返した(一度表示したら、アプリの終了まで表示を続ける)。
   **通知権限の denied 判定は、ポップオーバーまたはウィンドウを表示するたびに再評価する**(起動後に許可を変更しても
   アプリの再起動なしで警告行の表示/非表示に反映される)。
   また、アプリが実行する subprocess の失敗(非ゼロ exit)は exit code と stderr を os_log に記録する
@@ -1617,14 +1667,13 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   チェック表示は毎回 SMAppService の status を読む(システム設定側で変えられてもずれない。
   自前フラグを状態の正にしない)。install スクリプトはアプリを一度起動するだけで、
   Login Items API を直接は呼ばない
-- **reconcile の実行**: アプリは `shiibar-cc reconcile` を **(1) 起動時 / daemon 再接続時、(2) 定期
-  (`NSBackgroundActivityScheduler`、間隔 約 60 秒・tolerance 30 秒。§9。システムスリープ中は OS が
-  スケジュールを止め、復帰後に自然に再開する — 自前の画面状態検知はしない)、(3) Refresh(見出し行の
-  Refresh のボタン / ⌘R。§4.6)** で呼ぶ(§3.5/§8.22)。これで hooks の取りこぼしによる
+- **reconcile の実行**: reconcile は、daemon が、起動時と定期に実行する(§4.2「reconcile の実行」)。アプリは、起動時、daemon への再接続時、
+  定期の reconcile を実行しない。アプリが実行するのは、**Refresh(見出し行の Refresh のボタン / ⌘R。§4.6)で、daemon に `reconcile` の要求を送り、
+  応答を待つこと**だけである(socket の要求と応答。CLI を起動しない)。これで hooks の取りこぼしによる
   status ドリフト(「working のまま固まる」等)と daemon 不在中の穴(幽霊・見逃した waiting)を自己修復する。
-  起動時・再接続時・定期の実行では、メッセージ行に一時表示を表示しない(一時表示は Refresh だけが表示する。
-  §4.6)。hooks 主軸のリアルタイム性は保ったまま backstop になる。
-  どの契機でも、TCC エラー(exit 3)は警告行(上記)に表示する
+  daemon が実行する回では、メッセージ行に一時表示を表示しない(一時表示は Refresh だけが表示する。§4.6)。
+  hooks 主軸のリアルタイム性は保ったまま backstop になる。
+  どの契機の回でも、権限の拒否は、reconcile の状態の `permission_denied` で警告行(上記)に表示する
 - **配布は brew cask(自前 tap `bufferings/homebrew-tap`。arm64 のみ)を正式経路とする**:
   `.github/workflows/release.yml` がタグ push で Developer ID 署名・公証済みの .app を zip にして
   draft Release を作り、所有者の実機スモーク後の publish で `bump-cask.yml` が tap の cask を更新する
@@ -1909,7 +1958,8 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   `Search (2+ characters)`。Archive の一覧を表示している間は `Search archived` — 上記「Archive の一覧」)。
   **Refresh** は、見出し行の Refresh のボタン(§4.5「見出し行」)と ⌘R(§4.5「キー操作」)で実行する。どちらも同じ操作である(§8.54 / §8.62)。
   **Refresh は、表示している一覧の全体を最新にする操作である**: 同じクエリでの search の再実行(Starred と Recent の区画)と、
-  `shiibar-cc reconcile`(Running の区画。§4.5「reconcile の実行」)の両方を開始し、両方の終了を待つ。
+  daemon への `reconcile` の要求(Running の区画。§4.2「reconcile の実行」・§4.5「reconcile の実行」)の両方を開始し、両方の終了を待つ
+  (reconcile の終了は、daemon の応答の受信、または接続と応答の失敗である)。
   実行中にもう一度 Refresh を実行しても、何もしない(実行中は、見出し行の Refresh のボタンを押せない。§4.5「見出し行」)。
   Refresh の search が終了する前に、ほかの契機(打鍵など)で search を開始した場合は、Refresh の search を中止し、
   後から開始した search の結果を、Refresh の search の結果として扱う。Refresh の search が終了した後に開始した
@@ -1921,10 +1971,10 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
 
   | search | reconcile | 終了後の表示 |
   |---|---|---|
-  | 成功 | 成功 | `✓ Refresh done`(一時表示) |
-  | 成功 | TCC エラー(exit 3) | 一時表示なし。警告行に TCC エラーを表示する(§4.5) |
-  | 成功 | それ以外の失敗 | `Refresh failed`(一時表示) |
-  | エラー終了 | (どの結果でも) | `Search failed`(メッセージ行のエラー。下記)。reconcile が TCC エラーのときは、警告行にも表示する |
+  | 成功 | 成功(応答の `error` が null で、`permission_denied` が空。`complete` が false の回を含む) | `✓ Refresh done`(一時表示) |
+  | 成功 | 権限の拒否(応答の `permission_denied` が空でない) | 一時表示なし。警告行に TCC エラーを表示する(§4.5) |
+  | 成功 | それ以外の失敗(応答の `error` が null でない、または接続と応答の失敗) | `Refresh failed`(一時表示) |
+  | エラー終了 | (どの結果でも) | `Search failed`(メッセージ行のエラー。下記)。reconcile が権限の拒否のときは、警告行にも表示する |
 
   **search がエラー終了したときは前回の結果を維持**して、メッセージ行にエラーを表示する
   (打鍵途中の一過性の失敗で一覧を消さない。Refresh 以外の契機の search も同じである)
@@ -2654,6 +2704,11 @@ M5 以降のマイルストーンはこの表には足さない — 各回の範
     - **`claude -p` で開始した会話を、対話の `claude --resume` で再開した場合**: 再開しただけでは、transcript に `entrypoint` を持つ行は追加されない(`derived-from` の行が 1 つ追加される)。
       発話を送ると、同じ transcript(同じ `sessionId`)に、`entrypoint` が `cli` の行が追記される。新しい transcript は作成されない
     - **未検証**: Agent SDK から起動したセッションの `entrypoint` の値 / 対話の会話を `claude -p --resume` で続けた場合に、同じ transcript に追記されるかどうか
+14. **アプリの子プロセスが送る Apple Events の許可の名前** — 実機で確認(2026-11-29、macOS 27.2.1。システム設定の「プライバシーとセキュリティ」→「オートメーション」の一覧を確認):
+    - アプリが `Process` で起動した CLI と、その子の `/usr/bin/osascript` が、iTerm2 / Terminal.app / Ghostty に送った Apple Events の許可は、
+      一覧の「Shiibar CC」の下に表示される(許可を求めるアプリは、子プロセスではなく、それを起動したアプリである)
+    - daemon も、アプリが `Process` で起動する(§4.5「daemon のライフサイクル管理」)。このことから、daemon が実行する `osascript` の許可も、同じアプリの名前で扱われると判断した(§8.69。daemon での直接の確認は未実施)
+    - 端末から直接起動したプロセス(開発中に手動で起動した daemon、端末で実行した CLI)は、その端末のアプリの名前で許可を求める
 
 ## 8. 決定の記録
 
@@ -4465,6 +4520,48 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
 - **この決定が変更する過去の決定**: §8.65 の「アプリが作成していないウィンドウの記録」/ §8.66 の再検討の条件のうち、`NSAutoFillHeuristicControllerEnabled` を false にした後もウィンドウが表示される場合の条件
   (この決定の再検討の条件に置き換える)。
 
+### 8.69 daemon を中心にし、アプリと CLI は daemon に要求を送るだけにする(M58〜M61)
+
+- **決定**: 状態と、状態を現実に合わせ続ける処理を、daemon(`shiibar-ccd`)に集める。アプリと CLI は、daemon に要求を送るクライアントにする。
+  hook の報告は、新しい実行ファイル `shiibar-cc-hook` に分ける。部品ごとの担当は、次のとおりである
+  - **daemon**: 状態と reconcile。reconcile の gather(`claude agents --json`、`ps`、ターミナルの走査)も daemon が実行する
+    (変更の前は、gather を CLI が実行し、適用だけを daemon が実行していた — §8.22)。起動時の reconcile、定期の reconcile、Refresh の reconcile は、どれも daemon が実行する。
+    **起動時は、reconcile を適用してから、最初の snapshot を配る**。ターミナルの権限(TCC)のエラーは、CLI の終了コードではなく、daemon が配る状態として伝える。
+    ターミナルの操作(focus、Resume / Branch のウィンドウを開く操作)、会話の索引と検索(変更の前の `conversations index` / `search` / `show` の中身)、
+    hook の報告から target を作る判断(変更の前は `shiibar-cc report` が環境変数で判定していた — §8.6)も、daemon が担当する。
+    focus が成功した時点で、daemon が、その場で seen を適用する
+  - **ターミナルの知識**: daemon の中のターミナルのモジュール 1 か所にまとめる(設計原則 2 の「1 か所に閉じ込める」は変わらない。置き場所が `shiibar-cc-client` から daemon に移る)。
+    §2 の「daemon は target を解釈せず保持・転送するだけ」と、その例外(`shiibar-cc report` の判定)は無くなる
+  - **アプリ**: 見せ方と通知。daemon に直接要求を送り、CLI を subprocess で起動しない。
+    通知の判断は、アプリに残す(起動の後に立ち上がった未確認だけを通知し、最初の snapshot を基準にする規則は変わらない — §4.5「デスクトップ通知」)
+  - **CLI(`shiibar-cc`)**: 利用者と AI のための、daemon に要求を送るだけのクライアント。`watch` は `subscribe` に名前を変え、`wait` は削除する。
+    daemon が無い場合は、アプリの起動を案内して終了する(daemon を通さない focus は無くなる)。`focused` と `doctor` も、daemon を通す
+  - **`shiibar-cc-hook`**: hook 専用の実行ファイル。そのセッションの中でしか取れない値(hook の JSON、イベントの名前、pid、tty、ターミナルの環境変数)を集めて、daemon に送るだけである。
+    どの入力でも、常に exit 0 で終了し、何も出力せず、1 秒で送信を諦める
+- **理由**: 変更の前は、状態を変える処理が 3 か所に分かれていた。gather と focus は CLI、適用は daemon、reconcile の契機(起動時、定期、Refresh)はアプリである。
+  このため、アプリを終了している間に待ち始めたセッションは、アプリの起動の後の reconcile まで、daemon の状態に無く、
+  最初の snapshot(通知の基準)の後に見つかって通知される。daemon が起動時に reconcile を適用してから最初の snapshot を配れば、そのセッションは最初の snapshot に
+  未確認の印付きで入り、通知されずに点が付く(アプリが終了して daemon が残っていた場合と、同じ結果になる)。
+  また、アプリの操作が CLI の終了コードと標準エラー出力を経由しなくなり、TCC のエラーなどの結果を、構造を持った値として受け取れる。
+- **hook を CLI から分ける理由**: hook の呼び方は、プラグイン(リポジトリの main から入る)とアプリ(リリース)が別々に更新されるので、変更しにくい約束になる。
+  同じ CLI に置くと、CLI を変更するたびに report の互換を確かめる必要があり、「常に exit 0」の例外の扱い(§4.4)も CLI に残り続ける。
+- **`wait` を削除する理由**: `wait` は、アプリと通知が無かった期間(M2〜M3)に、通知の代わりとして使用していた。現在は、通知と `subscribe` で足りる。
+- **後方互換は保たない**: 移行の途中のマイルストーンの間と、プラグインとアプリの版が揃うまでの間は、古い呼び方(`shiibar-cc report` など)が動作しなくてもよい。
+  個人用ツールで、利用者がプラグインとアプリを同時に更新できるためである。
+- **変えないもの**: daemon は subscriber を区別しない(通知の配信の記録も、ポップオーバーの状態も持たない — 設計原則 4)。
+  daemon の寿命はアプリに従う(§8.8)。
+- **確認した事実と、その帰結**: アプリが子プロセスとして起動したプロセスが送る Apple Events は、オートメーションの許可がアプリの名前で扱われる(§7-14)。
+  daemon もアプリが `Process` で起動するので、daemon がターミナルを操作しても、許可を求めるアプリは変わらないと判断した(daemon が実行する `osascript` での直接の確認は、M58〜M61 の実機の確認で行う)。
+- **移行の順序**: M58(reconcile を daemon に移す)→ M59(`shiibar-cc-hook` を分け、target の判断を daemon に移す)→
+  M60(focus、Resume / Branch、会話の索引と検索を daemon に移し、アプリが CLI を起動しなくなる)→ M61(CLI を daemon のクライアントに整理する)。
+  §2・§3.5・§4 の仕様は、各マイルストーンで、その時点の実装に合わせて書き換える。
+- **会話の処理を daemon に入れることについて**: §8.34 は、transcript の解析を daemon に入れない理由として、壊れやすい外部の形式の処理を、状態を持つ中核に持ち込むことを挙げていた。
+  この決定では、会話の処理を別のスレッドで実行し、その失敗(panic を含む)を要求のエラーとして返して、状態の処理と daemon のプロセスを止めない形にする(M60)。
+- **この決定が変更する過去の決定**: §2 の target の解釈の例外 / 設計原則 2 の置き場所 / §8.5 の「focus は `shiibar-cc focus` の subprocess 呼び出しで足りる」/
+  §8.34 の「daemon とプロトコルに変更を加えない」「索引と検索は CLI に置き、アプリは subprocess で呼ぶ」/ §8.6(hooks は `shiibar-cc report` 経由で送る。M59 で `shiibar-cc-hook` に置き換える)/
+  §8.8 の再検討の条件の「CLI(wait / watch)」(M61 の完了の時点で、決定の記録として `subscribe` に直す)/ §8.22(reconcile の定期実行をアプリが実行する。M58 で daemon に移す)。
+- **再検討の条件**: daemon が実行する処理(ターミナルの走査、索引の構築)が、daemon の応答を遅らせると判明したとき / 会話の処理の失敗が、daemon のプロセスを停止させると判明したとき(どちらも、処理を daemon の別のプロセスに分ける)。
+
 ## 9. 定数表
 
 | 定数                         | 値                   | 変更手段                 |
@@ -4473,7 +4570,8 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
 | ログレベル                   | info                 | `SHIIBAR_CC_LOG`            |
 | hooks 送信タイムアウト       | 1 秒                 | 固定                     |
 | stale 閾値                   | 24h                  | 固定                     |
-| reconcile 定期間隔           | 約 60 秒(tolerance 30 秒。`NSBackgroundActivityScheduler`) | 固定 |
+| reconcile 定期間隔           | 60 秒(daemon が実行する。直前の回の完了から計る。daemon は 5 秒ごとに経過を確認し、壁時計の経過、または daemon が動作していた時間が 60 秒以上で次の回を開始する。システムのスリープの間に過ぎた回は、復帰の後に 1 回だけ実行する — §4.2「reconcile の実行」) | 固定 |
+| 起動時の reconcile を待つ上限 | 10 秒(daemon の起動時の回の gather がこの時間を超えたら、`subscribe` の snapshot と `list` の保留を解除する。回は続ける — §4.2「reconcile の実行」) | 固定 |
 | 通知音の既定                 | Waiting / Done とも Glass | Settings ウィンドウ      |
 | stale スイープ周期           | 60 秒 + 起動時       | 固定                     |
 | アプリ再接続バックオフ       | 1 秒 → 倍々 → 上限 30 秒 | 固定                 |

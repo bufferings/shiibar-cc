@@ -175,12 +175,13 @@ impl ReportPayload {
     }
 }
 
-/// One live session as gathered by the client from `claude agents --json` +
-/// `iterm_targets` (§3.5), sent as part of a `reconcile` request. `status`
-/// is already translated to shiibar's 3-value vocabulary by the client
-/// (busy/shell -> working, waiting -> waiting, idle -> idle, §3.5) — the
-/// daemon never sees the `claude agents` vocabulary.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// One live session of a reconcile round (§3.5/§4.2 "running reconcile"):
+/// produced by the gather in `shiibar-cc-client` and applied by the daemon
+/// in the same process. Not a wire type: the `reconcile` request carries no
+/// sessions. `status` is already translated to shiibar's 3-value
+/// vocabulary (busy/shell -> working, waiting -> waiting, idle -> idle,
+/// §3.5) — the application never sees the `claude agents` vocabulary.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ReconcileSession {
     pub target: String,
     pub session_id: String,
@@ -188,20 +189,48 @@ pub struct ReconcileSession {
     pub status: Status,
     /// `waitingFor` from `claude agents`, only meaningful when `status` is
     /// `waiting` (§3.5/§3.6).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub waiting_for: Option<String>,
-    /// pid from the `claude agents` list (§3.5/§4.2). Optional on the wire;
-    /// a session without it is matched by target only (§3.6 "merging by
-    /// pid").
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    /// pid from the `claude agents` list (§3.5). A session without it is
+    /// matched by target only (§3.6 "merging by pid").
     pub pid: Option<u32>,
-    /// Update-only session (§3.5/§4.2): sent for a session that matched no
-    /// terminal scan in a round where some scan was failed or incomplete.
-    /// The daemon only updates an already-registered entry (same target, or
-    /// else same pid) with it, and never creates an entry or rekeys one
-    /// from it. Absent on the wire means `false`.
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    /// Update-only session (§3.5): a session that matched no terminal scan
+    /// in a round where some scan was failed or incomplete. The daemon only
+    /// updates an already-registered entry (same target, or else same pid)
+    /// with it, and never creates an entry or rekeys one from it.
     pub update_only: bool,
+}
+
+/// The reconcile status (§4.2 "running reconcile"): the result of the last
+/// completed round, held by the daemon (never persisted) and sent in the
+/// `reconcile` response, the `subscribe` snapshot and the
+/// `reconcile_status` event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReconcileStatus {
+    /// Whether every terminal scan the round attempted was complete; false
+    /// for a round whose gather failed.
+    pub complete: bool,
+    /// Target prefixes (`iterm2` / `apple-terminal` / `ghostty`) of the
+    /// terminals whose scan hit an Automation (TCC) denial, in the order of
+    /// the dispatch rule (§4.3). Empty without a denial.
+    #[serde(default)]
+    pub permission_denied: Vec<String>,
+    /// Why the gather failed (`claude agents` could not run, or its output
+    /// could not be read — §3.5); `null` for every other round. Always on
+    /// the wire, as `null` when absent.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// When the round finished (epoch seconds, daemon clock).
+    pub finished_at: i64,
+}
+
+impl ReconcileStatus {
+    /// Whether two statuses differ in what `reconcile_status` reports: a
+    /// change in `finished_at` alone is not one (§4.2).
+    pub fn differs_in_outcome_from(&self, other: &ReconcileStatus) -> bool {
+        self.complete != other.complete
+            || self.permission_denied != other.permission_denied
+            || self.error != other.error
+    }
 }
 
 /// Requests a client may send, tagged by `cmd` (§4.2).
@@ -215,15 +244,10 @@ pub enum Request {
     Seen { target: String },
     Info,
     Shutdown,
-    /// `claude agents` reconciliation (§3.5). `complete` is whether the
-    /// client's iTerm2 scan was complete (§7-1: iTerm2 AppleScript scanning
-    /// can intermittently fail on split panes) — `false` tells the daemon to
-    /// skip pruning this round, since a partial scan can't be trusted to
-    /// mean "this session is really gone".
-    Reconcile {
-        complete: bool,
-        sessions: Vec<ReconcileSession>,
-    },
+    /// Run one reconcile round (§3.5/§4.2): the daemon gathers and applies,
+    /// then answers with a `ReconcileResponse` for the first round that
+    /// started after this request arrived.
+    Reconcile,
 }
 
 /// Generic `{"ok":false,"error":"..."}` response, used for malformed JSON
@@ -278,6 +302,21 @@ pub struct InfoResponse {
     pub last_report_at: Option<i64>,
 }
 
+/// Response to `{"cmd":"reconcile"}` (§4.2). `ok` stays true for a round
+/// whose gather failed: the request was handled, and `reconcile.error`
+/// carries the failure.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReconcileResponse {
+    pub ok: bool,
+    pub reconcile: ReconcileStatus,
+}
+
+impl ReconcileResponse {
+    pub fn new(reconcile: ReconcileStatus) -> Self {
+        Self { ok: true, reconcile }
+    }
+}
+
 /// Why an entry was deleted (§3.6, §4.2): which of the four deletion paths
 /// produced this `agent_removed`. The menu bar app uses this to decide
 /// whether to sweep delivered notifications for the target (§4.5) — it
@@ -316,7 +355,13 @@ pub enum RemovalReason {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum SubscribeEvent {
-    Snapshot { agents: Vec<Agent> },
+    /// `reconcile` is the reconcile status, `null` until a round has
+    /// completed (§4.2). Missing on the wire reads as `null`.
+    Snapshot {
+        agents: Vec<Agent>,
+        #[serde(default)]
+        reconcile: Option<ReconcileStatus>,
+    },
     StatusChanged { agent: Agent },
     AgentRemoved {
         target: String,
@@ -326,6 +371,9 @@ pub enum SubscribeEvent {
         #[serde(skip_serializing_if = "Option::is_none", default)]
         to: Option<String>,
     },
+    /// A round completed and its `complete` / `permission_denied` /
+    /// `error` differ from the previous completed round's (§4.2).
+    ReconcileStatus { reconcile: ReconcileStatus },
     #[serde(other)]
     Unknown,
 }
@@ -686,19 +734,63 @@ mod tests {
     ];
 
     #[test]
-    fn reconcile_request_round_trips_and_matches_wire_example() {
-        let line = r#"{"cmd":"reconcile","complete":true,"sessions":[{"target":"D2DA6A1F","session_id":"s1","cwd":"/path","status":"waiting","waiting_for":"permission prompt"}]}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        match req {
-            Request::Reconcile { complete, sessions } => {
-                assert!(complete);
-                assert_eq!(sessions.len(), 1);
-                assert_eq!(sessions[0].target, "D2DA6A1F");
-                assert_eq!(sessions[0].status, Status::Waiting);
-                assert_eq!(sessions[0].waiting_for.as_deref(), Some("permission prompt"));
-            }
-            other => panic!("expected Reconcile, got {other:?}"),
-        }
+    fn reconcile_request_is_the_bare_command() {
+        // §4.2: the request carries no sessions; the daemon gathers itself.
+        let req: Request = serde_json::from_str(r#"{"cmd":"reconcile"}"#).unwrap();
+        assert_eq!(req, Request::Reconcile);
+        assert_eq!(serde_json::to_string(&Request::Reconcile).unwrap(), r#"{"cmd":"reconcile"}"#);
+    }
+
+    #[test]
+    fn reconcile_response_matches_wire_example() {
+        // §4.2: `error` is always present, as null when the gather succeeded.
+        let resp = ReconcileResponse::new(ReconcileStatus {
+            complete: true,
+            permission_denied: vec![],
+            error: None,
+            finished_at: 1751600300,
+        });
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"ok":true,"reconcile":{"complete":true,"permission_denied":[],"error":null,"finished_at":1751600300}}"#
+        );
+        let line = r#"{"ok":true,"reconcile":{"complete":false,"permission_denied":["iterm2","ghostty"],"error":null,"finished_at":7}}"#;
+        let back: ReconcileResponse = serde_json::from_str(line).unwrap();
+        assert_eq!(back.reconcile.permission_denied, vec!["iterm2", "ghostty"]);
+        assert!(!back.reconcile.complete);
+    }
+
+    #[test]
+    fn snapshot_carries_the_reconcile_status_as_null_until_a_round_completed() {
+        let snapshot = SubscribeEvent::Snapshot { agents: vec![], reconcile: None };
+        assert_eq!(
+            serde_json::to_string(&snapshot).unwrap(),
+            r#"{"event":"snapshot","agents":[],"reconcile":null}"#
+        );
+        // Missing on the wire reads as null too.
+        let old: SubscribeEvent = serde_json::from_str(r#"{"event":"snapshot","agents":[]}"#).unwrap();
+        assert_eq!(old, snapshot);
+    }
+
+    #[test]
+    fn reconcile_status_event_round_trips() {
+        let line = r#"{"event":"reconcile_status","reconcile":{"complete":false,"permission_denied":[],"error":"claude agents could not be run: not found","finished_at":9}}"#;
+        let event: SubscribeEvent = serde_json::from_str(line).unwrap();
+        let SubscribeEvent::ReconcileStatus { reconcile } = &event else {
+            panic!("expected reconcile_status, got {event:?}")
+        };
+        assert_eq!(reconcile.error.as_deref(), Some("claude agents could not be run: not found"));
+        assert_eq!(serde_json::to_string(&event).unwrap(), line);
+    }
+
+    #[test]
+    fn reconcile_status_outcome_ignores_finished_at() {
+        let a = ReconcileStatus { complete: true, permission_denied: vec![], error: None, finished_at: 1 };
+        let later = ReconcileStatus { finished_at: 2, ..a.clone() };
+        assert!(!later.differs_in_outcome_from(&a));
+        assert!(ReconcileStatus { complete: false, ..a.clone() }.differs_in_outcome_from(&a));
+        assert!(ReconcileStatus { permission_denied: vec!["iterm2".into()], ..a.clone() }.differs_in_outcome_from(&a));
+        assert!(ReconcileStatus { error: Some("e".into()), ..a.clone() }.differs_in_outcome_from(&a));
     }
 
     #[test]
@@ -731,35 +823,5 @@ mod tests {
         };
         let s = serde_json::to_string(&event).unwrap();
         assert!(!s.contains(r#""to""#), "got {s}");
-    }
-
-    #[test]
-    fn reconcile_session_round_trips_pid_and_update_only() {
-        // §4.2: reconcile sessions carry the `claude agents` pid and the
-        // update-only marker.
-        let line = r#"{"cmd":"reconcile","complete":false,"sessions":[{"target":"process:48213","session_id":"s1","cwd":"/path","status":"idle","pid":48213,"update_only":true}]}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Reconcile { complete, sessions } = &req else { panic!("expected Reconcile") };
-        assert!(!complete);
-        assert_eq!(sessions[0].pid, Some(48213));
-        assert!(sessions[0].update_only);
-        let s = serde_json::to_string(&req).unwrap();
-        assert!(s.contains(r#""pid":48213"#), "got {s}");
-        assert!(s.contains(r#""update_only":true"#), "got {s}");
-        let back: Request = serde_json::from_str(&s).unwrap();
-        assert_eq!(back, req);
-    }
-
-    #[test]
-    fn reconcile_session_without_pid_or_update_only_reads_as_unknown_pid_and_not_update_only() {
-        // §4.2: both fields are optional; a missing `update_only` is false.
-        let line = r#"{"cmd":"reconcile","complete":true,"sessions":[{"target":"iterm2:A","session_id":"s1","cwd":"/path","status":"idle"}]}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Reconcile { sessions, .. } = &req else { panic!("expected Reconcile") };
-        assert_eq!(sessions[0].pid, None);
-        assert!(!sessions[0].update_only);
-        let s = serde_json::to_string(&req).unwrap();
-        assert!(!s.contains("pid"), "got {s}");
-        assert!(!s.contains("update_only"), "got {s}");
     }
 }

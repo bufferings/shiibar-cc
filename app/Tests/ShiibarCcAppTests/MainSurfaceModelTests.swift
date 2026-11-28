@@ -37,6 +37,10 @@ final class MainSurfaceModelTests: XCTestCase {
         /// The conversation pane's own index runs.
         var paneIndexes: [PaneIndexRun] = []
         var commands: [(arguments: [String], completion: @MainActor (Int32) -> Void)] = []
+        /// Refresh's `reconcile` requests to the daemon.
+        var reconciles: [@MainActor (ReconcileRequestOutcome) -> Void] = []
+        /// Reconcile statuses handed to `onReconcileStatus`.
+        var reconcileStatuses: [ReconcileStatus] = []
         var closePopoverCount = 0
         var permissionDeniedCount = 0
         var keepOnTopChanges: [Bool] = []
@@ -96,6 +100,8 @@ final class MainSurfaceModelTests: XCTestCase {
         )
         model.onClosePopover = { spy.closePopoverCount += 1 }
         model.onPermissionDenied = { spy.permissionDeniedCount += 1 }
+        model.requestReconcile = { completion in spy.reconciles.append(completion) }
+        model.onReconcileStatus = { spy.reconcileStatuses.append($0) }
         model.onKeepOnTopChanged = { spy.keepOnTopChanges.append($0) }
         model.onSurfaceShown = { spy.surfaceShownCount += 1 }
         model.onFocusList = { spy.focusListSurfaces.append($0) }
@@ -244,10 +250,38 @@ final class MainSurfaceModelTests: XCTestCase {
 
     // MARK: - Refresh: the header row's Refresh button and ⌘R (§4.6 / §9)
 
-    /// The `shiibar-cc` runs Refresh started (the row verbs go through the
-    /// same runner).
-    private var reconciles: [(arguments: [String], completion: @MainActor (Int32) -> Void)] {
-        spy.commands.filter { $0.arguments == ["reconcile"] }
+    /// Refresh's `reconcile` requests, each answered with an outcome named
+    /// after the `shiibar-cc reconcile` exit code it stands for (§4.4).
+    private struct ReconcileRequest {
+        let complete: @MainActor (ReconcileRequestOutcome) -> Void
+
+        /// 0: a complete round; 3: iTerm2 denied; 1: the gather failed; any
+        /// other value: no answer.
+        @MainActor func completion(_ exitCode: Int32) {
+            switch exitCode {
+            case 0:
+                complete(.answered(MainSurfaceModelTests.status()))
+            case 3:
+                complete(.answered(MainSurfaceModelTests.status(complete: false, permissionDenied: ["iterm2"])))
+            case 1:
+                complete(.answered(MainSurfaceModelTests.status(
+                    complete: false, error: "claude agents could not be run: not found")))
+            default:
+                complete(.failed)
+            }
+        }
+    }
+
+    private static func status(complete: Bool = true, permissionDenied: [String] = [], error: String? = nil) -> ReconcileStatus {
+        ReconcileStatus(complete: complete, permissionDenied: permissionDenied, error: error, finishedAt: 1)
+    }
+
+    private func status(complete: Bool = true, permissionDenied: [String] = [], error: String? = nil) -> ReconcileStatus {
+        Self.status(complete: complete, permissionDenied: permissionDenied, error: error)
+    }
+
+    private var reconciles: [ReconcileRequest] {
+        spy.reconciles.map { ReconcileRequest(complete: $0) }
     }
 
     func testRefreshShowsRefreshingAtTheStartAndStartsTheSearchAndTheReconcile() {
@@ -257,7 +291,8 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(model.messageText, "Refreshing\u{2026}")
         XCTAssertEqual(spy.searches.map(\.arguments), [["conversations", "search", "--json"]],
                        "the search runs at once, without the debounce")
-        XCTAssertEqual(spy.commands.map(\.arguments), [["reconcile"]])
+        XCTAssertEqual(reconciles.count, 1, "one reconcile request to the daemon")
+        XCTAssertTrue(spy.commands.isEmpty, "no shiibar-cc run")
     }
 
     /// No minimum display time: the result replaces `Refreshing…` as soon
@@ -293,12 +328,12 @@ final class MainSurfaceModelTests: XCTestCase {
         model.refresh()
         XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: "r"), [.command]), .consumed)
         XCTAssertEqual(spy.searches.count, 1, "a Refresh during the run starts no search")
-        XCTAssertEqual(spy.commands.count, 1, "a Refresh during the run starts no reconcile")
+        XCTAssertEqual(reconciles.count, 1, "a Refresh during the run starts no reconcile")
         spy.searches[0].completion(ok(resultJSON(["r1"])))
         reconciles[0].completion(0)
         XCTAssertFalse(model.isRefreshing)
         model.refresh()
-        XCTAssertEqual(spy.commands.count, 2, "after the run, a Refresh starts again")
+        XCTAssertEqual(reconciles.count, 2, "after the run, a Refresh starts again")
     }
 
     /// §9: the finished transient clears after 2 seconds, timed by the
@@ -347,32 +382,42 @@ final class MainSurfaceModelTests: XCTestCase {
     }
 
     /// §4.6 table, as the model applies it: the transient, the TCC warning
-    /// row, and `Search failed` from the search pipeline.
+    /// row (through the reconcile status handed on — §4.5), and `Search
+    /// failed` from the search pipeline.
     func testRefreshOutcomes() {
         struct Case {
             let name: String
             let searchExit: Int32
-            let reconcileExit: Int32
+            let reconcile: ReconcileRequestOutcome
             let message: String?
-            let permissionDenied: Int
         }
         let cases = [
-            Case(name: "both succeed", searchExit: 0, reconcileExit: 0, message: "\u{2713} Refresh done", permissionDenied: 0),
-            Case(name: "reconcile TCC", searchExit: 0, reconcileExit: 3, message: nil, permissionDenied: 1),
-            Case(name: "reconcile fails", searchExit: 0, reconcileExit: 1, message: "Refresh failed", permissionDenied: 0),
-            Case(name: "search fails", searchExit: 1, reconcileExit: 0, message: "Search failed", permissionDenied: 0),
-            Case(name: "search fails, reconcile TCC", searchExit: 1, reconcileExit: 3, message: "Search failed",
-                 permissionDenied: 1),
-            Case(name: "search fails, reconcile fails", searchExit: 1, reconcileExit: 1, message: "Search failed",
-                 permissionDenied: 0),
+            Case(name: "both succeed", searchExit: 0, reconcile: .answered(status()), message: "\u{2713} Refresh done"),
+            Case(name: "incomplete round", searchExit: 0, reconcile: .answered(status(complete: false)),
+                 message: "\u{2713} Refresh done"),
+            Case(name: "reconcile TCC", searchExit: 0,
+                 reconcile: .answered(status(complete: false, permissionDenied: ["iterm2"])), message: nil),
+            Case(name: "gather fails", searchExit: 0,
+                 reconcile: .answered(status(complete: false, error: "claude agents could not be run: not found")),
+                 message: "Refresh failed"),
+            Case(name: "no answer", searchExit: 0, reconcile: .failed, message: "Refresh failed"),
+            Case(name: "search fails", searchExit: 1, reconcile: .answered(status()), message: "Search failed"),
+            Case(name: "search fails, reconcile TCC", searchExit: 1,
+                 reconcile: .answered(status(complete: false, permissionDenied: ["iterm2"])), message: "Search failed"),
+            Case(name: "search fails, no answer", searchExit: 1, reconcile: .failed, message: "Search failed"),
         ]
         for c in cases {
             let model = makeModel()
             model.refresh()
             let result = c.searchExit == 0 ? ok(resultJSON(["r1"])) : CLIRunResult(exitCode: c.searchExit, stdout: "", stderr: "")
             spy.searches[0].completion(result)
-            reconciles[0].completion(c.reconcileExit)
-            XCTAssertEqual(spy.permissionDeniedCount, c.permissionDenied, c.name)
+            spy.reconciles[0](c.reconcile)
+            if case .answered(let status) = c.reconcile {
+                XCTAssertEqual(spy.reconcileStatuses, [status], "\(c.name): the status reaches the warning row")
+            } else {
+                XCTAssertTrue(spy.reconcileStatuses.isEmpty, c.name)
+            }
+            XCTAssertEqual(spy.permissionDeniedCount, 0, "\(c.name): not the row verbs' lasting warning")
             XCTAssertFalse(model.isRefreshing, c.name)
             XCTAssertEqual(model.messageText, c.message, c.name)
         }

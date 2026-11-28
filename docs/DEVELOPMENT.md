@@ -224,7 +224,7 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   - `stage`: Running に、working、idle(確認済み)、waiting(未確認。約 3 秒後に通知が表示される)の 3 行を登録する。
     セッションごとに、端末を持つ別のプロセスから report する(同じ pid からの、`session_id` が異なる report は、
     入れ子のセッションとして無視されるため — DESIGN.md §3.6)。行の `session_id` は、サンプルの会話と一致する。何度でも実行できる
-  - **行は `cleanup` まで残る**: `claude` が失敗を返すので、reconcile はどの回も不完全になり、エントリを削除しない
+  - **行は `cleanup` まで残る**: `claude` が失敗を返すので、daemon の reconcile はどの回も gather の失敗になり、エントリを変更しない
     (アプリは、この場合に警告を表示しない。daemon は、`stage` から 24 時間が経過した行を削除する)。経過時間は増え続けるので、戻す場合は `stage` を実行し直す
   - `banner`: 完了するセッションを 1 つ加えて、完了の通知を表示する(本文は 1 文である)
   - `cleanup`: 撮影用のアプリ、daemon、report に使用したプロセスを停止し、アプリのコピー(LaunchServices の登録を含む)、
@@ -233,8 +233,8 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   - `cleanup` の後に残るもの: 撮影用のアプリが通知の許可を求めた場合の、System Settings の通知の項目(`Shiibar CC` と表示される)
   - 撮影用のアプリのログの subsystem は `cc.shiibar.menubar.demo` である
   - `SHIIBAR_CC_DEMO_NO_APP=1` を指定すると、アプリのコピーの作成と、アプリの停止と起動を除く処理だけを実行する(データだけを確認する場合に使用する)。
-    daemon は `SHIIBAR_CC_STATE_DIR=<一時フォルダ>/state shiibar-ccd --foreground` で手動で起動し、reconcile を実行する場合は
-    `<一時フォルダ>/bin` を `PATH` の先頭に配置する(`start` が表示する)。report に使用する `shiibar-cc` は、`SHIIBAR_CC_DEMO_CLI` で指定できる
+    daemon は `PATH=<一時フォルダ>/bin:$PATH SHIIBAR_CC_STATE_DIR=<一時フォルダ>/state shiibar-ccd --foreground` で手動で起動する
+    (daemon は起動時と定期に reconcile を実行するので、失敗を返す `claude` を `PATH` の先頭に配置する。`start` が表示する)。report に使用する `shiibar-cc` は、`SHIIBAR_CC_DEMO_CLI` で指定できる
   - **撮影の注意**: 選択中の行は、画面が key でない間は灰色で表示される(DESIGN.md §4.5「行の選択」)。撮影のツールの操作で
     key が移動する場合は、タイマー付きの撮影を使用し、カウントダウンの間に画面をクリックする。working の状態記号は形が変化する
   - 見た目を変更したリリースの後は、撮影し直す

@@ -334,18 +334,19 @@ flowchart LR
   connected subscriber.
 - The `shiibar-cc` CLI is mostly internal glue: hooks call
   `shiibar-cc report`, and the app shells out to it for jumping (`focus`),
-  resuming and branching (`resume`), self-repair (`reconcile`), the Setup
-  Check (`doctor`), and the Conversations index. The exceptions you may
-  want to run yourself are `doctor` (troubleshooting) and
-  `conversations search` (scripted search, above).
+  resuming and branching (`resume`), the Setup Check (`doctor`), and the
+  Conversations index. The exceptions you may want to run yourself are
+  `doctor` (troubleshooting) and `conversations search` (scripted search,
+  above).
 - Jumping to a session ("focus") drives the session's terminal (iTerm2,
   Terminal.app or Ghostty) with AppleScript. Those are the only terminals
   Shiibar CC knows how to control; sessions in other terminals are tracked
   by the process id of their `claude` process and can't be jumped to.
 - If a session's state ever drifts (a hook was missed, a session was killed),
-  the app self-repairs by reconciling against `claude agents` — on launch,
-  on daemon reconnect, roughly every minute in the background, and on
-  demand via Refresh (the button next to the search field, or ⌘R).
+  the daemon self-repairs by reconciling against `claude agents` — when it
+  starts (before it answers the app's first snapshot), roughly every minute,
+  and on demand via the app's Refresh (the button next to the search field,
+  or ⌘R).
 - All local state — the daemon's socket, its persisted session state, its
   log, and the Conversations search index (the full text of your
   conversations, kept only on your machine) — lives under

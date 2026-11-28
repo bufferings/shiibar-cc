@@ -53,6 +53,9 @@ use crate::terminal::{
 use shiibar_cc_proto::extract::{GHOSTTY_MIN_VERSION, parse_version_triple};
 
 /// The target prefix for Ghostty sessions (§2), with the trailing `:`.
+/// The target prefix this module owns, without the `:` (§2): reported by
+/// the reconcile gather when this terminal's scan is denied (§4.2).
+pub const PREFIX_NAME: &str = "ghostty";
 const GHOSTTY_PREFIX: &str = "ghostty:";
 
 /// The error message `open_resume_window` returns when the running Ghostty

@@ -4,7 +4,8 @@
 
 use crate::core::{BroadcastEvent, Core, SWEEP_INTERVAL_SECS};
 use crate::paths::StateDir;
-use shiibar_cc_proto::{codec, ErrorResponse, Request, SubscribeEvent};
+use crate::reconcile::Reconciler;
+use shiibar_cc_proto::{codec, ErrorResponse, ReconcileResponse, Request, SubscribeEvent};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -77,7 +78,13 @@ pub async fn run_sweep_loop(core: Arc<Mutex<Core>>, shutdown: Arc<Notify>) {
 
 /// Accept loop. Returns once `shutdown` is notified (by a `shutdown`
 /// request) and unlinks the socket file on the way out.
-pub async fn serve(listener: UnixListener, core: Arc<Mutex<Core>>, shutdown: Arc<Notify>, sock_path: std::path::PathBuf) {
+pub async fn serve(
+    listener: UnixListener,
+    core: Arc<Mutex<Core>>,
+    reconciler: Arc<Reconciler>,
+    shutdown: Arc<Notify>,
+    sock_path: std::path::PathBuf,
+) {
     loop {
         tokio::select! {
             _ = shutdown.notified() => break,
@@ -85,9 +92,10 @@ pub async fn serve(listener: UnixListener, core: Arc<Mutex<Core>>, shutdown: Arc
                 match accepted {
                     Ok((stream, _addr)) => {
                         let core = core.clone();
+                        let reconciler = reconciler.clone();
                         let shutdown = shutdown.clone();
                         tokio::spawn(async move {
-                            handle_connection(stream, core, shutdown).await;
+                            handle_connection(stream, core, reconciler, shutdown).await;
                         });
                     }
                     Err(_) => continue,
@@ -98,7 +106,12 @@ pub async fn serve(listener: UnixListener, core: Arc<Mutex<Core>>, shutdown: Arc
     let _ = std::fs::remove_file(&sock_path);
 }
 
-async fn handle_connection(stream: UnixStream, core: Arc<Mutex<Core>>, shutdown: Arc<Notify>) {
+async fn handle_connection(
+    stream: UnixStream,
+    core: Arc<Mutex<Core>>,
+    reconciler: Arc<Reconciler>,
+    shutdown: Arc<Notify>,
+) {
     let (read_half, mut write_half) = stream.into_split();
     let mut reader = BufReader::new(read_half);
     let mut line = String::new();
@@ -136,6 +149,8 @@ async fn handle_connection(stream: UnixStream, core: Arc<Mutex<Core>>, shutdown:
             core.lock().expect("core mutex poisoned").handle_report(payload);
         }
         Request::List => {
+            // Held until the startup reconcile has been applied (§4.2).
+            reconciler.wait_startup_hold().await;
             let resp = core.lock().expect("core mutex poisoned").handle_list();
             respond(&mut write_half, &resp).await;
         }
@@ -156,13 +171,17 @@ async fn handle_connection(stream: UnixStream, core: Arc<Mutex<Core>>, shutdown:
             shutdown.notify_waiters();
         }
         Request::Subscribe => {
-            handle_subscribe(reader, write_half, core, shutdown).await;
+            handle_subscribe(reader, write_half, core, reconciler, shutdown).await;
         }
-        Request::Reconcile { complete, sessions } => {
-            core.lock()
-                .expect("core mutex poisoned")
-                .handle_reconcile(complete, &sessions);
-            respond(&mut write_half, &shiibar_cc_proto::AckResponse::default()).await;
+        Request::Reconcile => {
+            // Answered after the first round that starts after this
+            // request has been applied (§4.2).
+            match reconciler.request().await {
+                Some(status) => respond(&mut write_half, &ReconcileResponse::new(status)).await,
+                None => {
+                    respond(&mut write_half, &ErrorResponse::new("reconcile round did not complete")).await
+                }
+            }
         }
     }
 }
@@ -177,16 +196,21 @@ async fn handle_subscribe(
     mut reader: BufReader<tokio::net::unix::OwnedReadHalf>,
     mut write_half: tokio::net::unix::OwnedWriteHalf,
     core: Arc<Mutex<Core>>,
+    reconciler: Arc<Reconciler>,
     shutdown: Arc<Notify>,
 ) {
+    // The snapshot waits for the startup reconcile to be applied (§4.2), so
+    // sessions that started waiting while no app was running are part of
+    // the app's notification baseline.
+    reconciler.wait_startup_hold().await;
     // Subscribe to live updates *before* reading the snapshot, so nothing
     // that lands between the two is missed (§4.2).
-    let (snapshot, mut rx) = {
+    let (snapshot, reconcile, mut rx) = {
         let core = core.lock().expect("core mutex poisoned");
-        (core.snapshot(), core.events_tx.subscribe())
+        (core.snapshot(), core.reconcile_status(), core.events_tx.subscribe())
     };
 
-    let snapshot_event = SubscribeEvent::Snapshot { agents: snapshot };
+    let snapshot_event = SubscribeEvent::Snapshot { agents: snapshot, reconcile };
     if !write_event(&mut write_half, &snapshot_event).await {
         return;
     }
@@ -204,6 +228,11 @@ async fn handle_subscribe(
                     }
                     Ok(BroadcastEvent::AgentRemoved { target, reason, to }) => {
                         if !write_event(&mut write_half, &SubscribeEvent::AgentRemoved { target, reason, to }).await {
+                            return;
+                        }
+                    }
+                    Ok(BroadcastEvent::ReconcileStatus(reconcile)) => {
+                        if !write_event(&mut write_half, &SubscribeEvent::ReconcileStatus { reconcile }).await {
                             return;
                         }
                     }

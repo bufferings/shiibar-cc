@@ -394,6 +394,7 @@ dependencies = [
  "anyhow",
  "serde",
  "serde_json",
+ "shiibar-cc-client",
  "shiibar-cc-proto",
  "tempfile",
  "tokio",

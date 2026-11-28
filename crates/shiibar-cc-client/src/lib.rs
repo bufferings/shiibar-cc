@@ -21,7 +21,8 @@ pub use connection::{
 };
 pub use label::format_cwd_label;
 pub use reconcile::{
-    ClaudeAgentsRunner, GatherResult, RealClaudeAgents, SessionEntrypoints, gather as gather_reconcile,
+    ClaudeAgentsRunner, GatherResult, RealClaudeAgents, SessionEntrypoints, SessionFileEntrypoints,
+    gather as gather_reconcile,
 };
 pub use selector::{SelectError, Selector, resolve_selector};
 pub use wait::{WaitError, WaitOutcome, wait as run_wait};

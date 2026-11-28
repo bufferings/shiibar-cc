@@ -2,8 +2,8 @@
 // is an own `NSStatusItem` opening an `NSPopover`, plus the single window
 // opened from it (`MainSurfaceController`, AppKit). SwiftUI scenes host only
 // the Settings window and the app menu commands. Daemon
-// lifecycle, reconcile, and the first-launch-only Login Item
-// auto-registration are kicked off from `applicationDidFinishLaunching`.
+// lifecycle and the first-launch-only Login Item auto-registration are
+// kicked off from `applicationDidFinishLaunching`.
 
 import AppKit
 import os

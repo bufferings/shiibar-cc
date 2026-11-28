@@ -19,7 +19,7 @@ use shiibar_cc::doctor_cmd::{
     DoctorReport, SpacesSettingReader, exit_code_for, run_doctor, run_doctor_checks,
 };
 use shiibar_cc_client::terminal::{AppleScriptOutput, AppleScriptRunner};
-use shiibar_cc_proto::{HookEvent, NotificationType, ReconcileSession, SessionStartSource, Status};
+use shiibar_cc_proto::{HookEvent, NotificationType, SessionStartSource};
 use std::process::{Command, Stdio};
 use support::{TestDaemon, report_payload, shiibar_cc};
 
@@ -452,25 +452,29 @@ fn wait_on_the_old_target_ends_as_removed_when_the_entry_is_rekeyed() {
     // tty in a terminal scan rekeys the `process:` entry to the terminal
     // target. For a `wait` on the old target that is an `agent_removed`, so
     // it ends with exit 2 like any removal (§4.4).
+    //
+    // The daemon gathers itself (§4.2), so its `claude`, `ps` and
+    // `osascript` are stand-ins: `claude` fails (no round applies) until
+    // the test creates the `listed` file, then lists the session; `ps`
+    // puts pid 48213 on ttys004; iTerm2 runs with that tty in session
+    // REKEY-UUID, Terminal.app has no tabs, and Ghostty is not running.
     let dir = tempdir();
-    let daemon = TestDaemon::start(dir.path());
+    let listed = dir.path().join("listed");
+    let claude = format!(
+        "#!/bin/sh\nif [ -f '{}' ]; then\n  printf '%s' '[{{\"sessionId\":\"sess-1\",\"cwd\":\"/proj/j\",\"pid\":48213,\"status\":\"idle\"}}]'\nelse\n  exit 1\nfi\n",
+        listed.display()
+    );
+    let ps = "#!/bin/sh\nprintf '48213 ttys004\\n'\n";
+    let osascript = "#!/bin/sh\nscript=$(/bin/cat)\ncase \"$script\" in\n  *'\"Ghostty\"'*) printf 'NOT_RUNNING\\n' ;;\n  *'\"Terminal\"'*) printf 'DONE\\t0\\n' ;;\n  *'return \"RUNNING\"'*) printf 'RUNNING\\n' ;;\n  *) printf 'SESSION\\t/dev/ttys004\\tREKEY-UUID\\nDONE\\t0\\n' ;;\nesac\n";
+    let daemon = TestDaemon::start_with_tools(dir.path(), &[("claude", &claude), ("ps", ps), ("osascript", osascript)]);
     register_process_session(&daemon, "process:48213", 48213, "/proj/j");
 
     let out = std::thread::scope(|scope| {
         scope.spawn(|| {
             std::thread::sleep(std::time::Duration::from_millis(300));
-            daemon.reconcile(
-                true,
-                vec![ReconcileSession {
-                    target: "iterm2:REKEY-UUID".to_string(),
-                    session_id: "sess-1".to_string(),
-                    cwd: "/proj/j".to_string(),
-                    status: Status::Idle,
-                    waiting_for: None,
-                    pid: Some(48213),
-                    update_only: false,
-                }],
-            );
+            std::fs::write(&listed, "").unwrap();
+            let resp: serde_json::Value = serde_json::from_str(daemon.reconcile().trim_end()).unwrap();
+            assert_eq!(resp["reconcile"]["complete"], true, "{resp}");
         });
         shiibar_cc(
             &daemon.state_dir,
@@ -485,6 +489,25 @@ fn wait_on_the_old_target_ends_as_removed_when_the_entry_is_rekeyed() {
     let agents = value["agents"].as_array().unwrap();
     assert_eq!(agents.len(), 1);
     assert_eq!(agents[0]["target"], "iterm2:REKEY-UUID");
+}
+
+#[test]
+fn reconcile_exits_1_when_the_daemons_gather_fails() {
+    // §4.4: the CLI only asks; the daemon gathers. Its isolated PATH has no
+    // `claude`, so the round's gather fails and the response carries the
+    // error.
+    let dir = tempdir();
+    let daemon = TestDaemon::start(dir.path());
+    let out = shiibar_cc(&daemon.state_dir, &["reconcile"]);
+    assert_eq!(out.code, 1, "stderr={}", out.stderr);
+    assert!(out.stderr.contains("claude agents could not be run"), "{}", out.stderr);
+}
+
+#[test]
+fn reconcile_exits_1_when_daemon_absent() {
+    let dir = tempdir();
+    let out = shiibar_cc(dir.path(), &["reconcile"]);
+    assert_eq!(out.code, 1, "stderr={}", out.stderr);
 }
 
 // ---- resume --terminal ghostty (DESIGN.md §4.4), up to the checks that

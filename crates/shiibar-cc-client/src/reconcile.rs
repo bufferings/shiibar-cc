@@ -1,11 +1,12 @@
-//! `claude agents --json` gathering for `shiibar-cc reconcile` (DESIGN.md
-//! §3.5). This is the "gather" half: parse `claude agents --json`, map its
-//! status vocabulary to shiibar's, and resolve each entry's pid to a shiibar
-//! target by matching it against **every running supported terminal**
-//! (`iterm2::iterm2_targets`, `apple_terminal::apple_terminal_targets`, and
-//! `ghostty::ghostty_targets`), falling back to `process:<pid>` for a
-//! session that has a tty but matches no scan. The result is what `shiibar-cc` sends as `{"cmd":"reconcile",...}` (§4.2);
-//! daemon-side application (add/update/prune) lives in shiibar-ccd, not here.
+//! The reconcile gather (DESIGN.md §3.5 steps 1-2, §4.3). Parse `claude
+//! agents --json`, map its status vocabulary to shiibar's, and resolve each
+//! entry's pid to a shiibar target by matching it against **every running
+//! supported terminal** (`iterm2::iterm2_targets`,
+//! `apple_terminal::apple_terminal_targets`, and `ghostty::ghostty_targets`),
+//! falling back to `process:<pid>` for a session that has a tty but matches
+//! no scan. shiibar-ccd calls `gather` and applies the result
+//! (add/update/prune) itself (§4.2 "running reconcile"); the application
+//! does not live here.
 
 use crate::terminal::{
     AppleScriptRunner, PsOutput, PsRunner, TerminalError, TerminalResult, has_controlling_tty,
@@ -15,6 +16,7 @@ use crate::{apple_terminal, ghostty, iterm2};
 use shiibar_cc_proto::extract::{is_non_interactive_entrypoint, process_target_for_pid};
 use shiibar_cc_proto::{ReconcileSession, Status};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Runs `claude agents --json` and returns its raw stdout. Injected so tests
@@ -38,11 +40,35 @@ impl ClaudeAgentsRunner for RealClaudeAgents {
 /// lists a `claude -p` process as an `interactive` session and carries no
 /// field telling how it was started (§7-13), so this file is the only
 /// source. Injected so tests never read the real `~/.claude`; the real
-/// reader lives with the rest of the sessions-registry knowledge in
-/// `shiibar-cc`'s conversations module. `None` when the file is missing,
+/// reader is [`SessionFileEntrypoints`]. `None` when the file is missing,
 /// unreadable, not JSON, or has no string `entrypoint`.
 pub trait SessionEntrypoints {
     fn entrypoint(&self, pid: u32) -> Option<String>;
+}
+
+/// The `entrypoint` recorded in `<sessions_dir>/<pid>.json` (§3.5 step 1,
+/// §7-13): `None` when the file is missing or unreadable, is not JSON, or
+/// has no string `entrypoint`. A `claude -p` process records `sdk-cli`
+/// there, which the gather uses to leave it out (§8.67).
+pub fn entrypoint_for_pid(sessions_dir: &Path, pid: u32) -> Option<String> {
+    let content = std::fs::read_to_string(sessions_dir.join(format!("{pid}.json"))).ok()?;
+    let value = serde_json::from_str::<serde_json::Value>(&content).ok()?;
+    value
+        .get("entrypoint")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+}
+
+/// The real sessions-registry reader: Claude Code's pid registry
+/// directory (`$HOME/.claude/sessions` in production; a temp dir in tests).
+pub struct SessionFileEntrypoints {
+    pub sessions_dir: PathBuf,
+}
+
+impl SessionEntrypoints for SessionFileEntrypoints {
+    fn entrypoint(&self, pid: u32) -> Option<String> {
+        entrypoint_for_pid(&self.sessions_dir, pid)
+    }
 }
 
 /// One entry from `claude agents --json`, already translated to shiibar's
@@ -100,30 +126,38 @@ pub fn parse_claude_agents_json(raw: &str) -> Result<Vec<ClaudeAgent>, String> {
         .collect())
 }
 
-/// Result of gathering: the live sessions to send in `{"cmd":"reconcile"}`,
-/// whether every attempted terminal scan was complete enough to prune from
-/// (§3.5), and whether any scan hit an Automation (TCC) denial. `complete`
-/// is `false` for every failure mode (`claude` missing or erroring,
-/// unparseable JSON, `ps` failing, or any terminal's scan failing or being
-/// incomplete); the caller still sends whatever sessions were resolved, and
-/// the daemon skips pruning. `permission_denied` does not stop the gather:
-/// the caller sends the result first and then exits 3 (§4.4).
+/// Result of gathering (§3.5, §4.2 "running reconcile"): the live sessions
+/// to apply, whether every attempted terminal scan was complete enough to
+/// prune from, the target prefixes of the terminals whose scan hit an
+/// Automation (TCC) denial (in the scan order, which is the dispatch order
+/// of §4.3), and why the gather failed, if it did.
+///
+/// `complete` is `false` for every degraded round (`ps` failing, or any
+/// terminal's scan failing or being incomplete); the daemon still applies
+/// whatever sessions were resolved and skips pruning. A denial does not
+/// stop the gather: the other terminals' results are still returned.
+/// `error` is set only when `claude agents --json` could not be run or its
+/// output could not be read: such a round has no live list at all, so it is
+/// not applied (§3.5).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GatherResult {
     pub complete: bool,
     pub sessions: Vec<ReconcileSession>,
-    pub permission_denied: bool,
+    pub permission_denied: Vec<String>,
+    pub error: Option<String>,
 }
 
 /// One terminal's reconcile scan, normalized so the gather treats every
 /// terminal module's `<terminal>_targets` result the same way (§3.5):
-/// `targets` maps a `claude agents` pid to that terminal's target,
+/// `prefix` is the terminal's target prefix (reported when its scan is
+/// denied), `targets` maps a `claude agents` pid to that terminal's target,
 /// `complete` is whether the scan can be trusted for pruning, and
 /// `permission_denied` records an Automation (TCC) denial. A terminal that
 /// is not running yields an empty, complete scan (its `<terminal>_targets`
 /// script is is-running guarded and never launches it — §3.5/§7-7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalScan {
+    pub prefix: &'static str,
     pub targets: HashMap<u32, String>,
     pub complete: bool,
     pub permission_denied: bool,
@@ -135,24 +169,18 @@ impl TerminalScan {
     /// flags it; any other error (the modules degrade those to `Ok` today,
     /// so this is defensive) makes it empty and incomplete. A failed scan
     /// never aborts the gather (§3.5: one terminal's failure does not stop
-    /// the other terminals' scans or sending their results).
-    pub fn from_result(result: TerminalResult<(HashMap<u32, String>, bool)>) -> Self {
-        match result {
-            Ok((targets, complete)) => TerminalScan {
-                targets,
-                complete,
-                permission_denied: false,
-            },
-            Err(TerminalError::PermissionDenied) => TerminalScan {
-                targets: HashMap::new(),
-                complete: false,
-                permission_denied: true,
-            },
-            Err(_) => TerminalScan {
-                targets: HashMap::new(),
-                complete: false,
-                permission_denied: false,
-            },
+    /// the other terminals' scans or the application of their results).
+    pub fn from_result(prefix: &'static str, result: TerminalResult<(HashMap<u32, String>, bool)>) -> Self {
+        let (targets, complete, permission_denied) = match result {
+            Ok((targets, complete)) => (targets, complete, false),
+            Err(TerminalError::PermissionDenied) => (HashMap::new(), false, true),
+            Err(_) => (HashMap::new(), false, false),
+        };
+        TerminalScan {
+            prefix,
+            targets,
+            complete,
+            permission_denied,
         }
     }
 }
@@ -172,33 +200,36 @@ impl PsRunner for ReplayPs {
     }
 }
 
-/// Gather the live session list for a `reconcile` request (§3.5): run
+/// Gather the live session list for one reconcile round (§3.5): run
 /// `claude agents --json`, map statuses, drop the sessions started
 /// non-interactively (`without_non_interactive`), run `ps` once for every
-/// remaining pid, scan
-/// each supported terminal (`iterm2_targets`, `apple_terminal_targets`,
-/// and `ghostty_targets`), and assemble the sessions with
-/// `assemble_sessions`.
+/// remaining pid, scan each supported terminal (`iterm2_targets`,
+/// `apple_terminal_targets`, and `ghostty_targets`), and assemble the
+/// sessions with `assemble_sessions`.
 ///
-/// Never fails: a TCC denial in one terminal's scan is recorded in
-/// `permission_denied` and leaves the other terminals' results intact
-/// (§3.5/§4.4: the caller sends them, then exits 3).
+/// A TCC denial in one terminal's scan is recorded in `permission_denied`
+/// and leaves the other terminals' results intact (§3.5). A `claude agents`
+/// that cannot be run or whose output cannot be read is reported in
+/// `error`, with no sessions.
 pub fn gather(
     claude_runner: &dyn ClaudeAgentsRunner,
     entrypoints: &dyn SessionEntrypoints,
     ps_runner: &dyn PsRunner,
     script_runner: &dyn AppleScriptRunner,
 ) -> GatherResult {
-    let incomplete_and_empty = GatherResult {
+    let failed = |error: String| GatherResult {
         complete: false,
         sessions: Vec::new(),
-        permission_denied: false,
+        permission_denied: Vec::new(),
+        error: Some(error),
     };
-    let Ok(raw) = claude_runner.run() else {
-        return incomplete_and_empty;
+    let raw = match claude_runner.run() {
+        Ok(raw) => raw,
+        Err(e) => return failed(format!("claude agents could not be run: {e}")),
     };
-    let Ok(agents) = parse_claude_agents_json(&raw) else {
-        return incomplete_and_empty;
+    let agents = match parse_claude_agents_json(&raw) {
+        Ok(agents) => agents,
+        Err(e) => return failed(format!("claude agents output could not be read: {e}")),
     };
     // Excluded before `ps` and the terminal scans, so an excluded pid is
     // never matched and never affects `complete`.
@@ -209,7 +240,8 @@ pub fn gather(
         return GatherResult {
             complete: true,
             sessions: Vec::new(),
-            permission_denied: false,
+            permission_denied: Vec::new(),
+            error: None,
         };
     }
 
@@ -227,15 +259,20 @@ pub fn gather(
         _ => None,
     };
 
+    // The dispatch order of §4.3, which is also the order of
+    // `permission_denied`.
     let scans = [
         TerminalScan::from_result(
+            iterm2::PREFIX_NAME,
             iterm2::iterm2_targets(&pids, &ps, script_runner).map(|r| (r.targets, r.complete)),
         ),
         TerminalScan::from_result(
+            apple_terminal::PREFIX_NAME,
             apple_terminal::apple_terminal_targets(&pids, &ps, script_runner)
                 .map(|r| (r.targets, r.complete)),
         ),
         TerminalScan::from_result(
+            ghostty::PREFIX_NAME,
             ghostty::ghostty_targets(&pids, &ps, script_runner).map(|r| (r.targets, r.complete)),
         ),
     ];
@@ -264,7 +301,8 @@ pub fn without_non_interactive(
 /// (§3.5 step 1):
 ///
 /// - `complete` is false when `ps` failed, otherwise the AND of every
-///   scan's `complete`; `permission_denied` is the OR of every scan's flag.
+///   scan's `complete`; `permission_denied` lists the prefix of every
+///   denied scan, in the order of `scans`.
 /// - A session whose pid a scan matched is sent with that scan's target.
 ///   A tty belongs to exactly one terminal, so at most one scan matches a
 ///   pid; the scans are consulted in order and the first match wins.
@@ -284,7 +322,11 @@ pub fn assemble_sessions(
     scans: &[TerminalScan],
 ) -> GatherResult {
     let complete = pid_tty.is_some() && scans.iter().all(|s| s.complete);
-    let permission_denied = scans.iter().any(|s| s.permission_denied);
+    let permission_denied = scans
+        .iter()
+        .filter(|s| s.permission_denied)
+        .map(|s| s.prefix.to_string())
+        .collect();
 
     let sessions = agents
         .into_iter()
@@ -317,6 +359,7 @@ pub fn assemble_sessions(
         complete,
         sessions,
         permission_denied,
+        error: None,
     }
 }
 
@@ -511,7 +554,7 @@ mod tests {
 
         let result = gather(&claude, &NoSessionFiles, &ps, &script);
         assert!(result.complete);
-        assert!(!result.permission_denied);
+        assert!(result.permission_denied.is_empty());
         assert_eq!(result.sessions.len(), 2, "pid 333 (not in the ps output) must not be sent");
         let by_target = by_target(&result);
         assert_eq!(by_target["iterm2:UUID-A"].status, Status::Working);
@@ -646,13 +689,45 @@ mod tests {
     }
 
     #[test]
-    fn gather_is_incomplete_when_claude_agents_fails() {
+    fn gather_fails_with_an_error_when_claude_agents_cannot_run() {
         let claude = FakeClaude { output: Err(()) };
         let ps = FakePs { stdout: String::new() };
         let script = FakeScript { stdout: "DONE\t0\n".to_string() };
         let result = gather(&claude, &NoSessionFiles, &ps, &script);
         assert!(!result.complete);
         assert!(result.sessions.is_empty());
+        assert!(result.permission_denied.is_empty());
+        let error = result.error.expect("a failed gather carries its reason");
+        assert!(error.starts_with("claude agents could not be run"), "{error}");
+    }
+
+    #[test]
+    fn gather_fails_with_an_error_when_claude_agents_output_is_not_a_list() {
+        let claude = FakeClaude { output: Ok("not json".to_string()) };
+        let ps = FakePs { stdout: String::new() };
+        let script = FakeScript { stdout: "DONE\t0\n".to_string() };
+        let result = gather(&claude, &NoSessionFiles, &ps, &script);
+        assert!(!result.complete);
+        assert!(result.sessions.is_empty());
+        let error = result.error.expect("a failed gather carries its reason");
+        assert!(error.starts_with("claude agents output could not be read"), "{error}");
+    }
+
+    #[test]
+    fn a_degraded_round_is_not_a_failed_gather() {
+        // A failed `ps` makes the round incomplete but the live list is
+        // still applied, so it carries no error (§3.5).
+        struct FailingPs;
+        impl PsRunner for FailingPs {
+            fn run(&self, _pids: &[u32]) -> std::io::Result<PsOutput> {
+                Err(std::io::Error::other("ps failed"))
+            }
+        }
+        let claude = FakeClaude { output: Ok(claude_agents_json().to_string()) };
+        let script = FakeScript { stdout: "DONE\t0\n".to_string() };
+        let result = gather(&claude, &NoSessionFiles, &FailingPs, &script);
+        assert!(!result.complete);
+        assert_eq!(result.error, None);
     }
 
     #[test]
@@ -716,7 +791,7 @@ mod tests {
                 let name = format!("Terminal.app {apple_terminal:?}, ps output {:?}", ps.output);
                 assert!(!result.complete, "{name}");
                 assert!(result.sessions.is_empty(), "{name}");
-                assert!(!result.permission_denied, "{name}");
+                assert!(result.permission_denied.is_empty(), "{name}");
             }
         }
     }
@@ -768,7 +843,7 @@ mod tests {
             stdout: "111 ttys000\n222 ttys006\n".to_string(),
         };
         let result = gather(&claude, &NoSessionFiles, &ps, &script);
-        assert!(result.permission_denied);
+        assert_eq!(result.permission_denied, vec!["iterm2"]);
         assert!(!result.complete);
         let by_target = by_target(&result);
         assert_eq!(result.sessions.len(), 2);
@@ -789,7 +864,7 @@ mod tests {
             stdout: "111 ttys000\n".to_string(),
         };
         let result = gather(&claude, &NoSessionFiles, &ps, &script);
-        assert!(result.permission_denied);
+        assert_eq!(result.permission_denied, vec!["apple-terminal"]);
         assert!(!result.complete);
         assert_eq!(result.sessions.len(), 1);
         assert_eq!(result.sessions[0].target, "iterm2:UUID-A");
@@ -873,7 +948,7 @@ mod tests {
         };
         let result = gather(&claude, &NoSessionFiles, &ps, &script);
         assert!(result.complete);
-        assert!(!result.permission_denied);
+        assert!(result.permission_denied.is_empty());
         let by_target = by_target(&result);
         assert_eq!(result.sessions.len(), 3);
         assert!(by_target.contains_key("iterm2:UUID-A"));
@@ -976,7 +1051,7 @@ mod tests {
         };
         let result = gather(&claude, &NoSessionFiles, &ps, &script);
         assert!(!result.complete);
-        assert!(!result.permission_denied);
+        assert!(result.permission_denied.is_empty());
         assert_eq!(result.sessions[0].target, "process:333");
         assert!(result.sessions[0].update_only);
     }
@@ -999,7 +1074,7 @@ mod tests {
             stdout: "111 ttys000\n".to_string(),
         };
         let result = gather(&claude, &NoSessionFiles, &ps, &script);
-        assert!(result.permission_denied);
+        assert_eq!(result.permission_denied, vec!["ghostty"]);
         assert!(!result.complete);
         assert_eq!(result.sessions.len(), 1);
         assert_eq!(result.sessions[0].target, "iterm2:UUID-A");
@@ -1168,6 +1243,7 @@ mod tests {
 
     fn scan(targets: &[(u32, &str)], complete: bool) -> TerminalScan {
         TerminalScan {
+            prefix: "iterm2",
             targets: targets.iter().map(|(p, t)| (*p, t.to_string())).collect(),
             complete,
             permission_denied: false,
@@ -1223,7 +1299,7 @@ mod tests {
 
     #[test]
     fn assemble_reports_a_permission_denial_from_any_scan() {
-        let denied = TerminalScan::from_result(Err(TerminalError::PermissionDenied));
+        let denied = TerminalScan::from_result("ghostty", Err(TerminalError::PermissionDenied));
         assert!(!denied.complete);
         assert!(denied.targets.is_empty());
         let result = assemble_sessions(
@@ -1231,7 +1307,7 @@ mod tests {
             Some(&ttys(&[(1, "ttys001")])),
             &[scan(&[(1, "iterm2:UUID-A")], true), scan(&[], true), denied],
         );
-        assert!(result.permission_denied);
+        assert_eq!(result.permission_denied, vec!["ghostty"]);
         assert!(!result.complete);
         assert_eq!(result.sessions[0].target, "iterm2:UUID-A");
     }
@@ -1249,5 +1325,39 @@ mod tests {
         assert!(!result.complete);
         let targets: Vec<_> = result.sessions.iter().map(|s| s.target.as_str()).collect();
         assert_eq!(targets, vec!["iterm2:UUID-A"]);
+    }
+
+    #[test]
+    fn entrypoint_for_pid_reads_the_recorded_value() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("4242.json"),
+            r#"{"pid":4242,"sessionId":"s","cwd":"/Users/example/project","kind":"interactive","entrypoint":"sdk-cli"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("4243.json"),
+            r#"{"pid":4243,"sessionId":"t","cwd":"/Users/example/project","kind":"interactive","entrypoint":"cli"}"#,
+        )
+        .unwrap();
+        assert_eq!(entrypoint_for_pid(dir.path(), 4242).as_deref(), Some("sdk-cli"));
+        assert_eq!(entrypoint_for_pid(dir.path(), 4243).as_deref(), Some("cli"));
+    }
+
+    #[test]
+    fn entrypoint_for_pid_is_none_without_a_readable_value() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("1.json"), "{broken").unwrap();
+        std::fs::write(
+            dir.path().join("2.json"),
+            r#"{"pid":2,"sessionId":"s","cwd":"/Users/example/project"}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("3.json"), r#"{"entrypoint":7}"#).unwrap();
+        std::fs::create_dir(dir.path().join("4.json")).unwrap();
+        for pid in [1, 2, 3, 4, 5] {
+            assert_eq!(entrypoint_for_pid(dir.path(), pid), None, "pid {pid}");
+        }
+        assert_eq!(entrypoint_for_pid(&dir.path().join("no-such-dir"), 1), None);
     }
 }

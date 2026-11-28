@@ -35,8 +35,36 @@ public enum MessageTransient: Equatable, Sendable {
     public static let displaySeconds: Double = 2
 }
 
+/// The result of Refresh's `{"cmd":"reconcile"}` request to the daemon
+/// (DESIGN.md §4.5 "running reconcile", §4.6).
+public enum ReconcileRequestOutcome: Equatable, Sendable {
+    /// The daemon answered with the round's reconcile status.
+    case answered(ReconcileStatus)
+    /// No answer: the daemon could not be reached, the connection ended
+    /// without a response, or the response was an error or unreadable.
+    case failed
+
+    /// The `shiibar-cc reconcile` exit code the outcome corresponds to
+    /// (§4.4), which `RefreshOutcome.decide` reads: a failed request or a
+    /// failed gather (`error`) is 1, a denied terminal
+    /// (`permission_denied` not empty) is 3, anything else is 0. A round
+    /// never has both a gather error and a denial: a failed gather scans no
+    /// terminal.
+    public var exitCode: Int32 {
+        switch self {
+        case .failed:
+            return 1
+        case .answered(let status):
+            if status.error != nil { return 1 }
+            if !status.permissionDenied.isEmpty { return 3 }
+            return 0
+        }
+    }
+}
+
 /// What a finished Refresh shows (DESIGN.md §4.6 "search field" table),
-/// from the results of its search and its `shiibar-cc reconcile`:
+/// from the results of its search and its reconcile (as the
+/// `shiibar-cc reconcile` exit code — `ReconcileRequestOutcome.exitCode`):
 ///
 /// | search  | reconcile         | shown                                    |
 /// |---------|-------------------|------------------------------------------|

@@ -22,6 +22,9 @@ use crate::terminal::{
 };
 
 /// The target prefix for Terminal.app sessions (§2), with the trailing `:`.
+/// The target prefix this module owns, without the `:` (§2): reported by
+/// the reconcile gather when this terminal's scan is denied (§4.2).
+pub const PREFIX_NAME: &str = "apple-terminal";
 const APPLE_TERMINAL_PREFIX: &str = "apple-terminal:";
 
 // ---------------------------------------------------------------------
