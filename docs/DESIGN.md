@@ -1869,6 +1869,9 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   通知バナーやシステム設定の一覧に出る名前)も `Shiibar CC`。**ファイル名と表示名は必ず一致させる**
   (システム設定 > 通知 の一覧は、名前解決に失敗するとファイル名(拡張子抜き)にフォールバックする —
   §8.21)。bundle identifier は `cc.shiibar.menubar`(通知・Automation の許可はこの ID に紐づく)。
+  ソースビルドの開発用のインストール(`scripts/dev-install.sh`)は、ファイル名を `Shiibar CC(Dev).app`、表示名を `Shiibar CC(Dev)` にして、
+  cask のアプリと区別する(ファイル名と表示名を一致させる規則は、開発用のインストールにも適用する)。bundle identifier と、署名の identifier
+  (`codesign --identifier`。bundle identifier と同じ値)はリリースと同じである(署名の証明書はリリースと異なる)。
   Swift Package 内部のモジュール・型のプレフィックスは `ShiibarCc`(CLI・バイナリ名は `shiibar-cc` 系)
 - **アプリアイコン**(Finder・通知バナー・⌘Tab に出る角丸タイル): 黒塗りのタイル自体を「窓」と
   読ませ、**左上 1/4 エリアの中央に大きな ✻(素の U+273B)**、**右肩に青い点**(明色ハロー付き。色は §9 の固定の値で、既定のアクセントカラーに近い青である。アイコンの画像は、利用者のアクセントカラーの設定に

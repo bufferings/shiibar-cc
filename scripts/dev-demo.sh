@@ -51,13 +51,13 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="${SHIIBAR_CC_APP_DIR:-$HOME/Applications}"
-APP_PATH="$APP_DIR/Shiibar CC.app"
 HELPER="$ROOT_DIR/scripts/lib/demo-helper.py"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 DEMO_ID="cc.shiibar.menubar.demo"
-# File name of the copy. CFBundleName and CFBundleDisplayName stay
-# "Shiibar CC", so the menu and the notification banners look like the
-# installed app's.
+# File name of the copy. Its CFBundleName and CFBundleDisplayName are set to
+# the release's name (DISPLAY_NAME), not the development install's
+# "Shiibar CC(Dev)", so the menu and the notification banners look like a
+# release's.
 DEMO_APP_NAME="Shiibar CC Demo.app"
 # $HOME is the home of the person running this script (the demo HOME is only
 # passed to the processes the demo starts).
@@ -85,6 +85,9 @@ source "$ROOT_DIR/scripts/lib/signing.sh"
 source "$ROOT_DIR/scripts/lib/bundle.sh"
 # shellcheck source=scripts/lib/app-lifecycle.sh
 source "$ROOT_DIR/scripts/lib/app-lifecycle.sh"
+
+# The copy's source: the development install (DEV_APP_NAME, bundle.sh).
+APP_PATH="$APP_DIR/$DEV_APP_NAME"
 
 die() {
   echo "dev-demo.sh: $*" >&2
@@ -273,6 +276,8 @@ make_demo_app() {
   mkdir -p "$DEMO_APP_DIR"
   ditto "$APP_PATH" "$app"
   plutil -replace CFBundleIdentifier -string "$DEMO_ID" "$app/Contents/Info.plist"
+  plutil -replace CFBundleName -string "$DISPLAY_NAME" "$app/Contents/Info.plist"
+  plutil -replace CFBundleDisplayName -string "$DISPLAY_NAME" "$app/Contents/Info.plist"
   identity="$(find_signing_identity || true)"
   BUNDLE_ID="$DEMO_ID" sign_app_bundle "${identity:--}" "$app"
   codesign --verify --deep --strict "$app"

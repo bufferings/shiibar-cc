@@ -2,7 +2,9 @@
 # shiibar-cc install (M2 binaries+hooks, extended in M4 with .app bundling,
 # M6 hooks distribution moved to a Claude Code plugin):
 # build the menu bar app + shiibar-ccd/shiibar-cc/shiibar-cc-hook in release
-# mode, bundle them into "Shiibar CC.app" (Contents/Helpers/), sign with a
+# mode, bundle them into "Shiibar CC(Dev).app" (Contents/Helpers/; the
+# development install's own name, $DEV_APP_NAME in scripts/lib/bundle.sh, so
+# it can be told from the Homebrew cask's "Shiibar CC.app"), sign with a
 # stable local identity, symlink ~/.local/bin/shiibar-cc, shiibar-ccd and
 # shiibar-cc-hook (the executable the hooks plugin runs) to the bundled
 # binaries,
@@ -24,14 +26,16 @@
 # `enabledPlugins` entry and the registered marketplace source) lives in
 # that command (DESIGN.md §4.4), shared with the cask's postflight, which
 # runs it without `--marketplace` (the GitHub repository).
+#
+# A development install made before it had its own name
+# ($APP_DIR/"Shiibar CC.app") is stopped and removed. The cask's app in
+# /Applications is never touched.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN_DIR="${SHIIBAR_CC_BIN_DIR:-$HOME/.local/bin}"
 APP_DIR="${SHIIBAR_CC_APP_DIR:-$HOME/Applications}"
-APP_NAME="Shiibar CC.app"
-APP_PATH="$APP_DIR/$APP_NAME"
 # Fresh CFBundleVersion per install: icon/metadata caches (LaunchServices,
 # iconservices) key on bundle id + version, so a constant version can pin
 # stale state — e.g. the pre-icon registration — forever.
@@ -43,6 +47,10 @@ source "$ROOT/scripts/lib/signing.sh"
 source "$ROOT/scripts/lib/bundle.sh"
 # shellcheck source=scripts/lib/app-lifecycle.sh
 source "$ROOT/scripts/lib/app-lifecycle.sh"
+
+APP_PATH="$APP_DIR/$DEV_APP_NAME"
+# Empty when APP_DIR is /Applications (legacy_dev_app_path, bundle.sh).
+OLD_APP_PATH="$(legacy_dev_app_path "$APP_DIR")"
 
 echo "==> Building shiibar-ccd / shiibar-cc / shiibar-cc-hook (release)..."
 (cd "$ROOT" && cargo build --release -p shiibar-ccd -p shiibar-cc -p shiibar-cc-hook)
@@ -59,6 +67,11 @@ APP_BIN_DIR="$(cd "$ROOT/app" && swift build -c release --show-bin-path)"
 # this is a fast no-op.
 echo "==> Stopping the running app/daemon (if any)"
 stop_app_and_daemon "$APP_PATH"
+if [ -n "$OLD_APP_PATH" ] && [ -d "$OLD_APP_PATH" ]; then
+  echo "==> Removing the development install under the release's name ($OLD_APP_PATH)"
+  stop_app_and_daemon "$OLD_APP_PATH"
+  rm -rf "$OLD_APP_PATH"
+fi
 
 echo "==> Assembling $APP_PATH"
 # CFBundleShortVersionString: the workspace version with a -dev suffix, so a
@@ -74,7 +87,8 @@ assemble_app_bundle \
   "$ROOT/target/release/shiibar-cc" \
   "$ROOT/target/release/shiibar-cc-hook" \
   "$SHORT_VERSION" \
-  "$BUILD_STAMP"
+  "$BUILD_STAMP" \
+  "$DEV_DISPLAY_NAME"
 
 echo "==> Code signing (stable local identity, so rebuilds don't reset notification permission — DESIGN.md §4.5)"
 SIGN_ID="$(find_signing_identity || true)"

@@ -297,8 +297,8 @@ cd shiibar-cc
 ```
 
 This builds the daemon, the CLI and the hook executable, builds and bundles
-the menu bar app as `Shiibar CC.app` (installed to `~/Applications` by
-default), code-signs it locally, symlinks `shiibar-cc` / `shiibar-ccd` /
+the menu bar app as `Shiibar CC(Dev).app` (installed to `~/Applications` by
+default; the name keeps it apart from a Homebrew install), code-signs it locally, symlinks `shiibar-cc` / `shiibar-ccd` /
 `shiibar-cc-hook` onto `~/.local/bin`, and
 launches the app once (which registers it as a Login Item and starts the
 daemon). It also runs `shiibar-cc setup --marketplace <this checkout>` to

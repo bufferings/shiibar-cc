@@ -209,7 +209,7 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
 ## ドッグフーディング運用
 
 - 日常のドッグフーディングはインストール済みの `.app` で行う(`scripts/dev-install.sh` で
-  `~/Applications/Shiibar CC.app` を配置。Login Item として登録され、daemon の起動・アタッチ・
+  `~/Applications/Shiibar CC(Dev).app` を配置。Login Item として登録され、daemon の起動・アタッチ・
   停止はアプリが管理する。DESIGN.md §4.5 / §8.8。launchd には入れない、§8.8)
 - コード変更の反映は `scripts/dev-reload.sh`(下記「リリース・インストール」参照)
 - daemon 単体をログを見ながら動かしたいとき(daemon とアプリの連携をいじるときなど)は
@@ -237,8 +237,8 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   撮影用の環境は、サンプルの会話だけを表示し、実際の会話、セッション、アプリの設定を使用しない(`python3` が必要)
   - `start`: 一時フォルダ(`/tmp/shiibar-cc-demo.XXXXXX`。場所は `~/Library/Caches/cc.shiibar.menubar.demo.current` に記録する)に、
     サンプルの会話 10 件を持つ撮影用の HOME(`.claude/projects`)、空の状態ディレクトリ、失敗を返すだけの `claude` を作成する。
-    `scripts/dev-install.sh` で配置したアプリ(`~/Applications/Shiibar CC.app`)を `~/Library/Caches/cc.shiibar.menubar.demo/Shiibar CC Demo.app` にコピーし、コピーの bundle identifier を
-    `cc.shiibar.menubar.demo` に変更して、署名し直す(表示名は `Shiibar CC` のままである)。`cc.shiibar.menubar.demo` の設定に、ログイン項目の自動登録を実行済みとする値と、
+    `scripts/dev-install.sh` で配置したアプリ(`~/Applications/Shiibar CC(Dev).app`)を `~/Library/Caches/cc.shiibar.menubar.demo/Shiibar CC Demo.app` にコピーし、コピーの bundle identifier を
+    `cc.shiibar.menubar.demo` に、表示名(`CFBundleName` と `CFBundleDisplayName`)をリリースと同じ `Shiibar CC` に変更して、署名し直す。`cc.shiibar.menubar.demo` の設定に、ログイン項目の自動登録を実行済みとする値と、
     サンプルの会話 2 件のスターを書き込む。インストール済みのアプリと daemon を停止し、コピーを LaunchServices に登録して、
     `open -n --env` で、`HOME`、`SHIIBAR_CC_STATE_DIR`、`PATH`(失敗を返す `claude` が先頭)を一時フォルダに設定して起動する
   - **コピーを使用する理由**: アプリの設定(スター、Archive、表示の設定)は、bundle identifier ごとの保存先にある。アプリは、
@@ -308,10 +308,16 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
 
 ## リリース・インストール
 
-- `scripts/dev-install.sh`: リリースビルドして `~/Applications/Shiibar CC.app`
+- `scripts/dev-install.sh`: リリースビルドして `~/Applications/Shiibar CC(Dev).app`
   (`SHIIBAR_CC_APP_DIR` で上書き可)を組み立て、安定したローカル署名 ID で署名する
   (再ビルドで通知権限がリセットされないようにするため。DESIGN.md §4.5。ID が無ければ
-  `scripts/lib/make-local-signing-identity.sh` で作成する)。`~/.local/bin/`
+  `scripts/lib/make-local-signing-identity.sh` で作成する)。
+  アプリの名前(`CFBundleName` と `CFBundleDisplayName`)も `Shiibar CC(Dev)` にする。brew の cask のアプリ(`/Applications/Shiibar CC.app`)と、
+  Finder、Dock、アプリの切り替え、オートメーションの許可のダイアログで区別するためである。名前は `scripts/lib/bundle.sh` の
+  `DEV_DISPLAY_NAME` と `DEV_APP_NAME` に置き、開発用のスクリプトはそれを使う。bundle identifier(`cc.shiibar.menubar`)と実行ファイルの名前は
+  リリースと同じなので、通知の許可、設定、Login Item はリリースと共通である。
+  ファイル名が `Shiibar CC.app` の開発用のインストール(`~/Applications/Shiibar CC.app`)が残っていれば、止めて削除する(`SHIIBAR_CC_APP_DIR` が
+  `/Applications` の場合は、その名前は cask のアプリなので、対象にしない)。`~/.local/bin/`
   (`SHIIBAR_CC_BIN_DIR` で上書き可)には bundle 内バイナリ(`shiibar-cc` / `shiibar-ccd` / `shiibar-cc-hook`)へのシンボリックリンクを配置する。
   最後にアプリを 1 回起動する(Login Item として自己登録。§4.5)。hooks は Claude Code
   プラグインとして配布するため(§4.1/§8.19)、`~/.claude/settings.json` はこのスクリプトが
@@ -320,7 +326,8 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   `setup` が失敗しても、インストールは続行し、警告と再実行のコマンドを表示する。手でプラグインを導入または更新する場合も、`shiibar-cc setup` を実行する
   (引数なしでは、取得先が GitHub になる)
 - `scripts/dev-uninstall.sh`: 一段のみ(引数を取らない。DESIGN.md §8.20)。`.app`
-  (Login Item 登録ごと)・`~/.local/bin/` のシンボリックリンク・state dir
+  (Login Item 登録ごと。`Shiibar CC(Dev).app` と、ファイル名が `Shiibar CC.app` の開発用のインストールの両方。
+  `/Applications` の cask のアプリは削除しない)・`~/.local/bin/` のシンボリックリンク・state dir
   (`SHIIBAR_CC_STATE_DIR` の既定パス)・`defaults delete cc.shiibar.menubar`・
   ローカル署名 ID(`shiibar-cc-local-signing`、`scripts/lib/signing.sh`)の
   `security delete-certificate`・`tccutil reset AppleEvents cc.shiibar.menubar` を
@@ -328,7 +335,7 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   `claude plugin uninstall shiibar-cc` を案内するだけ。通知許可だけはプログラムから削除できない
   ため、システム設定 → 通知 からの手動削除を案内して終わる
 - `scripts/dev-reload.sh`: 日常のホットスワップ。デバッグビルド(cargo + swift)を作り、
-  インストール済みアプリを Quit し、daemon が確実に終了するのをスクリプト側で保証してから
+  インストール済みアプリ(`Shiibar CC(Dev).app`)を Quit し、daemon が確実に終了するのをスクリプト側で保証してから
   (Quit 経由の shutdown 送信は投げっぱなしでプロセス終了と競合して失われ得るため、
   socket への `{"cmd":"shutdown"}` → SIGTERM → SIGKILL の順に確認する)、bundle 内の
   バイナリを差し替え、dev-install.sh と同じ安定した署名 ID で再署名して(`scripts/lib/signing.sh`。

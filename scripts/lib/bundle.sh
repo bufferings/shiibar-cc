@@ -1,7 +1,9 @@
-# Single source of truth for assembling and signing "Shiibar CC.app".
-# Sourced (not executed) by scripts/dev-install.sh, scripts/dev-reload.sh,
-# and scripts/release/build-release-app.sh so local install, dev-reload,
-# and the release build share one bundle layout and one signing order.
+# Single source of truth for the app's names and for assembling and signing
+# the app bundle ("Shiibar CC.app" for a release, "Shiibar CC(Dev).app" for a
+# development install). Sourced (not executed) by the scripts/dev-*.sh
+# scripts and scripts/release/build-release-app.sh so local install,
+# dev-reload, and the release build share one bundle layout and one signing
+# order.
 #
 # The .app is a LSUIElement menu bar app whose three Rust helpers
 # (shiibar-ccd, shiibar-cc, shiibar-cc-hook) live under Contents/Helpers/
@@ -16,6 +18,35 @@
 _BUNDLE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 BUNDLE_ID="cc.shiibar.menubar"
+
+# The release's name: the bundle's CFBundleName / CFBundleDisplayName and,
+# with ".app", its file name (the two match, DESIGN.md §4.5 "naming").
+DISPLAY_NAME="Shiibar CC"
+APP_NAME="$DISPLAY_NAME.app"
+# A development install (scripts/dev-install.sh) carries its own name, in the
+# file name and in the bundle, so it can be told from the Homebrew cask's
+# release in Finder, the Dock, the app switcher and the permission dialogs.
+# BUNDLE_ID, the executable names and the signing identifiers are the same
+# for both, so the notification permission, the settings and the Login Item
+# stay shared with a release.
+DEV_DISPLAY_NAME="Shiibar CC(Dev)"
+# shellcheck disable=SC2034 # used by the scripts that source this file
+DEV_APP_NAME="$DEV_DISPLAY_NAME.app"
+
+# legacy_dev_app_path <app_dir>
+#
+# Prints the path where a development install made before it had its own
+# name lives (<app_dir>/$APP_NAME), or nothing when <app_dir> is
+# /Applications: there, that name is the Homebrew cask's app, which the
+# development scripts never touch.
+legacy_dev_app_path() {
+  local app_dir="$1" resolved
+  resolved="$(cd "$app_dir" 2>/dev/null && pwd -P || true)"
+  if [ "$resolved" = "/Applications" ]; then
+    return 0
+  fi
+  printf '%s\n' "$app_dir/$APP_NAME"
+}
 
 # Read the workspace version from the root Cargo.toml's [workspace.package]
 # section (the single source of truth for the app version). Scoped to that
@@ -34,14 +65,16 @@ read_workspace_version() {
   ' "$cargo_toml"
 }
 
-# assemble_app_bundle <app_path> <app_bin> <ccd_bin> <cc_bin> <hook_bin> <version> <bundle_version>
+# assemble_app_bundle <app_path> <app_bin> <ccd_bin> <cc_bin> <hook_bin> <version> <bundle_version> [display_name]
 #
 # Builds the whole bundle from scratch: fresh Contents/MacOS + Contents/Helpers,
 # the four binaries installed 755, the Info.plist (with the two version fields
-# parameterized), and the generated app icon under Contents/Resources.
+# and the name parameterized), and the generated app icon under
+# Contents/Resources. display_name goes to CFBundleName and
+# CFBundleDisplayName; $DISPLAY_NAME (the release's) when left out.
 assemble_app_bundle() {
   local app_path="$1" app_bin="$2" ccd_bin="$3" cc_bin="$4" hook_bin="$5"
-  local version="$6" bundle_version="$7"
+  local version="$6" bundle_version="$7" display_name="${8:-$DISPLAY_NAME}"
 
   rm -rf "$app_path"
   mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Helpers"
@@ -61,9 +94,9 @@ assemble_app_bundle() {
 	<key>CFBundleIdentifier</key>
 	<string>$BUNDLE_ID</string>
 	<key>CFBundleName</key>
-	<string>Shiibar CC</string>
+	<string>$display_name</string>
 	<key>CFBundleDisplayName</key>
-	<string>Shiibar CC</string>
+	<string>$display_name</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$version</string>
 	<key>CFBundleVersion</key>
