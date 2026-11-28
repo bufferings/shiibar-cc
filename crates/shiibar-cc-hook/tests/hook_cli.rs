@@ -80,11 +80,15 @@ impl Pty {
     /// The slave's `/dev/ttysNNN` path, the form the hook sends as `tty`
     /// (§4.2).
     fn slave_path(&self) -> String {
-        // SAFETY: ttyname returns a pointer to a static buffer (or null); it
-        // is copied out immediately.
-        let ptr = unsafe { libc::ttyname(self.slave.as_raw_fd()) };
-        assert!(!ptr.is_null(), "ttyname failed");
-        unsafe { std::ffi::CStr::from_ptr(ptr) }.to_str().unwrap().to_string()
+        // ttyname_r, not ttyname: ttyname's static buffer is shared by the
+        // tests running in parallel threads, so one test can read another's
+        // half-written path or a null.
+        let mut buf = [0 as libc::c_char; 128];
+        // SAFETY: buf is a valid writable buffer of the given length.
+        let rc = unsafe { libc::ttyname_r(self.slave.as_raw_fd(), buf.as_mut_ptr(), buf.len()) };
+        assert_eq!(rc, 0, "ttyname_r failed: {}", std::io::Error::from_raw_os_error(rc));
+        // SAFETY: on success ttyname_r wrote a NUL-terminated string into buf.
+        unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap().to_string()
     }
 }
 

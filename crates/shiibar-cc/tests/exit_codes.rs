@@ -57,10 +57,17 @@ fn the_removed_subcommands_are_unknown() {
     // Neither `watch` nor `wait` is a subcommand (DESIGN.md §4.4; `subscribe`
     // has no alias): both print the usage, like any unknown subcommand.
     let dir = tempdir();
-    for args in [&["watch"][..], &["wait", "some-target", "--status", "idle"][..]] {
+    for args in [
+        &["watch"][..],
+        &["wait", "some-target", "--status", "idle"][..],
+    ] {
         let out = shiibar_cc(dir.path(), args);
         assert_eq!(out.code, 1, "{args:?}");
-        assert!(out.stderr.starts_with("usage: shiibar-cc <list|subscribe|"), "{args:?}: {}", out.stderr);
+        assert!(
+            out.stderr.starts_with("usage: shiibar-cc <list|subscribe|"),
+            "{args:?}: {}",
+            out.stderr
+        );
     }
 }
 
@@ -88,7 +95,9 @@ fn doctor_exits_0_when_daemon_is_reachable() {
     let out = shiibar_cc(&daemon.state_dir, &["doctor"]);
     assert_eq!(out.code, 0, "{}", out.stdout);
     assert!(
-        out.stdout.lines().any(|l| l.starts_with("[ok]   daemon reachable")),
+        out.stdout
+            .lines()
+            .any(|l| l.starts_with("[ok]   daemon reachable")),
         "{}",
         out.stdout
     );
@@ -102,7 +111,10 @@ fn doctor_exits_0_when_daemon_is_reachable() {
         .map(|c| c["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids.first(), Some(&"daemon"));
-    assert!(ids.contains(&"tcc_ghostty") && ids.contains(&"spaces"), "{ids:?}");
+    assert!(
+        ids.contains(&"tcc_ghostty") && ids.contains(&"spaces"),
+        "{ids:?}"
+    );
 }
 
 // ---- selector resolution: exact / `.` / no match / ambiguous ----
@@ -306,7 +318,10 @@ fn seen_works_on_a_process_target() {
     let before = shiibar_cc(&daemon.state_dir, &["list", "--json"]);
     let value: serde_json::Value = serde_json::from_str(before.stdout.trim()).unwrap();
     assert_eq!(value["agents"][0]["target"], "process:48213");
-    assert_eq!(value["agents"][0]["unreviewed"], true, "a completed Stop raises the flag");
+    assert_eq!(
+        value["agents"][0]["unreviewed"], true,
+        "a completed Stop raises the flag"
+    );
 
     let out = shiibar_cc(&daemon.state_dir, &["seen", "process:48213"]);
     assert_eq!(out.code, 0, "stderr={}", out.stderr);
@@ -351,13 +366,19 @@ fn a_rekeyed_entry_is_streamed_as_removed_and_answers_only_to_its_new_target() {
     );
     let ps = "#!/bin/sh\nprintf '48213 ttys004\\n'\n";
     let osascript = "#!/bin/sh\nscript=$(/bin/cat)\ncase \"$script\" in\n  *'\"Ghostty\"'*) printf 'NOT_RUNNING\\n' ;;\n  *'\"Terminal\"'*) printf 'DONE\\t0\\n' ;;\n  *'return \"RUNNING\"'*) printf 'RUNNING\\n' ;;\n  *) printf 'SESSION\\t/dev/ttys004\\tREKEY-UUID\\nDONE\\t0\\n' ;;\nesac\n";
-    let daemon = TestDaemon::start_with_tools(dir.path(), &[("claude", &claude), ("ps", ps), ("osascript", osascript)]);
+    let daemon = TestDaemon::start_with_tools(
+        dir.path(),
+        &[("claude", &claude), ("ps", ps), ("osascript", osascript)],
+    );
     register_process_session(&daemon, 48213, "/proj/j");
 
     let sub = SubscribeCli::start(&daemon.state_dir);
     let snapshot = sub.next_line();
     assert_eq!(snapshot["event"], "snapshot", "{snapshot}");
-    assert_eq!(snapshot["agents"][0]["target"], "process:48213", "{snapshot}");
+    assert_eq!(
+        snapshot["agents"][0]["target"], "process:48213",
+        "{snapshot}"
+    );
 
     std::fs::write(&listed, "").unwrap();
     let resp: serde_json::Value = serde_json::from_str(daemon.reconcile().trim_end()).unwrap();
@@ -437,7 +458,10 @@ fn focus_dot_is_exit_2_when_no_agent_has_the_current_directory() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "stderr={stderr}");
-    assert_eq!(stderr.trim(), "shiibar-cc focus: no agent matches the given selector");
+    assert_eq!(
+        stderr.trim(),
+        "shiibar-cc focus: no agent matches the given selector"
+    );
 }
 
 #[test]
@@ -471,7 +495,11 @@ fn focused_is_exit_1_when_the_daemon_cannot_run_the_terminal_query() {
     let daemon = TestDaemon::start(dir.path());
     let out = shiibar_cc(&daemon.state_dir, &["focused"]);
     assert_eq!(out.code, 1, "stderr={}", out.stderr);
-    assert!(out.stderr.starts_with("shiibar-cc focused: "), "{}", out.stderr);
+    assert!(
+        out.stderr.starts_with("shiibar-cc focused: "),
+        "{}",
+        out.stderr
+    );
 }
 
 #[test]
@@ -483,7 +511,11 @@ fn reconcile_exits_1_when_the_daemons_gather_fails() {
     let daemon = TestDaemon::start(dir.path());
     let out = shiibar_cc(&daemon.state_dir, &["reconcile"]);
     assert_eq!(out.code, 1, "stderr={}", out.stderr);
-    assert!(out.stderr.contains("claude agents could not be run"), "{}", out.stderr);
+    assert!(
+        out.stderr.contains("claude agents could not be run"),
+        "{}",
+        out.stderr
+    );
 }
 
 // ---- resume --terminal ghostty (DESIGN.md §4.4), up to the checks that
@@ -495,7 +527,14 @@ fn resume_accepts_terminal_ghostty_and_checks_the_cwd_before_anything_else() {
     let daemon = TestDaemon::start(dir.path());
     let out = shiibar_cc(
         &daemon.state_dir,
-        &["resume", "--cwd", "relative/path", "--terminal", "ghostty", "SESSION-1"],
+        &[
+            "resume",
+            "--cwd",
+            "relative/path",
+            "--terminal",
+            "ghostty",
+            "SESSION-1",
+        ],
     );
     assert_eq!(out.code, 1);
     assert!(
@@ -516,4 +555,94 @@ fn resume_usage_lists_ghostty() {
         "{}",
         out.stderr
     );
+}
+
+// ---- setup: needs no daemon; reads $HOME/.claude/settings.json and runs
+// `claude` from PATH. HOME and PATH point into a temp dir, and `claude` is a
+// script that only records its arguments ----
+
+/// A temp HOME and a PATH holding only a fake `claude` that appends its
+/// arguments to `claude.log` and exits with `exit_code`.
+fn fake_claude_env(
+    root: &std::path::Path,
+    exit_code: i32,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = root.join("home");
+    let bin = root.join("bin");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = root.join("claude.log");
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nexit {exit_code}\n",
+        log.display()
+    );
+    std::fs::write(bin.join("claude"), script).unwrap();
+    std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    (home, bin)
+}
+
+fn run_setup_cli(
+    state_dir: &std::path::Path,
+    home: &std::path::Path,
+    path: &std::path::Path,
+) -> support::CliOutcome {
+    let output = Command::new(env!("CARGO_BIN_EXE_shiibar-cc"))
+        .arg("setup")
+        .env("SHIIBAR_CC_STATE_DIR", state_dir)
+        .env("HOME", home)
+        .env("PATH", path)
+        .output()
+        .expect("spawn shiibar-cc setup");
+    support::CliOutcome {
+        code: output.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+#[test]
+fn setup_updates_an_enabled_plugin_without_a_daemon() {
+    let dir = tempdir();
+    let (home, bin) = fake_claude_env(dir.path(), 0);
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        r#"{"enabledPlugins":{"shiibar-cc@shiibar-cc":true}}"#,
+    )
+    .unwrap();
+    let out = run_setup_cli(&dir.path().join("state"), &home, &bin);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let log = std::fs::read_to_string(dir.path().join("claude.log")).unwrap();
+    assert_eq!(
+        log,
+        "plugin marketplace update shiibar-cc\nplugin update shiibar-cc@shiibar-cc\n"
+    );
+}
+
+#[test]
+fn setup_stops_at_the_first_failing_claude_command() {
+    let dir = tempdir();
+    let (home, bin) = fake_claude_env(dir.path(), 1);
+    let out = run_setup_cli(&dir.path().join("state"), &home, &bin);
+    assert_eq!(out.code, 1);
+    let log = std::fs::read_to_string(dir.path().join("claude.log")).unwrap();
+    assert_eq!(log, "plugin marketplace add bufferings/shiibar-cc\n");
+    assert!(out.stderr.contains("failed"), "{}", out.stderr);
+}
+
+#[test]
+fn setup_without_claude_exits_1_with_its_own_message_not_the_daemon_one() {
+    let dir = tempdir();
+    let (home, _bin) = fake_claude_env(dir.path(), 0);
+    let empty = dir.path().join("empty-bin");
+    std::fs::create_dir_all(&empty).unwrap();
+    let out = run_setup_cli(&dir.path().join("state"), &home, &empty);
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr
+            .contains("Claude Code CLI (claude) was not found"),
+        "{}",
+        out.stderr
+    );
+    assert!(!out.stderr.contains(DAEMON_NOT_RUNNING), "{}", out.stderr);
 }

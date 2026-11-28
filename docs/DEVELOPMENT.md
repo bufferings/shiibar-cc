@@ -310,9 +310,9 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   (`SHIIBAR_CC_BIN_DIR` で上書き可)には bundle 内バイナリ(`shiibar-cc` / `shiibar-ccd` / `shiibar-cc-hook`)へのシンボリックリンクを配置する。
   最後にアプリを 1 回起動する(Login Item として自己登録。§4.5)。hooks は Claude Code
   プラグインとして配布するため(§4.1/§8.19)、`~/.claude/settings.json` はこのスクリプトが
-  一切触らない。`enabledPlugins` に `shiibar-cc@shiibar-cc: true` が無ければ
-  `claude plugin marketplace add bufferings/shiibar-cc` → `claude plugin install shiibar-cc@shiibar-cc`
-  の 2 コマンドを案内するだけ
+  一切触らない。プラグインの導入と更新は、同梱した `shiibar-cc` の `setup` を実行して行う
+  (`enabledPlugins` の値による 3 つの分岐は DESIGN.md §4.4)。`setup` が失敗しても、インストールは続行し、
+  警告と再実行のコマンドを表示する。手でプラグインを導入または更新する場合も、`shiibar-cc setup` を実行する
 - `scripts/dev-uninstall.sh`: 一段のみ(引数を取らない。DESIGN.md §8.20)。`.app`
   (Login Item 登録ごと)・`~/.local/bin/` のシンボリックリンク・state dir
   (`SHIIBAR_CC_STATE_DIR` の既定パス)・`defaults delete cc.shiibar.menubar`・

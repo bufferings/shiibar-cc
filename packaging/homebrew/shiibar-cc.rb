@@ -4,7 +4,10 @@
 # below are double-braced placeholders (VERSION and SHA256) that
 # .github/workflows/bump-cask.yml substitutes when it renders
 # this file into Casks/shiibar-cc.rb in the bufferings/homebrew-tap repository
-# on every published (non-prerelease) GitHub Release. ci.yml renders it with
+# on every published (non-prerelease) GitHub Release. The lowercase
+# `{{appdir}}` in `postflight_steps` is not one of them: it is a Homebrew
+# install-step template token, left as is by the render and expanded by
+# Homebrew when the step runs. ci.yml renders it with
 # dummy values and runs `brew style` on the result so a syntax error
 # here fails CI instead of surfacing only at bump time.
 #
@@ -50,16 +53,24 @@ cask "shiibar-cc" do
   # - Network access is blocked unless `network_access: true`, and the
   #   marketplace commands clone from GitHub.
   postflight_steps do
-    # Best-effort install/update of the hooks plugin from the Claude Code
-    # CLI. Every step is allowed to fail without failing the cask install
-    # or upgrade (the caveats below spell out the two-command manual
-    # fallback): `claude` itself may not be installed, the plugin commands
-    # may error, etc. `must_succeed: false` keeps the script's own exit
-    # status non-fatal as well.
-    # Written as a shell script (not a chain of `run` steps) because the
-    # logic needs a PATH-independent `claude` resolution, grep-based
-    # settings checks, and command chaining that reads far more clearly as
-    # shell than as a chain of steps.
+    # Best-effort install/update of the hooks plugin: run the bundled
+    # `shiibar-cc setup` (DESIGN.md §4.4), which holds the whole logic —
+    # resolving `claude` (PATH, then ~/.local/bin/claude, since this step
+    # runs outside the user's login shell), and the three-way branch on the
+    # plugin's `enabledPlugins` entry (install / update / leave a disabled
+    # plugin alone). Calling the CLI keeps that logic in one place for the
+    # cask, source builds, and manual runs. The bundled binary is called by
+    # its path inside the app, not through the `binary` symlink, so the step
+    # does not depend on Homebrew's bin being on PATH. `{{appdir}}` is the
+    # install-step template token for the directory `app` installs into
+    # (Library/Homebrew/install_steps.rb, `expand_template_tokens`, which
+    # expands tokens in `run` arguments). Ruby's `#{appdir}` does not work
+    # here: the block is evaluated by `Homebrew::InstallSteps::DSL.build`,
+    # which has no `appdir` method (checked by reading Homebrew 7.0.16's source, 2026-11-29).
+    # Every failure is non-fatal for the cask install or upgrade (the caveats
+    # below spell out the manual fallback): `claude` may not be installed,
+    # the plugin commands may error, etc. `|| true` and
+    # `must_succeed: false` keep the script's exit status non-fatal.
     run "/bin/bash",
         args:           ["-c", <<~SH],
           # Restore the real home directory (see the sandbox notes above).
@@ -69,54 +80,7 @@ cask "shiibar-cc" do
           export HOME
           export GIT_CONFIG_GLOBAL=/dev/null
 
-          claude_bin=""
-          if command -v claude >/dev/null 2>&1; then
-            claude_bin="$(command -v claude)"
-          elif [ -x "$HOME/.local/bin/claude" ]; then
-            # `brew install` postflight scripts run outside the user's login
-            # shell, so PATH does not include whatever an interactive shell's
-            # rc file adds. $HOME/.local/bin is where the Claude Code CLI's own
-            # installer places the binary, so check it directly as a fallback
-            # rather than trusting PATH alone.
-            claude_bin="$HOME/.local/bin/claude"
-          fi
-
-          # No claude CLI found at all: nothing to do here, the caveats' manual
-          # fallback is the catch-all.
-          if [ -z "$claude_bin" ]; then
-            exit 0
-          fi
-
-          # Three-way branch on the shiibar-cc@shiibar-cc entry in enabledPlugins
-          # (DESIGN.md §8.28). Matched with grep, not jq, since jq may not be
-          # installed (scripts/dev-install.sh has the same grep fallback for the
-          # `true` value):
-          #
-          # 1. No entry: first install — add the marketplace and install the
-          #    plugin.
-          # 2. Entry with value `true` (plugin enabled): refresh the hooks so a
-          #    `brew upgrade` delivers them together with the app, without
-          #    depending on the user's marketplace auto-update setting (off by
-          #    default for third-party marketplaces). Both commands are needed,
-          #    in this order — verified against the real CLI: `marketplace
-          #    update` only refreshes the marketplace clone (the installed
-          #    plugin stays at its old version), and `plugin update` only
-          #    installs the newest version already present in that clone (it
-          #    does not refresh the clone itself).
-          # 3. Entry with any other value (e.g. `false`): do nothing — never
-          #    re-enable or refresh a plugin the user deliberately disabled or
-          #    removed.
-          settings="$HOME/.claude/settings.json"
-          if [ -f "$settings" ] && grep -q '"shiibar-cc@shiibar-cc"[[:space:]]*:' "$settings"; then
-            if grep -q '"shiibar-cc@shiibar-cc"[[:space:]]*:[[:space:]]*true' "$settings"; then
-              "$claude_bin" plugin marketplace update shiibar-cc || true
-              "$claude_bin" plugin update shiibar-cc@shiibar-cc || true
-            fi
-            exit 0
-          fi
-
-          "$claude_bin" plugin marketplace add bufferings/shiibar-cc || true
-          "$claude_bin" plugin install shiibar-cc@shiibar-cc || true
+          "{{appdir}}/Shiibar CC.app/Contents/Helpers/shiibar-cc" setup || true
         SH
         must_succeed:   false,
         network_access: true,
@@ -174,11 +138,10 @@ cask "shiibar-cc" do
       the claude CLI wasn't found). While the plugin stays enabled, every
       brew upgrade of this cask also updates the hooks to match the app
       (running Claude Code sessions pick that up on their next restart).
-      To install the plugin yourself, or if the automatic install didn't
-      work:
+      To install or update the plugin yourself, or if the automatic install
+      didn't work:
 
-        claude plugin marketplace add bufferings/shiibar-cc
-        claude plugin install shiibar-cc@shiibar-cc
+        shiibar-cc setup
 
       Open Shiibar CC once to grant the notification permission it needs
       (it registers itself as a Login Item on that first launch too). It

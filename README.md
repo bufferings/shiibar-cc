@@ -215,8 +215,8 @@ specific feature — nothing is requested speculatively.
 - **Hooks, via a Claude Code plugin**: Shiibar CC needs Claude Code to report
   session events to it. This repository is itself a Claude Code plugin
   marketplace. The Homebrew cask installs the plugin automatically on first
-  install (below); either way it's two `claude plugin` commands and it
-  coexists with whatever hooks you already have.
+  install (below); otherwise `shiibar-cc setup` installs it with the
+  `claude plugin` commands. It coexists with whatever hooks you already have.
 - **A state directory** (`~/.local/state/shiibar-cc/`): holds the daemon's
   Unix socket, its persisted session state, its log file, and — for the
   Conversations feature — a local search index (`conversations-index.db`)
@@ -245,9 +245,14 @@ hooks to match the app. If the automatic install doesn't run, install the
 plugin yourself:
 
 ```sh
-claude plugin marketplace add bufferings/shiibar-cc
-claude plugin install shiibar-cc@shiibar-cc
+shiibar-cc setup
 ```
+
+`shiibar-cc setup` runs `claude plugin marketplace add bufferings/shiibar-cc`
+and `claude plugin install shiibar-cc@shiibar-cc` when the plugin is not
+installed, updates it when it is enabled, and leaves it alone (printing the
+command to enable it) when you disabled it. It doesn't need the app to be
+running.
 
 Then open Shiibar CC once (from Spotlight or `/Applications`) to grant the
 notification permission — this also registers it as a Login Item. It asks for
@@ -296,12 +301,13 @@ the menu bar app as `Shiibar CC.app` (installed to `~/Applications` by
 default), code-signs it locally, symlinks `shiibar-cc` / `shiibar-ccd` /
 `shiibar-cc-hook` onto `~/.local/bin`, and
 launches the app once (which registers it as a Login Item and starts the
-daemon). It then prints the two commands to install the hooks plugin, and
-points you at `shiibar-cc doctor` to verify everything end to end:
+daemon). It also runs `shiibar-cc setup` to install or update the hooks
+plugin (see the Homebrew section above for what it does), and points you at
+`shiibar-cc doctor` to verify everything end to end. If the plugin setup
+fails, the install continues; run it again yourself:
 
 ```sh
-claude plugin marketplace add bufferings/shiibar-cc
-claude plugin install shiibar-cc@shiibar-cc
+shiibar-cc setup
 ```
 
 To remove it:
@@ -345,7 +351,9 @@ flowchart LR
   AI agents: it sends the same requests and prints the answers. Commands you
   may want to run yourself are `doctor` (troubleshooting) and
   `conversations search` (scripted search, above). It needs the daemon, so
-  open Shiibar CC first.
+  open Shiibar CC first. The one exception is `setup` (installing or
+  updating the hooks plugin, above), which runs the `claude` CLI itself and
+  works without the daemon.
 - Jumping to a session ("focus") drives the session's terminal (iTerm2,
   Terminal.app or Ghostty) with AppleScript, run by the daemon. Those are the only terminals
   Shiibar CC knows how to control; sessions in other terminals are tracked

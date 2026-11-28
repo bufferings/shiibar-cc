@@ -176,10 +176,7 @@ pub fn run_doctor_checks(
                 "{HOOKS_PLUGIN_KEY} is not enabled in {}",
                 settings_path.display()
             ),
-            Some(
-                "run `/plugin marketplace add bufferings/shiibar-cc` then \
-                 `/plugin install shiibar-cc@shiibar-cc`",
-            ),
+            Some("run `shiibar-cc setup`"),
         )),
         Err(e) => checks.push(check(
             "hooks",
@@ -270,7 +267,7 @@ const HOOKS_PLUGIN_KEY: &str = "shiibar-cc@shiibar-cc";
 /// missing `enabledPlugins` object are all folded into "not installed" —
 /// doctor has no finer-grained hint to offer for any of those cases. A read
 /// error on an existing file is kept distinct (`Err`): "settings.json is
-/// unreadable" needs a different remedy than "run /plugin install".
+/// unreadable" needs a different remedy than "run shiibar-cc setup".
 fn hooks_plugin_enabled(settings_path: &Path) -> std::io::Result<bool> {
     if !settings_path.exists() {
         return Ok(false);

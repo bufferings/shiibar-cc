@@ -110,14 +110,16 @@ public enum SetupCheckParsing {
     /// The Doctor box when the `doctor` request got no answer (the daemon
     /// cannot be reached, or the request failed): only the failed socket
     /// check (`daemon`) — the other checks run inside the daemon and cannot
-    /// run without it (§4.5).
+    /// run without it (§4.5). The hint is not the CLI's "open Shiibar CC
+    /// first": the app is already open, and it spawns and connects to the
+    /// daemon itself, so restarting the app is what the user can do.
     public static func daemonUnreachableRows(socketPath: String, reason: String) -> [SetupCheckRow] {
         [
             SetupCheckRow(
                 id: "daemon",
                 status: .fail,
                 summary: "daemon not reachable at \(socketPath): \(reason)",
-                hint: "start it with `shiibar-ccd --foreground`"
+                hint: "the daemon isn't responding; quit and reopen Shiibar CC"
             ),
         ]
     }

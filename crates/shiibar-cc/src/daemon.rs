@@ -1,6 +1,6 @@
 //! Sending one request to the daemon and turning a failure into the exit
 //! code and stderr every subcommand shares (DESIGN.md §4.4). Every command
-//! is a client of the daemon and cannot do anything without one, so a
+//! but `setup` is a client of the daemon and cannot do anything without one, so a
 //! failed connection is reported as the daemon not running.
 
 use crate::exitcode;

@@ -12,9 +12,10 @@ Claude Code のエージェント状態(working / waiting / idle と、未確認
 対話でない方法で起動したセッション(`claude -p`)は、追跡せず、会話の一覧にも表示しない(§4.1・§4.6・§8.67)。
 同じ一覧で過去の会話を検索して読み、再開・分岐できる(§4.6)。
 状態、reconcile、ターミナルの操作(focus、Resume / Branch のウィンドウを開く操作)、会話の索引と検索、設定の検査(doctor)は、daemon(`shiibar-ccd`)が実行する。
-アプリは daemon に直接要求を送り、CLI を起動しない。CLI(`shiibar-cc`)は、利用者と AI のための、daemon に要求を送るだけのクライアントである
+アプリは daemon に直接要求を送り、CLI を起動しない。CLI(`shiibar-cc`)は、利用者と AI のための、daemon に要求を送るクライアントである
 (`list` / `subscribe` / `focus` / `focused` / `reconcile` / `remove` / `seen` / `resume` / `conversations` / `doctor`。§4.4)。
-daemon が起動していない間は、どのサブコマンドも、アプリの起動を案内して終了する(doctor の例外は §4.4)。利用者向けの表面はメニューバーと通知に集約する。
+hooks プラグインの導入と更新をする `setup` だけは、daemon に接続せず、Claude Code の CLI を実行する(§4.4)。
+daemon が起動していない間は、`setup` 以外のどのサブコマンドも、アプリの起動を案内して終了する(doctor の例外は §4.4)。利用者向けの表面はメニューバーと通知に集約する。
 hook の報告は、hook 専用の実行ファイル `shiibar-cc-hook` が daemon に送る(§4.1)。
 
 ### 設計原則
@@ -54,6 +55,7 @@ shiibar-cc-hook ──(Unix socket, NDJSON。hook の報告)──► shiibar-cc
 ```
 
 アプリと CLI は、どちらも daemon に要求を送るクライアントである。アプリは CLI を起動しない。
+CLI の `setup`(hooks プラグインの導入と更新)だけは、daemon に接続せず、Claude Code の CLI を実行する(§4.4)。
 
 - **target は prefix つきの不透明文字列**(`<prefix>:<セッション識別子>`)。対応ターミナルの 3 種類と、
   それ以外のセッションの 1 種類である:
@@ -446,9 +448,9 @@ reconcile は Claude 自身の権威ある登録簿を正とするので、「�
   - `plugin/hooks/hooks.json`: SessionStart / UserPromptSubmit / PostToolUse / PostToolUseFailure /
     Notification / Stop / SessionEnd の 7 イベントをいずれも
     `"${CLAUDE_PLUGIN_ROOT}"/hooks/report.sh <event>` に配線する
-  - 導入は `claude plugin marketplace add bufferings/shiibar-cc` →
-    `claude plugin install shiibar-cc@shiibar-cc` の 2 コマンド(brew cask 経由なら postflight が
-    同じ 2 コマンドを自動実行する — §4.5)。`~/.claude/settings.json` は手編集しない(プラグインの
+  - 導入と更新は `shiibar-cc setup`(§4.4)で行う。導入は `claude plugin marketplace add bufferings/shiibar-cc` →
+    `claude plugin install shiibar-cc@shiibar-cc` の 2 コマンドで、`setup` がこれを実行する(brew cask 経由なら postflight が
+    `setup` を自動実行する — §4.5。ソースビルドでは `scripts/dev-install.sh` が実行する)。`~/.claude/settings.json` は手編集しない(プラグインの
     hooks はユーザー設定と自動マージされ、導入の記録は Claude Code が `enabledPlugins` に書く)。
     撤去は `claude plugin uninstall shiibar-cc`
 
@@ -821,11 +823,12 @@ shiibar-cc conversations index [--json]           # 会話索引の更新(差分
 shiibar-cc conversations search [<query>] [--json] # 会話の検索(追いつき込み。クエリ無しは全件 = browse。conversations_search の要求)
 shiibar-cc conversations show <session-id> [--json] # 会話全文の取得(conversations_show の要求)
 shiibar-cc doctor [--json]    # 診断(下記。doctor の要求)
+shiibar-cc setup              # hooks プラグインの導入と更新(daemon に接続しない。下記)
 ```
 
-- **CLI は daemon のクライアントである**: どのサブコマンドも daemon に要求を送り、ターミナルの操作、会話の索引、doctor の検査を自分では実行しない
-  (`osascript`、`claude`、transcript、索引の DB に触れない)。アプリは CLI を起動しない(§4.5)。
-  **どのサブコマンドも、daemon に接続できない場合、exit 1 で、stderr に
+- **CLI は daemon のクライアントである**: `setup` を除くどのサブコマンドも daemon に要求を送り、ターミナルの操作、会話の索引、doctor の検査を自分では実行しない
+  (`osascript`、`claude`、transcript、索引の DB に触れない)。`setup` は daemon に接続せず、`claude` を自分で実行する(下記)。アプリは CLI を起動しない(§4.5)。
+  **`setup` を除くどのサブコマンドも、daemon に接続できない場合、exit 1 で、stderr に
   `shiibar-cc: the daemon isn't running; open Shiibar CC first` を出力する**(`doctor` の例外は下記)。
   接続した後のエラー(daemon の `{"ok":false}`、応答を受け取れない場合など)は exit 1 で、stderr には `shiibar-cc <サブコマンド>: ` と理由を出力する
   (各サブコマンドの項目が別の文言を定める場合は、その文言を出力する。例: conversations の有効な検索語が無いクエリ)
@@ -910,6 +913,24 @@ shiibar-cc doctor [--json]    # 診断(下記。doctor の要求)
   **daemon に接続できない場合**は、ほかの検査を実行できないので、socket 疎通の検査だけを fail として表示し(summary は
   `daemon not reachable at <socket のパス>: <理由>`、hint は `the daemon isn't running; open Shiibar CC first`)、exit 1 で終了する。
   exit code は、socket 疎通の検査が fail のときだけ 1 で、ほかの検査の結果では変わらない(daemon が応答した場合は 0)
+- **setup**: hooks プラグイン(§4.1)を、Claude Code の CLI で導入または更新する。**daemon に接続しない唯一のサブコマンドである**
+  (daemon とアプリが起動していなくても動作する。上記の、daemon に接続できない場合の規則の対象外)。
+  brew cask の postflight(§4.5「配布」)と `scripts/dev-install.sh` がこのコマンドを実行する。自動の実行が失敗した場合と、brew 以外の方法でアプリを入れた場合は、利用者が実行する。
+  導入と更新の処理を 1 か所にするため、どの経路もこのコマンドを使う。引数は取らない(引数があれば、stderr に usage を出力して exit 1)
+  - `~/.claude/settings.json` を JSON として解釈し、`enabledPlugins` の `shiibar-cc@shiibar-cc` の値で、次の 3 つに分岐する:
+    1. 項目が無い(ファイルが無い場合を含む): `claude plugin marketplace add bufferings/shiibar-cc` → `claude plugin install shiibar-cc@shiibar-cc`
+    2. 値が `true`: `claude plugin marketplace update shiibar-cc` → `claude plugin update shiibar-cc@shiibar-cc`。
+       両方が、この順で必要である(`marketplace update` はマーケットプレイスのクローンを更新するだけで、`plugin update` は手元のクローンからしか入れない — §7-5・§8.28)。
+       アプリの更新と同時に hooks を更新し、利用者のマーケットプレイスの自動更新の設定に依存しないため
+    3. それ以外の値(`false` など): `claude` を実行しない(無効にしたプラグインを、有効に戻さず、更新しない)。
+       標準出力に、無効にされていることと、有効にするコマンド `claude plugin enable shiibar-cc@shiibar-cc` を出力し、exit 0
+  - `settings.json` を読み取れない場合と、JSON として解釈できない場合は、`claude` を実行せずに exit 1(stderr に理由)
+  - `claude` は、PATH で探し、無ければ `$HOME/.local/bin/claude` を使用する(Claude Code の CLI のインストーラーの配置先である。
+    cask の postflight はログインシェルの外で実行されるので、PATH が、シェルの設定ファイルが加える場所を含まない)。
+    見つからないことがエラーになるのは、実行するコマンドがある分岐(1 と 2)だけで、exit 1 で、stderr に Claude Code の CLI が見つからない旨を出力する
+  - 実行する `claude` のコマンドの標準出力と標準エラー出力は、そのまま利用者に見せる。
+    コマンドが 0 以外で終了した場合(起動できない場合を含む)は、続くコマンドを実行せずに exit 1 で、stderr に失敗したコマンドを出力する
+  - exit code は 0 成功(3 の分岐を含む)/ 1 上記のエラーである(共通系統のうち 2 と 3 は使わない)
 
 ### 4.5 メニューバーアプリ(`app/`)
 
@@ -1653,7 +1674,9 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   判定のロジックはアプリに複製しない(doctor が正)。開く経路は、Settings ウィンドウのタブだけである。
   検査の `status` の `info`(ターミナルが起動していないので TCC を検査しなかった項目)は、`ok` と同じ ✓ で表示する。
   **daemon に接続できない場合**(要求が失敗した場合を含む)は、Doctor の枠に、socket の疎通の失敗の行だけを表示する
-  (✗、要約 `daemon not reachable at <socket のパス>: <理由>`、ヒント ``start it with `shiibar-ccd --foreground` ``)
+  (✗、要約 `daemon not reachable at <socket のパス>: <理由>`、ヒント `the daemon isn't responding; quit and reopen Shiibar CC`)。
+  ヒントは、CLI の doctor のヒント(§4.4)とは異なる。アプリは起動していて、daemon を起動して接続するのはアプリなので
+  (下記「daemon のライフサイクル管理」)、利用者が取れる操作は、アプリの再起動である
   - **構成**: 見出し付きの枠が 2 つである。**Doctor** = doctor の結果の行、**App** = アプリの 2 項目の行。枠、見出し、行の余白、行の間の線は、
     General のタブと同じである(上記「見た目の規則」)
   - **行**: 左端に結果の記号(✓ / ⚠ / ✗。13pt の太字、幅 16pt の中央。色は、✓ が緑、⚠ が黄、✗ が赤で、確認の結果を示す色である — §3.1 の状態の色とは別である)、
@@ -1803,8 +1826,10 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   としては扱わない)は Swift Package(executable)+ .app 化のビルドスクリプト(`scripts/dev-install.sh`)
   でローカルインストールする。通知には bundle identifier 付きの .app が必要で、ソースビルドはローカル署名
   する。ad-hoc 署名は再ビルドで通知権限がリセットされ得るため、install スクリプトで安定した署名 ID を使う。
-  **hooks plugin の導入と更新も cask の postflight が担う**: 初回は自動インストール、upgrade 時は
-  plugin が有効なら hooks を更新する(3 分岐の詳細・best-effort の性質・配達コマンドは §8.28)。
+  **hooks plugin の導入と更新も cask の postflight が担う**: postflight は、アプリに同梱した `shiibar-cc`
+  (`Contents/Helpers/shiibar-cc`)の `setup`(§4.4)を実行する。初回は自動インストール、upgrade 時は
+  plugin が有効なら hooks を更新する(3 分岐の詳細は §4.4、best-effort の性質と配達コマンドの決定は §8.28)。
+  `setup` が失敗しても、cask の導入と upgrade は失敗させない。
   **plugin.json の version はリリースコミットでタグと同じ番号に上げる** — bump が配布のゲート(§4.1)。
   タグ時点で tag = Cargo.toml = plugin.json の三点一致を `check-version.sh` が検査する
 - **命名**: .app のファイル名は `Shiibar CC.app`、表示名(CFBundleName / CFBundleDisplayName —
@@ -2401,7 +2426,7 @@ shiibar-cc/
 │       ├── hooks.json
 │       └── report.sh
 ├── scripts/
-│   ├── dev-install.sh      # バイナリ配置 + .app 化(shiibar-ccd・shiibar-cc・shiibar-cc-hook 同梱)+ symlink + Login Items + プラグイン導入案内
+│   ├── dev-install.sh      # バイナリ配置 + .app 化(shiibar-ccd・shiibar-cc・shiibar-cc-hook 同梱)+ symlink + Login Items + プラグインの導入と更新(`shiibar-cc setup`)
 │   ├── dev-uninstall.sh
 │   ├── dev-reload.sh       # 開発中の daemon / app 差し替え(ドッグフーディング用)
 │   ├── dev-demo.sh         # README のスクリーンショット用の、実際の会話と設定から分離した撮影用の環境を用意する
@@ -2526,7 +2551,7 @@ M5 以降のマイルストーンはこの表には足さない — 各回の範
    - claude CLI(2.1.204)の plugin 更新は 2 段必要: `claude plugin marketplace update <name>` は
      マーケットプレイスのクローンを更新するだけでインストール済み plugin は変わらず、
      `claude plugin update <plugin>@<marketplace>` は手元のクローンからしか入れない →
-     配達は `marketplace update` → `plugin update` の順で両方実行する(cask の postflight。§8.28)
+     配達は `marketplace update` → `plugin update` の順で両方実行する(`shiibar-cc setup`。cask の postflight と `scripts/dev-install.sh` が実行する。§4.4・§8.28)
    - **hardened runtime 下でも focus は動く(entitlement 不要と確定)**: 公証済みの v0.1.0(brew 版)の
      実機で、アプリ発の focus と CLI の TCC プローブがともに成功(2026-07-09)。Apple Events を送るのは
      子プロセスとして spawn した `/usr/bin/osascript` で、親が hardened runtime でも
@@ -3126,6 +3151,8 @@ resume は §8.15 のとおり実装後に削除した)。
   インストール済み plugin は更新されず、plugin update は手元のクローンからしか入れない — 両方必要。
   いずれも best-effort。brew upgrade でアプリと hooks が揃い、利用者の auto-update 設定に依存しない。
   反映は次セッションから)。無効(`false`)なら何もしない — 切った人の選択を尊重(初回ガードと同じ思想)
+- 導入と更新の処理は `shiibar-cc setup`(§4.4)にまとめ、postflight は同梱の CLI のこのコマンドを実行するだけにした(M62)。
+  brew 以外の方法で入れた場合とソースビルドの場合も、同じ処理で導入と更新ができるため
 - plugin は Release の zip ではなくリポジトリ main から入る。**hooks はサポート中の最古のリリース
   バイナリと後方互換を保つ**こと(report.sh が「バイナリ不在なら黙って exit 0」の薄い転送層であることが前提)
 - バージョン運用: Cargo.toml の version は常に「次に出す番号」(publish 直後に bump)。dev ビルドは
@@ -4673,6 +4700,7 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
     daemon が無い場合は、アプリの起動を案内して終了する(daemon を通さない focus は無くなる)。`focused` と `doctor` も、daemon を通す
   - **`shiibar-cc-hook`**: hook 専用の実行ファイル。そのセッションの中でしか取れない値(hook の JSON、イベントの名前、pid、tty、ターミナルの環境変数)を集めて、daemon に送るだけである。
     どの入力でも、常に exit 0 で終了し、何も出力せず、1 秒で送信を諦める
+  - `shiibar-cc setup`(M62)は例外として daemon に接続しない。hooks プラグインの導入と更新は Claude Code の CLI の操作で、daemon とアプリが起動していなくても実行できる必要があるため(§4.4・§8.28)
 - **理由**: 変更の前は、状態を変える処理が 3 か所に分かれていた。gather と focus は CLI、適用は daemon、reconcile の契機(起動時、定期、Refresh)はアプリである。
   このため、アプリを終了している間に待ち始めたセッションは、アプリの起動の後の reconcile まで、daemon の状態に無く、
   最初の snapshot(通知の基準)の後に見つかって通知される。daemon が起動時に reconcile を適用してから最初の snapshot を配れば、そのセッションは最初の snapshot に

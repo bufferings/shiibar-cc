@@ -8,14 +8,16 @@
 # binaries,
 # register the app as a Login Item (by launching it once — the app
 # auto-registers via SMAppService on first launch only and never
-# re-registers after a user turns it off, DESIGN.md §4.5), and print
-# the two-command guidance for installing the hooks plugin.
+# re-registers after a user turns it off, DESIGN.md §4.5), and install or
+# update the hooks plugin by running the bundled `shiibar-cc setup`.
 #
 # This script never touches ~/.claude/settings.json itself: hooks are
 # shipped as a Claude Code plugin (this repository doubles as the
 # marketplace, DESIGN.md §4.1/§8.19), so Claude Code — not this script —
-# merges the plugin's hooks into the user's settings when they run
-# `claude plugin install`. There is no JSON to hand-merge or print here anymore.
+# merges the plugin's hooks into the user's settings when `shiibar-cc setup`
+# runs `claude plugin install`. The plugin logic (which `claude` commands to
+# run, depending on the plugin's `enabledPlugins` entry) lives in that
+# command (DESIGN.md §4.4), shared with the cask's postflight.
 
 set -euo pipefail
 
@@ -137,30 +139,13 @@ case ":$PATH:" in
     ;;
 esac
 
-SETTINGS="$HOME/.claude/settings.json"
-PLUGIN_KEY="shiibar-cc@shiibar-cc"
-
-plugin_installed=0
-if [ -f "$SETTINGS" ]; then
-  if command -v jq >/dev/null 2>&1; then
-    if [ "$(jq -r --arg k "$PLUGIN_KEY" '.enabledPlugins[$k] // false' "$SETTINGS" 2>/dev/null)" = "true" ]; then
-      plugin_installed=1
-    fi
-  elif grep -q "\"$PLUGIN_KEY\"[[:space:]]*:[[:space:]]*true" "$SETTINGS" 2>/dev/null; then
-    plugin_installed=1
-  fi
-fi
-
 echo
 echo "==> hooks setup"
-if [ "$plugin_installed" -eq 1 ]; then
-  echo "$PLUGIN_KEY is already enabled in $SETTINGS — nothing to do."
-else
-  echo "Install the hooks plugin (this repository is its own marketplace,"
-  echo "DESIGN.md §4.1):"
-  echo
-  echo "  claude plugin marketplace add bufferings/shiibar-cc"
-  echo "  claude plugin install shiibar-cc@shiibar-cc"
+# A failed plugin install/update must not stop the rest of the install (the
+# app launch below still matters); report it and say how to retry.
+if ! "$APP_PATH/Contents/Helpers/shiibar-cc" setup; then
+  echo "warning: the hooks plugin setup failed (see the messages above)." >&2
+  echo "Re-run it with: $BIN_DIR/shiibar-cc setup" >&2
 fi
 
 echo

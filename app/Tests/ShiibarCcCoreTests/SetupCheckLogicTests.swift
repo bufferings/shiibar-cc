@@ -10,7 +10,7 @@ final class SetupCheckLogicTests: XCTestCase {
     func testParsesOneRowPerCheckPreservingOrderAndFields() {
         let json = """
         {"checks":[
-            {"id":"daemon","status":"fail","summary":"daemon not reachable at /tmp/x.sock: connection refused","hint":"start it with `shiibar-ccd --foreground`"},
+            {"id":"daemon","status":"fail","summary":"daemon not reachable at /tmp/x.sock: connection refused","hint":"the daemon isn't running; open Shiibar CC first"},
             {"id":"hooks","status":"ok","summary":"shiibar-cc@shiibar-cc is enabled in /Users/example/.claude/settings.json","hint":null},
             {"id":"path","status":"warn","summary":"shiibar-cc is not on PATH","hint":"plugin/hooks/report.sh needs it"}
         ]}
@@ -18,7 +18,7 @@ final class SetupCheckLogicTests: XCTestCase {
         let rows = SetupCheckParsing.parseDoctorJSON(json)
         XCTAssertEqual(rows.map(\.id), ["daemon", "hooks", "path"])
         XCTAssertEqual(rows[0].status, .fail)
-        XCTAssertEqual(rows[0].hint, "start it with `shiibar-ccd --foreground`")
+        XCTAssertEqual(rows[0].hint, "the daemon isn't running; open Shiibar CC first")
         XCTAssertEqual(rows[1].status, .ok)
         XCTAssertNil(rows[1].hint)
         XCTAssertEqual(rows[2].status, .warn)
@@ -69,7 +69,7 @@ final class SetupCheckLogicTests: XCTestCase {
             SetupCheckRow(
                 id: "daemon", status: .fail,
                 summary: "daemon not reachable at /tmp/example/shiibar-ccd.sock: no daemon is listening",
-                hint: "start it with `shiibar-ccd --foreground`"),
+                hint: "the daemon isn't responding; quit and reopen Shiibar CC"),
         ])
     }
 

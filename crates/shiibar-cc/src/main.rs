@@ -1,7 +1,8 @@
 //! shiibar-cc: CLI for shiibar-ccd (list / subscribe / focus / ...).
 //!
 //! Spec: docs/DESIGN.md §4.4. Thin by design: argument parsing and wiring
-//! the real socket path into `shiibar-cc`'s library functions, which do the
+//! the real socket path (or, for `setup`, the real settings.json, PATH and
+//! `claude`) into `shiibar-cc`'s library functions, which do the
 //! actual work and are what the test suite drives.
 
 use std::path::PathBuf;
@@ -22,6 +23,7 @@ fn main() {
         Some("resume") => cmd_resume(&rest),
         Some("conversations") => cmd_conversations(&rest),
         Some("doctor") => cmd_doctor(&rest),
+        Some("setup") => cmd_setup(&rest),
         _ => {
             print_usage();
             1
@@ -32,7 +34,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "usage: shiibar-cc <list|subscribe|focus|focused|reconcile|remove|seen|resume|conversations|doctor> ..."
+        "usage: shiibar-cc <list|subscribe|focus|focused|reconcile|remove|seen|resume|conversations|doctor|setup> ..."
     );
     eprintln!("see docs/DESIGN.md §4.4 for each subcommand's arguments");
 }
@@ -200,4 +202,25 @@ fn cmd_doctor(args: &[String]) -> i32 {
         }
         report.exit_code
     }
+}
+
+fn cmd_setup(args: &[String]) -> i32 {
+    if !args.is_empty() {
+        eprintln!("usage: shiibar-cc setup");
+        return 1;
+    }
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        eprintln!("shiibar-cc setup: HOME is not set");
+        return 1;
+    };
+    let settings = home.join(".claude").join("settings.json");
+    let claude =
+        shiibar_cc::setup_cmd::resolve_claude(std::env::var_os("PATH").as_deref(), Some(&home));
+    shiibar_cc::setup_cmd::run_setup(
+        &settings,
+        claude.as_deref(),
+        &mut shiibar_cc::setup_cmd::ProcessRunner,
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    )
 }
