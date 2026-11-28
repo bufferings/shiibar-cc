@@ -2,11 +2,15 @@
 //! in the library (see `lib.rs`).
 
 use shiibar_ccd::clock::SystemClock;
+use shiibar_ccd::conversations::service::ConversationsService;
+use shiibar_ccd::conversations::{Deps, live::RealLiveness};
 use shiibar_ccd::core::Core;
+use shiibar_ccd::doctor::{Defaults, DoctorEnv};
 use shiibar_ccd::logging::Logger;
 use shiibar_ccd::paths::StateDir;
 use shiibar_ccd::reconcile::{Reconciler, RunnerGatherer, TokioSleeper};
-use shiibar_ccd::server::{self, AlreadyRunning};
+use shiibar_ccd::server::{self, AlreadyRunning, Services};
+use shiibar_ccd::terminal::Osascript;
 use std::sync::{Arc, Mutex};
 
 fn print_usage_and_exit() -> ! {
@@ -73,12 +77,40 @@ async fn main() {
     let reconciler = Reconciler::new(core.clone(), Arc::new(RunnerGatherer::real(&home)), clock, logger.clone());
     reconciler.start(Arc::new(TokioSleeper), shutdown.clone());
 
+    // The conversations index (§4.6): transcripts and the pid-file registry
+    // under $HOME/.claude, the DB in the state dir. Warmed right away and
+    // then periodically (§9).
+    let conversations = ConversationsService::new(
+        Deps {
+            projects_dir: home.join(".claude/projects"),
+            sessions_dir: home.join(".claude/sessions"),
+            db_path: state_dir.conversations_db(),
+            probe: Box::new(RealLiveness),
+        },
+        logger.clone(),
+    );
+    conversations.start_warming(Arc::new(TokioSleeper), shutdown.clone());
+
+    let services = Arc::new(Services {
+        reconciler,
+        terminal: Arc::new(Osascript),
+        conversations,
+        doctor: Arc::new(DoctorEnv {
+            socket_path: state_dir.socket(),
+            settings_path: home.join(".claude/settings.json"),
+            path_env: std::env::var_os("PATH"),
+            spaces_reader: Box::new(Defaults),
+        }),
+        logger: logger.clone(),
+    });
+
     logger.info(format_args!("shiibar-ccd listening on {}", state_dir.socket().display()));
-    server::serve(listener, core, reconciler, shutdown, state_dir.socket()).await;
+    server::serve(listener, core, services, shutdown, state_dir.socket()).await;
     logger.info(format_args!("shiibar-ccd shutting down"));
-    // Exit without waiting for a gather still running on a blocking thread
-    // (an `osascript` or `claude` child can take seconds): every state
-    // change is already persisted, and dropping the runtime would wait for
-    // that thread.
+    // Exit without waiting for work still running on a blocking thread (a
+    // gather's `osascript` or `claude` child, an index build): every state
+    // change is already persisted, an interrupted index build leaves the
+    // index consistent (§4.6), and dropping the runtime would wait for that
+    // thread.
     std::process::exit(0);
 }

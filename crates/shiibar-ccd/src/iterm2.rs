@@ -382,10 +382,10 @@ pub fn probe(runner: &dyn AppleScriptRunner) -> TerminalResult<ProbeOutcome> {
 /// `open_resume_window(cwd, session_id, fork)` (DESIGN.md §4.3): open a new
 /// iTerm2 window and run `claude --resume <session_id>` there, `cd`-ed into
 /// `cwd` (with `--fork-session` appended when `fork` is true — §4.4). Called
-/// by `shiibar-cc resume` (§4.4), which is what Conversations' Resume and
-/// Branch buttons shell out to (§4.6). `cwd` and `session_id` are taken as
-/// given and escaped, not validated — `shiibar-cc resume` is responsible for
-/// checking `cwd` is an absolute, existing directory before this is called.
+/// for the `open_resume_window` request (§4.2), which Conversations' Resume
+/// and Branch buttons send (§4.6). `cwd` and `session_id` are taken as given
+/// and escaped, not validated — `operations::open_resume_window` checks that
+/// `cwd` is an absolute, existing directory before this is called.
 pub fn open_resume_window(
     cwd: &str,
     session_id: &str,
@@ -488,11 +488,11 @@ pub struct Iterm2Targets {
 /// running inside iTerm2 at all) is simply absent from `targets` — that
 /// session is out of scope for shiibar (§8.11), not a scan failure.
 ///
-/// Error handling is two-tiered, matching the exit-code contract (§4.4):
+/// Error handling is two-tiered (§3.5, §4.2):
 /// - **TCC (Automation) denial is `Err(PermissionDenied)`** — not a
 ///   transient scan hiccup but a configuration problem that makes every
-///   future scan fail the same way, and callers must be able to map it to
-///   exit 3 (`shiibar-cc reconcile`, same rule as `focus`/`focused`).
+///   future scan fail the same way, and the reconcile status must report it
+///   (`permission_denied`, same rule as `focus`/`focused`).
 /// - Every other failure (I/O error on `ps` or `osascript`, unparseable
 ///   output, per-session `-1719`s) degrades to `Ok` with `complete: false`
 ///   and whatever could still be resolved (§3.5: caller sends
@@ -1287,7 +1287,7 @@ mod tests {
     fn iterm_targets_surfaces_tcc_denial_as_permission_denied() {
         // TCC denial must NOT degrade to complete:false (that would make
         // reconcile a permanent silent no-op); it must surface as an error
-        // so `shiibar-cc reconcile` can map it to exit 3 (§4.4).
+        // so the reconcile status reports it as `permission_denied` (§4.2).
         let ps = FakePs {
             output: PsOutput {
                 success: true,

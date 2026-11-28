@@ -1,11 +1,16 @@
 //! Whole-catch-up exclusion: an advisory `flock` on `<DB path>.lock`
-//! (DESIGN.md §4.4/§4.6). Deriving the lock path from the DB path means it
-//! automatically follows DB-path injection, so tests never lock the real
-//! state dir. The OS releases the lock when the holding process dies — a
-//! stuck lock cannot happen.
+//! (DESIGN.md §4.6). The daemon is the only process that opens the DB, and
+//! it still takes this lock: every catch-up (an `index` request, a search,
+//! the warming) runs on its own worker thread, and the lock is what lets
+//! only one of them build at a time while the others wait. flock conflicts
+//! per open file description, so two threads of one process exclude each
+//! other. A waiting `index` request relays the holder's progress from the
+//! DB's meta table (`wait_relaying_progress`).
 //!
-//! Uses std's file locking (flock semantics on macOS): the lock is held
-//! for the lifetime of the open file and released on drop/close.
+//! Deriving the lock path from the DB path means it automatically follows
+//! DB-path injection, so tests never lock the real state dir. The lock is
+//! released when the holding file is closed — on drop, during a panic's
+//! unwinding, or when the process dies — so a stuck lock cannot happen.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;

@@ -356,14 +356,13 @@ name = "shiibar-cc"
 version = "0.11.1"
 dependencies = [
  "anyhow",
- "libc",
- "rusqlite",
  "serde",
  "serde_json",
  "shiibar-cc-client",
  "shiibar-cc-proto",
+ "shiibar-ccd",
  "tempfile",
- "unicode-normalization",
+ "tokio",
 ]
 
 [[package]]
@@ -402,12 +401,14 @@ name = "shiibar-ccd"
 version = "0.11.1"
 dependencies = [
  "anyhow",
+ "libc",
+ "rusqlite",
  "serde",
  "serde_json",
- "shiibar-cc-client",
  "shiibar-cc-proto",
  "tempfile",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]

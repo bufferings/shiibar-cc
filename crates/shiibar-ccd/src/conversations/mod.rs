@@ -1,10 +1,11 @@
 //! Conversations: index, search and read Claude Code transcripts
 //! (DESIGN.md §4.6). ALL knowledge of the transcript files, the
 //! `~/.claude/sessions` pid registry, and SQLite lives inside this module
-//! (design principle 2 — the same localization as iTerm2 knowledge in the
-//! iterm module). The commands never talk to the daemon.
+//! (design principle 2 — the same localization as the terminal knowledge in
+//! the terminal modules). `service` runs these operations for the daemon's
+//! requests; the functions here never touch the daemon's state.
 //!
-//! Invariant (§4.6): every command answers against the CURRENT state of
+//! Invariant (§4.6): every operation answers against the CURRENT state of
 //! the transcripts. The DB is a self-updating internal cache — `index` and
 //! `search` run the catch-up first (under the `<DB path>.lock` flock);
 //! `show` only reads the DB (whatever the list showed is indexed).
@@ -12,6 +13,7 @@
 pub mod db;
 pub mod live;
 pub mod lock;
+pub mod service;
 pub mod transcript;
 
 use std::collections::{HashMap, HashSet};
@@ -22,7 +24,7 @@ use std::time::{Duration, Instant};
 
 /// Everything the environment injects (M34 brief): the transcript root,
 /// the pid-file registry, the DB path, and the process liveness check.
-/// Tests substitute all four; `main.rs` wires the real ones.
+/// Tests substitute all four; the daemon's `main.rs` wires the real ones.
 pub struct Deps {
     /// Default `~/.claude/projects`.
     pub projects_dir: PathBuf,
@@ -34,7 +36,7 @@ pub struct Deps {
 }
 
 /// Progress stream for `index` (§4.4: start / progress / done; the error
-/// event is the CLI layer's, paired with exit 1). `start` can appear more
+/// event is added by `service`, which turns a failed build into it). `start` can appear more
 /// than once in a stream and counters are non-monotonic (builder handover
 /// while relaying) — consumers always draw the latest line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +84,8 @@ pub fn run_index(deps: &Deps, emit: &mut dyn FnMut(ProgressEvent)) -> anyhow::Re
     Ok(())
 }
 
-/// `conversations search` failures the CLI maps to exit codes.
+/// `conversations search` failures (`service` turns both into the request's
+/// error).
 #[derive(Debug)]
 pub enum SearchError {
     /// No valid term (2+ characters) in a non-empty query — exit 1, never
@@ -98,9 +101,9 @@ impl<E: Into<anyhow::Error>> From<E> for SearchError {
 }
 
 /// `conversations search`: catch up, then query. `on_full_build` fires
-/// when this call starts a full build itself (the CLI prints "Building
-/// index…" to stderr and waits — §4.4). No query (None or blank) = browse
-/// = all conversations, newest first.
+/// when this call starts a full build itself; the search then waits for the
+/// build to finish (§4.6). No query (None or blank) = browse = all
+/// conversations, newest first.
 pub fn run_search(
     deps: &Deps,
     query: Option<&str>,
@@ -144,7 +147,7 @@ pub fn run_search(
 }
 
 /// `conversations show`: DB read only, no catch-up (§4.6). `Ok(None)` =
-/// the session id is not in the index (exit 2) — a missing DB or missing
+/// the session id is not in the index — a missing DB or missing
 /// tables read as an empty index.
 pub fn run_show(deps: &Deps, session_id: &str) -> anyhow::Result<Option<db::ShowResult>> {
     let db = match db::open_ro(&deps.db_path) {

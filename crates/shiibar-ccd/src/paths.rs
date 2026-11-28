@@ -35,6 +35,11 @@ impl StateDir {
         self.root.join("state.json")
     }
 
+    /// The conversations index DB (§4.6, §9).
+    pub fn conversations_db(&self) -> PathBuf {
+        self.root.join("conversations-index.db")
+    }
+
     pub fn log_file(&self) -> PathBuf {
         self.root.join("shiibar-ccd.log")
     }

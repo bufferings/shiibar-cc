@@ -4,13 +4,18 @@
 //! subscriber do, just without spawning the compiled binaries.
 #![allow(dead_code)]
 
-use shiibar_cc_client::reconcile::GatherResult;
 use shiibar_ccd::clock::Clock;
+use shiibar_ccd::conversations::live::LivenessProbe;
+use shiibar_ccd::conversations::service::ConversationsService;
+use shiibar_ccd::conversations::Deps;
 use shiibar_ccd::core::Core;
+use shiibar_ccd::doctor::{DoctorEnv, SpacesSettingReader};
+use shiibar_ccd::gather::GatherResult;
 use shiibar_ccd::logging::{Level, Logger};
 use shiibar_ccd::paths::StateDir;
 use shiibar_ccd::reconcile::{Gatherer, Reconciler, Sleeper};
-use shiibar_ccd::server;
+use shiibar_ccd::server::{self, Services};
+use shiibar_ccd::terminal::{AppleScriptOutput, AppleScriptRunner};
 use shiibar_cc_proto::{
     codec, HookEnv, HookEvent, HookRequest, ReconcileResponse, ReconcileSession, ReconcileStatus, Request,
     SubscribeEvent,
@@ -107,12 +112,91 @@ impl Sleeper for ManualSleeper {
     }
 }
 
+/// The AppleScript runner of a `TestDaemon`: answers every script with
+/// what the test set (`answer`), and records the scripts. Until a test sets
+/// an answer, every script fails, so no test depends on a real terminal.
+type Answer = Box<dyn Fn(&str) -> AppleScriptOutput + Send + Sync>;
+
+pub struct FakeTerminal {
+    answer: Mutex<Answer>,
+    pub scripts: Mutex<Vec<String>>,
+}
+
+impl FakeTerminal {
+    fn new() -> Self {
+        Self {
+            answer: Mutex::new(Box::new(|_| AppleScriptOutput {
+                success: false,
+                stdout: String::new(),
+                stderr: "no terminal in tests".to_string(),
+            })),
+            scripts: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn answer(&self, answer: impl Fn(&str) -> AppleScriptOutput + Send + Sync + 'static) {
+        *self.answer.lock().unwrap() = Box::new(answer);
+    }
+
+    pub fn scripts(&self) -> Vec<String> {
+        self.scripts.lock().unwrap().clone()
+    }
+}
+
+impl AppleScriptRunner for FakeTerminal {
+    fn run(&self, script: &str) -> std::io::Result<AppleScriptOutput> {
+        self.scripts.lock().unwrap().push(script.to_string());
+        Ok((self.answer.lock().unwrap())(script))
+    }
+}
+
+/// The liveness probe of a `TestDaemon`'s conversations: no process is
+/// live; with `panics` set, every check panics (to exercise how a panic in
+/// the conversation processing is contained).
+#[derive(Default)]
+pub struct FakeProbe {
+    pub panics: std::sync::atomic::AtomicBool,
+}
+
+impl LivenessProbe for FakeProbe {
+    fn is_live_claude(&self, _pid: i32) -> bool {
+        if self.panics.load(std::sync::atomic::Ordering::SeqCst) {
+            panic!("liveness probe failed in a test");
+        }
+        false
+    }
+}
+
+/// Wraps the shared `FakeProbe` so the test keeps a handle to it.
+struct SharedProbe(Arc<FakeProbe>);
+
+impl LivenessProbe for SharedProbe {
+    fn is_live_claude(&self, pid: i32) -> bool {
+        self.0.is_live_claude(pid)
+    }
+}
+
+/// The Space setting is on (`ok`).
+struct SpacesOn;
+
+impl SpacesSettingReader for SpacesOn {
+    fn read(&self) -> Option<String> {
+        Some("1".to_string())
+    }
+}
+
 pub struct TestDaemon {
     pub sock_path: PathBuf,
     pub core: Arc<Mutex<Core>>,
     pub reconciler: Arc<Reconciler>,
     pub gatherer: Arc<ScriptedGatherer>,
     pub sleeper: Arc<ManualSleeper>,
+    pub terminal: Arc<FakeTerminal>,
+    pub probe: Arc<FakeProbe>,
+    pub conversations: Arc<ConversationsService>,
+    /// Stands in for `~/.claude`: `projects/` (transcripts), `sessions/`
+    /// (the pid registry) and `settings.json`.
+    pub claude_dir: PathBuf,
     shutdown: Arc<Notify>,
     serve_task: JoinHandle<()>,
 }
@@ -151,10 +235,37 @@ impl TestDaemon {
         let reconciler = Reconciler::new(core.clone(), gather, clock, Logger::new(Level::Debug));
         let sleeper = Arc::new(ManualSleeper::default());
         reconciler.start(sleeper.clone(), shutdown.clone());
+
+        let claude_dir = dir.join("claude-home");
+        std::fs::create_dir_all(claude_dir.join("projects")).expect("create the projects dir");
+        std::fs::create_dir_all(claude_dir.join("sessions")).expect("create the sessions dir");
+        let probe = Arc::new(FakeProbe::default());
+        let conversations = ConversationsService::new(
+            Deps {
+                projects_dir: claude_dir.join("projects"),
+                sessions_dir: claude_dir.join("sessions"),
+                db_path: state_dir.conversations_db(),
+                probe: Box::new(SharedProbe(probe.clone())),
+            },
+            Logger::new(Level::Debug),
+        );
+        let terminal = Arc::new(FakeTerminal::new());
+        let services = Arc::new(Services {
+            reconciler: reconciler.clone(),
+            terminal: terminal.clone(),
+            conversations: conversations.clone(),
+            doctor: Arc::new(DoctorEnv {
+                socket_path: sock_path.clone(),
+                settings_path: claude_dir.join("settings.json"),
+                path_env: None,
+                spaces_reader: Box::new(SpacesOn),
+            }),
+            logger: Logger::new(Level::Debug),
+        });
         let serve_task = tokio::spawn(server::serve(
             listener,
             core.clone(),
-            reconciler.clone(),
+            services,
             shutdown.clone(),
             sock_path.clone(),
         ));
@@ -164,8 +275,33 @@ impl TestDaemon {
             reconciler,
             gatherer: scripted,
             sleeper,
+            terminal,
+            probe,
+            conversations,
+            claude_dir,
             shutdown,
             serve_task,
+        }
+    }
+
+    /// Send a request and read every response line until the daemon closes
+    /// the connection (the `conversations_index` stream).
+    pub async fn request_lines(&self, req: &Request) -> Vec<serde_json::Value> {
+        let mut stream = UnixStream::connect(&self.sock_path).await.expect("connect");
+        let line = codec::encode_line(req).expect("encode");
+        stream.write_all(line.as_bytes()).await.expect("write request");
+        let mut reader = BufReader::new(stream);
+        let mut lines = Vec::new();
+        loop {
+            let mut line = String::new();
+            let n = tokio::time::timeout(Duration::from_secs(10), reader.read_line(&mut line))
+                .await
+                .expect("timed out waiting for a stream line")
+                .expect("read_line failed");
+            if n == 0 {
+                return lines;
+            }
+            lines.push(serde_json::from_str(&line).expect("valid JSON line"));
         }
     }
 

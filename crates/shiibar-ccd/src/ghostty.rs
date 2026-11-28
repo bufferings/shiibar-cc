@@ -381,7 +381,8 @@ pub fn probe(runner: &dyn AppleScriptRunner) -> TerminalResult<ProbeOutcome> {
 /// running Ghostty is older than the minimum version, nothing is opened and
 /// the error carries `UNSUPPORTED_VERSION_MESSAGE` (§4.3). When Ghostty
 /// isn't running, the resume script launches it. `cwd` and `session_id` are
-/// escaped, not validated — `shiibar-cc resume` checks `cwd` first (§4.4).
+/// escaped, not validated — `operations::open_resume_window` checks `cwd`
+/// first (§4.2).
 pub fn open_resume_window(
     cwd: &str,
     session_id: &str,

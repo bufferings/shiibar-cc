@@ -6,7 +6,7 @@
 // Everything a row view draws is precomputed here: three text lines, the
 // symbol-and-time column (status symbol with the unreviewed dot, or star,
 // and the elapsed time). Each row also carries the two action buttons the bottom panel shows while it is
-// selected (enabled state, tooltip and the CLI call they make); the row
+// selected (enabled state, tooltip and the daemon request they send); the row
 // itself shows none of them (§4.5 "action buttons"). The view layer only
 // lays these out.
 
@@ -98,9 +98,9 @@ public enum RowButtonKind: Equatable, Sendable {
     }
 }
 
-/// The CLI call behind an enabled button (§4.5 "Jump", §4.6 "Resume and
-/// Branch"). The app maps these to `shiibar-cc focus <target>` /
-/// `shiibar-cc resume --cwd <cwd> --terminal <t> [--fork] <session_id>`.
+/// The daemon request behind an enabled button (§4.5 "Jump", §4.6 "Resume
+/// and Branch"): `focus`, or `open_resume_window` (`fork` for Branch) —
+/// `RowInvocation.daemonRequest(terminal:)`.
 public enum RowInvocation: Equatable, Sendable {
     case jump(target: String)
     case resume(sessionID: String, cwd: String)

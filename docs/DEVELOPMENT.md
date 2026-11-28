@@ -169,7 +169,8 @@ SHIIBAR_CC_STATE_DIR=$(mktemp -d) cargo run -p shiibar-ccd -- --foreground
 
 - **M2(focus 初回実行時)**: 「オートメーション(対応ターミナルの制御)」の許可ダイアログが出るので許可する(iTerm2 / Terminal.app / Ghostty のそれぞれで、最初に操作するときに 1 回)。
   誤って拒否した場合: システム設定 → プライバシーとセキュリティ → オートメーション から付け直す。
-  ターミナルから実行する CLI と、メニューバーアプリからの実行では**許可が別々に**必要
+  osascript を実行するのは daemon である。許可は daemon を起動したアプリの名前で扱われる(DESIGN.md §7-14)。
+  `shiibar-ccd --foreground` をターミナルから起動した場合は、そのターミナルの許可を別に求められることがある
 - **M4(アプリ初回起動時)**: 通知の許可ダイアログ。ad-hoc 署名は再ビルドで権限がリセットされることがある
   (dev-install.sh で安定した署名 ID を使う。DESIGN.md §4.5)
 - 「通知が来ない」等の切り分けは `shiibar-cc doctor`(M2 で実装)
@@ -225,7 +226,7 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   log show --last 1h --predicate 'subsystem == "cc.shiibar.menubar" AND category == "webpane"'
   ```
 
-  category は `webpane`(会話ペインの配信異常)/ `conversations`(CLI 呼び出しの異常)ほか
+  category は `webpane`(会話ペインの配信異常)/ `daemon-request`(daemon への要求の失敗)ほか
   ソース内の `Logger(subsystem:category:)` を参照
 - **README のスクリーンショット**(`docs/assets/`)は、`scripts/dev-demo.sh` が用意する撮影用の環境で撮影する。
   撮影用の環境は、サンプルの会話だけを表示し、実際の会話、セッション、アプリの設定を使用しない(`python3` が必要)

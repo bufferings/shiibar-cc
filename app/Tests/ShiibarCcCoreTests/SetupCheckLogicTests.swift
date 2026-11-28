@@ -1,6 +1,7 @@
-// DESIGN.md §4.4 / §4.5 (M5 T5): parsing `shiibar-cc doctor --json` output
-// and building the two app-only rows. Fixture JSON strings stand in for the
-// real CLI (this module never shells out — SetupCheckView does that).
+// DESIGN.md §4.4 / §4.5: parsing the daemon's `doctor` response, the row
+// shown without an answer, and the two app-only rows. Fixture JSON strings
+// stand in for the daemon (this module does no I/O — SetupCheckView sends
+// the request).
 
 import XCTest
 @testable import ShiibarCcCore
@@ -29,12 +30,47 @@ final class SetupCheckLogicTests: XCTestCase {
     }
 
     func testUnrecognizedStatusStringDefaultsToWarnRatherThanFailingToParse() {
-        // Forward-compat: a future CLI version's new status value must not
-        // make the whole row (or the whole window) disappear.
-        let json = #"{"checks":[{"id":"future","status":"info","summary":"something new","hint":null}]}"#
+        // Forward-compat: a future daemon's new status value must not make
+        // the whole row (or the whole window) disappear.
+        let json = #"{"checks":[{"id":"future","status":"something-new","summary":"something new","hint":null}]}"#
         let rows = SetupCheckParsing.parseDoctorJSON(json)
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(rows[0].status, .warn)
+    }
+
+    /// §4.4/§4.5: `info` (a terminal that is not running, so its permission
+    /// was not checked) shows as ok.
+    func testInfoStatusShowsAsOk() {
+        let json = #"{"ok":true,"checks":[{"id":"tcc_ghostty","status":"info","summary":"Ghostty is not running; Automation permission not checked","hint":null}]}"#
+        let rows = SetupCheckParsing.parseDoctorJSON(json)
+        XCTAssertEqual(rows.map(\.status), [.ok])
+        XCTAssertEqual(SetupCheckStatus.from(wireValue: "info"), .ok)
+    }
+
+    func testParsesTheDaemonsDoctorResponseEnvelope() {
+        let json = #"{"ok":true,"checks":[{"id":"daemon","status":"ok","summary":"daemon reachable","hint":null},{"id":"path","status":"warn","summary":"shiibar-cc is not on PATH","hint":"h"}]}"#
+        let rows = SetupCheckParsing.parseDoctorJSON(json)
+        XCTAssertEqual(rows.map(\.id), ["daemon", "path"])
+        XCTAssertEqual(rows.map(\.status), [.ok, .warn])
+    }
+
+    func testAnErrorResponseYieldsASingleFailRow() {
+        let rows = SetupCheckParsing.parseDoctorJSON(#"{"ok":false,"error":"boom"}"#)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0].status, .fail)
+    }
+
+    /// §4.5: without an answer, the Doctor box shows only the failed socket
+    /// check.
+    func testDaemonUnreachableRowsAreTheFailedSocketCheckAlone() {
+        let rows = SetupCheckParsing.daemonUnreachableRows(
+            socketPath: "/tmp/example/shiibar-ccd.sock", reason: "no daemon is listening")
+        XCTAssertEqual(rows, [
+            SetupCheckRow(
+                id: "daemon", status: .fail,
+                summary: "daemon not reachable at /tmp/example/shiibar-ccd.sock: no daemon is listening",
+                hint: "start it with `shiibar-ccd --foreground`"),
+        ])
     }
 
     func testMalformedJSONYieldsASingleFailRowInsteadOfCrashingOrReturningNothing() {

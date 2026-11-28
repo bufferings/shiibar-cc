@@ -551,10 +551,12 @@ final class ArchiveStateTests: XCTestCase {
     // MARK: - The pane's show result
 
     func testShowOutcome() {
-        XCTAssertEqual(ConversationShowOutcome.classify(exitCode: 0, isRunningRow: true), .messages)
-        XCTAssertEqual(ConversationShowOutcome.classify(exitCode: 2, isRunningRow: true), .noConversation)
-        XCTAssertEqual(ConversationShowOutcome.classify(exitCode: 2, isRunningRow: false), .unavailable)
-        XCTAssertEqual(ConversationShowOutcome.classify(exitCode: 1, isRunningRow: true), .failed)
-        XCTAssertEqual(ConversationShowOutcome.classify(exitCode: 1, isRunningRow: false), .failed)
+        let found = ConversationShowResponse.conversation(
+            ConversationDetail(sessionID: "s", cwd: nil, title: nil, messages: []))
+        XCTAssertEqual(ConversationShowOutcome.classify(response: found, isRunningRow: true), .messages)
+        XCTAssertEqual(ConversationShowOutcome.classify(response: .notInIndex, isRunningRow: true), .noConversation)
+        XCTAssertEqual(ConversationShowOutcome.classify(response: .notInIndex, isRunningRow: false), .unavailable)
+        XCTAssertEqual(ConversationShowOutcome.classify(response: .failed, isRunningRow: true), .failed)
+        XCTAssertEqual(ConversationShowOutcome.classify(response: .failed, isRunningRow: false), .failed)
     }
 }

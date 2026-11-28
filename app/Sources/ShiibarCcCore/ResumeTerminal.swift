@@ -7,14 +7,14 @@
 // state.
 //
 // The bundle ids and the Ghostty minimum version are app-side constants
-// (§8.66: an exception to keeping terminal knowledge in the terminal modules
-// of `shiibar-cc-client`; they are not AppleScript or id-format knowledge).
+// (§8.66: an exception to keeping terminal knowledge in the daemon's
+// terminal modules; they are not AppleScript or id-format knowledge).
 
 import Foundation
 
 /// The terminal Resume and Branch open a new window in (§4.5/§4.6). The raw
-/// value is both the stored UserDefaults value and the `--terminal` value
-/// passed to `shiibar-cc resume` (§9).
+/// value is both the stored UserDefaults value and the `terminal` value of
+/// the `open_resume_window` request (§9).
 public enum ResumeTerminal: String, CaseIterable, Equatable, Sendable {
     case iterm2
     case appleTerminal = "apple-terminal"
@@ -28,9 +28,9 @@ public enum ResumeTerminal: String, CaseIterable, Equatable, Sendable {
     /// storage format, §8.66).
     public static let legacyObservedTerminalKey = "cc.shiibar.lastObservedTerminal"
 
-    /// The `--terminal` value (§4.6: iTerm2 = `iterm2`, Terminal =
+    /// The request's `terminal` value (§4.6: iTerm2 = `iterm2`, Terminal =
     /// `apple-terminal`, Ghostty = `ghostty`).
-    public var cliValue: String { rawValue }
+    public var requestValue: String { rawValue }
 
     /// The segment's title (§4.5 table: iTerm2 / Terminal / Ghostty).
     public var displayName: String {
@@ -160,7 +160,8 @@ public enum ResumeTerminalAvailability: Equatable, Sendable {
     /// (`lookup` returns nil when no app has that id). Terminal is part of
     /// macOS and is always usable, so it is not looked up. A running Ghostty
     /// older than an installed one that meets the minimum is not detected
-    /// here (the CLI's exit 1 shows in the message line instead — §4.5).
+    /// here (the failed `open_resume_window` shows in the message line
+    /// instead — §4.5).
     public static func evaluate(
         _ terminal: ResumeTerminal,
         lookup: (_ bundleIdentifier: String) -> InstalledTerminalApp?

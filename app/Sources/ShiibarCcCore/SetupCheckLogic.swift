@@ -1,18 +1,21 @@
-// Settings' Setup Check tab (DESIGN.md §4.5): parses `shiibar-cc doctor
-// --json` (§4.4) into rows, and builds the two rows the CLI can't produce
-// itself (notification permission / Login Item status — both only readable
-// from inside the running app). Judgement logic for the CLI-derived checks
-// stays entirely in the CLI ("doctor is the source of truth", §4.5) — this
-// file only reshapes already-decided ok/warn/fail records into the row model
-// the tab displays, plus decides the row for the two app-only checks.
+// Settings' Setup Check tab (DESIGN.md §4.5): parses the daemon's `doctor`
+// response (§4.2) into rows, builds the row shown when the daemon cannot be
+// reached, and builds the two rows the daemon can't produce itself
+// (notification permission / Login Item status — both only readable from
+// inside the running app). Judgement logic for the doctor checks stays
+// entirely in the daemon ("doctor is the source of truth", §4.5) — this
+// file only reshapes already-decided records into the row model the tab
+// displays, plus decides the rows for the two app-only checks.
 // UNUserNotificationCenter / SMAppService I/O stays in the app layer
 // (SetupCheckView); this is pure logic so it's independently testable
 // against fixture JSON strings.
 
 import Foundation
 
-/// ok / warn / fail (DESIGN.md §4.4's JSON schema). An unrecognized status
-/// string (e.g. a newer CLI version's future value) decodes to `.warn`
+/// ok / warn / fail, the three results the tab shows. The wire status
+/// `info` (a check that was skipped and is no problem — §4.4) shows as
+/// `.ok`. An unrecognized status string (e.g. a newer daemon's future
+/// value) decodes to `.warn`
 /// rather than failing to parse the whole row — a forward-compat default
 /// that surfaces the anomaly without either hiding it (`.ok`) or overstating
 /// it as a hard failure (`.fail`) sight unseen.
@@ -27,7 +30,7 @@ public enum SetupCheckStatus: String, Equatable, Sendable {
     /// as-is) precisely because this one never fails.
     public static func from(wireValue: String) -> SetupCheckStatus {
         switch wireValue {
-        case "ok": return .ok
+        case "ok", "info": return .ok
         case "fail": return .fail
         default: return .warn
         }
@@ -43,8 +46,9 @@ public enum SetupCheckStatus: String, Equatable, Sendable {
     }
 }
 
-/// One row of the Setup Check tab: a CLI check (from `doctor --json`) or
-/// one of the two app-only checks (notification permission / Login Item).
+/// One row of the Setup Check tab: a doctor check (from the daemon's
+/// `doctor` response) or one of the two app-only checks (notification
+/// permission / Login Item).
 public struct SetupCheckRow: Equatable, Sendable, Identifiable {
     public let id: String
     public let status: SetupCheckStatus
@@ -61,9 +65,8 @@ public struct SetupCheckRow: Equatable, Sendable, Identifiable {
     }
 }
 
-/// `shiibar-cc doctor --json`'s wire shape (§4.4): `{"checks":[{"id",
-/// "status","summary","hint"}]}`. Field names already match Rust's
-/// `CheckRecord` verbatim (no snake_case translation needed).
+/// The `doctor` response's wire shape (§4.2): `{"ok":true,"checks":[{"id",
+/// "status","summary","hint"}]}`.
 private struct DoctorCheckWire: Decodable {
     let id: String
     let status: String
@@ -76,12 +79,11 @@ private struct DoctorChecksWire: Decodable {
 }
 
 public enum SetupCheckParsing {
-    /// Parses `shiibar-cc doctor --json` stdout into rows. Malformed input
-    /// (empty stdout, a CLI that predates `--json`, truncated output) yields
-    /// a single fail row describing the parse failure rather than throwing
-    /// or returning nothing — the window's job is exactly to surface "is the
-    /// setup broken", and an unparseable doctor result is itself such a
-    /// finding.
+    /// Parses a `doctor` response line into rows. Malformed input (an empty
+    /// or truncated line) yields a single fail row describing the parse
+    /// failure rather than throwing or returning nothing — the window's job
+    /// is exactly to surface "is the setup broken", and an unparseable
+    /// doctor result is itself such a finding.
     public static func parseDoctorJSON(_ json: String) -> [SetupCheckRow] {
         guard let data = json.data(using: .utf8),
               let wire = try? JSONDecoder().decode(DoctorChecksWire.self, from: data)
@@ -90,7 +92,7 @@ public enum SetupCheckParsing {
                 SetupCheckRow(
                     id: "doctor",
                     status: .fail,
-                    summary: "Could not parse `shiibar-cc doctor --json` output",
+                    summary: "Could not parse the daemon's doctor response",
                     hint: "run `shiibar-cc doctor` in a terminal to see the raw error"
                 ),
             ]
@@ -103,6 +105,21 @@ public enum SetupCheckParsing {
                 hint: check.hint
             )
         }
+    }
+
+    /// The Doctor box when the `doctor` request got no answer (the daemon
+    /// cannot be reached, or the request failed): only the failed socket
+    /// check (`daemon`) — the other checks run inside the daemon and cannot
+    /// run without it (§4.5).
+    public static func daemonUnreachableRows(socketPath: String, reason: String) -> [SetupCheckRow] {
+        [
+            SetupCheckRow(
+                id: "daemon",
+                status: .fail,
+                summary: "daemon not reachable at \(socketPath): \(reason)",
+                hint: "start it with `shiibar-ccd --foreground`"
+            ),
+        ]
     }
 }
 
@@ -118,8 +135,9 @@ public enum NotificationPermissionState: Equatable, Sendable {
 
 /// Row builders for the two checks only the running app can answer (§4.5).
 /// Judgement here is intentionally the mirror image of doctor's: these
-/// aren't the CLI's business (a headless CLI process has no notification
-/// authorization or Login Item registration of its own to report on).
+/// aren't the daemon's business (a headless daemon process has no
+/// notification authorization or Login Item registration of its own to
+/// report on).
 public enum SetupCheckAppSideRows {
     public static func notificationPermissionRow(state: NotificationPermissionState) -> SetupCheckRow {
         switch state {

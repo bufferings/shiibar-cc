@@ -12,6 +12,28 @@
 import Foundation
 import ShiibarCcCore
 
+/// The environment of the spawned daemon: the inherited environment with an
+/// augmented PATH.
+///
+/// An app launched from Finder/Login Items inherits launchd's minimal PATH
+/// (`/usr/bin:/bin:/usr/sbin:/sbin`). The daemon's reconcile spawns
+/// `claude` via PATH (§4.2 "running reconcile") — and claude's native
+/// install location is `~/.local/bin`, which the minimal PATH lacks.
+/// Without it every gather fails to run `claude agents`, and reconcile is
+/// reduced to a no-op. The daemon's `doctor` also checks this PATH for
+/// `shiibar-cc-hook` and `shiibar-cc` (§4.4). Homebrew's bin dirs are
+/// appended for good measure; duplicate entries are harmless.
+enum SubprocessEnvironment {
+    static func withAugmentedPath() -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        let home = NSHomeDirectory()
+        let extras = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+        let current = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        environment["PATH"] = current + ":" + extras.joined(separator: ":")
+        return environment
+    }
+}
+
 @MainActor
 final class DaemonLifecycleManager {
     private let socketPath: String
@@ -20,6 +42,8 @@ final class DaemonLifecycleManager {
     /// so it honors `SHIIBAR_CC_STATE_DIR` like everything else.
     private let daemonLogPath: String
     private let helpersDirectory: URL?
+    /// Sends `shutdown` (the version replacement and Quit).
+    private let requester: DaemonRequesting
     private var connection: DaemonConnection?
     private var reconnectAttempt = 0
     private var reconnectWorkItem: DispatchWorkItem?
@@ -37,10 +61,14 @@ final class DaemonLifecycleManager {
 
     /// `bundleVersion`: the app bundle's `CFBundleShortVersionString`, nil
     /// when the app runs outside a bundle (§4.5: then no version check).
-    init(socketPath: String, daemonLogPath: String, helpersDirectory: URL?, bundleVersion: String?) {
+    init(
+        socketPath: String, daemonLogPath: String, helpersDirectory: URL?, bundleVersion: String?,
+        requester: DaemonRequesting
+    ) {
         self.socketPath = socketPath
         self.daemonLogPath = daemonLogPath
         self.helpersDirectory = helpersDirectory
+        self.requester = requester
         let socketPath = socketPath
         gate = DaemonVersionGate(environment: .init(
             bundleVersion: bundleVersion,
@@ -48,15 +76,11 @@ final class DaemonLifecycleManager {
             fetchDaemonVersion: {
                 await Self.offMain { DaemonSocketProbe.fetchVersion(socketPath: socketPath) }
             },
-            sendShutdown: {
+            sendShutdown: { [requester] in
                 await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                    // The one-shot send keeps its own reference to the
-                    // underlying connection, so this object only has to
-                    // live until `sendOneShot` returns (same as `shutdown`).
-                    let shutdownConnection = DaemonConnection(socketPath: socketPath)
-                    shutdownConnection.sendOneShot(Self.shutdownRequest) {
-                        continuation.resume()
-                    }
+                    // `shutdown` times out after 1.5 seconds, so this
+                    // always resumes (`DaemonRequest.timeoutSeconds`).
+                    requester.send(.shutdown) { _ in continuation.resume() }
                 }
             },
             isDaemonStopped: {
@@ -67,8 +91,6 @@ final class DaemonLifecycleManager {
             sleep: { seconds in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
         ))
     }
-
-    private static let shutdownRequest = "{\"cmd\":\"shutdown\"}"
 
     private static func offMain<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
@@ -169,10 +191,9 @@ final class DaemonLifecycleManager {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = []
-        // Same augmented PATH as every app-run subprocess (see
-        // SubprocessEnvironment): the daemon's reconcile spawns `claude`
-        // through PATH (§4.2 "running reconcile"), which launchd's minimal
-        // PATH cannot find.
+        // The augmented PATH (see SubprocessEnvironment): the daemon's
+        // reconcile spawns `claude` through PATH (§4.2 "running
+        // reconcile"), which launchd's minimal PATH cannot find.
         process.environment = SubprocessEnvironment.withAugmentedPath()
         // §4.2: an app-spawned daemon must not be log-less — redirect its
         // stderr (the daemon's only log stream) to <state dir>/
@@ -205,9 +226,7 @@ final class DaemonLifecycleManager {
     func shutdown(completion: @escaping () -> Void) {
         isShuttingDown = true
         reconnectWorkItem?.cancel()
-        let shutdownConnection = DaemonConnection(socketPath: socketPath)
-        shutdownConnection.sendOneShot(Self.shutdownRequest) {
-            completion()
-        }
+        // Answered, failed or timed out (1.5 seconds), `completion` runs.
+        requester.send(.shutdown) { _ in completion() }
     }
 }

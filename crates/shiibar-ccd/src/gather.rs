@@ -827,7 +827,7 @@ mod tests {
         // §3.5/§4.4: iTerm2's Automation permission is denied, but the
         // Terminal.app scan and the `process:` sessions are still sent; the
         // round is incomplete (so unmatched sessions are update-only) and
-        // the denial is reported for exit 3.
+        // the denial is reported in the reconcile status.
         let script = MarkerScript::without_ghostty(
             tcc_denied_output(),
             ok_output("TAB\t/dev/ttys006\nDONE\t0\n"),

@@ -1,11 +1,27 @@
 //! Unix socket server: startup sequence (stale-socket / dup-instance
 //! detection, §4.2 Operations), the accept loop, and per-connection request
 //! handling (§4.2 Protocol contract).
+//!
+//! Processing order (§4.2): the state requests take the `Core` lock and are
+//! applied one at a time. The slow requests — the terminal operations, the
+//! conversations index and search, doctor — run on a worker thread each
+//! (`worker::run`) without the lock, so they never hold up `hook`, `seen` or
+//! `subscribe`; only what they change in the state (the `seen` after a
+//! successful `focus`) goes back through the lock.
 
+use crate::conversations::service::{ConversationsService, QUERY_TOO_SHORT_MESSAGE};
 use crate::core::{BroadcastEvent, Core, SWEEP_INTERVAL_SECS};
+use crate::doctor::DoctorEnv;
+use crate::logging::Logger;
 use crate::paths::StateDir;
 use crate::reconcile::Reconciler;
-use shiibar_cc_proto::{codec, ErrorResponse, ReconcileResponse, Request, SubscribeEvent};
+use crate::terminal::AppleScriptRunner;
+use crate::{log_error, log_info, operations, worker};
+use shiibar_cc_proto::{
+    ConversationsSearchResponse, ConversationsShowResponse, DoctorResponse, ErrorResponse, FocusOutcome,
+    FocusResponse, FocusedResponse, IndexEvent, ReconcileResponse, Request, ResumeOutcome, ResumeResponse,
+    SubscribeEvent, codec,
+};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -76,12 +92,25 @@ pub async fn run_sweep_loop(core: Arc<Mutex<Core>>, shutdown: Arc<Notify>) {
     }
 }
 
+/// What the requests other than the state requests run on. Every outward
+/// dependency is injected, so tests never run the real `osascript`, never
+/// read the real `~/.claude`, and never open the real index.
+pub struct Services {
+    pub reconciler: Arc<Reconciler>,
+    /// The AppleScript runner of the terminal operations and the doctor's
+    /// TCC probes.
+    pub terminal: Arc<dyn AppleScriptRunner + Send + Sync>,
+    pub conversations: Arc<ConversationsService>,
+    pub doctor: Arc<DoctorEnv>,
+    pub logger: Logger,
+}
+
 /// Accept loop. Returns once `shutdown` is notified (by a `shutdown`
 /// request) and unlinks the socket file on the way out.
 pub async fn serve(
     listener: UnixListener,
     core: Arc<Mutex<Core>>,
-    reconciler: Arc<Reconciler>,
+    services: Arc<Services>,
     shutdown: Arc<Notify>,
     sock_path: std::path::PathBuf,
 ) {
@@ -92,10 +121,10 @@ pub async fn serve(
                 match accepted {
                     Ok((stream, _addr)) => {
                         let core = core.clone();
-                        let reconciler = reconciler.clone();
+                        let services = services.clone();
                         let shutdown = shutdown.clone();
                         tokio::spawn(async move {
-                            handle_connection(stream, core, reconciler, shutdown).await;
+                            handle_connection(stream, core, services, shutdown).await;
                         });
                     }
                     Err(_) => continue,
@@ -109,9 +138,10 @@ pub async fn serve(
 async fn handle_connection(
     stream: UnixStream,
     core: Arc<Mutex<Core>>,
-    reconciler: Arc<Reconciler>,
+    services: Arc<Services>,
     shutdown: Arc<Notify>,
 ) {
+    let reconciler = &services.reconciler;
     let (read_half, mut write_half) = stream.into_split();
     let mut reader = BufReader::new(read_half);
     let mut line = String::new();
@@ -164,7 +194,7 @@ async fn handle_connection(
             shutdown.notify_waiters();
         }
         Request::Subscribe => {
-            handle_subscribe(reader, write_half, core, reconciler, shutdown).await;
+            handle_subscribe(reader, write_half, core, reconciler.clone(), shutdown).await;
         }
         Request::Reconcile => {
             // Answered after the first round that starts after this
@@ -176,6 +206,132 @@ async fn handle_connection(
                 }
             }
         }
+        Request::Focus { target } => {
+            let runner = services.terminal.clone();
+            let focus_target = target.clone();
+            match worker::run(move || operations::focus_target(&focus_target, runner.as_ref())).await {
+                Ok(outcome) => {
+                    // The jump is done; clear the unreviewed flag before
+                    // answering, so the answer means both happened (§4.2).
+                    if outcome == FocusOutcome::Focused {
+                        core.lock().expect("core mutex poisoned").handle_seen(&target);
+                    }
+                    let resp = FocusResponse {
+                        ok: true,
+                        focus: outcome,
+                        message: operations::focus_message(outcome),
+                    };
+                    respond(&mut write_half, &resp).await;
+                }
+                Err(error) => {
+                    log_error!(services.logger, "focus {target} failed: {error}");
+                    respond(&mut write_half, &ErrorResponse::new(error)).await;
+                }
+            }
+        }
+        Request::Focused => {
+            let runner = services.terminal.clone();
+            match worker::run(move || operations::focused_target(runner.as_ref())).await {
+                Ok(focused) => {
+                    let resp = FocusedResponse {
+                        ok: true,
+                        target: focused.target,
+                        permission_denied: focused.permission_denied,
+                    };
+                    respond(&mut write_half, &resp).await;
+                }
+                Err(error) => {
+                    log_error!(services.logger, "focused failed: {error}");
+                    respond(&mut write_half, &ErrorResponse::new(error)).await;
+                }
+            }
+        }
+        Request::OpenResumeWindow {
+            cwd,
+            session_id,
+            terminal,
+            fork,
+        } => {
+            let runner = services.terminal.clone();
+            let result = worker::run(move || {
+                operations::open_resume_window(&cwd, &session_id, terminal, fork, runner.as_ref())
+            })
+            .await;
+            match result {
+                Ok(outcome) => {
+                    let message = (outcome == ResumeOutcome::PermissionDenied)
+                        .then(|| operations::PERMISSION_DENIED_MESSAGE.to_string());
+                    let resp = ResumeResponse {
+                        ok: true,
+                        resume: outcome,
+                        message,
+                    };
+                    respond(&mut write_half, &resp).await;
+                }
+                Err(error) => {
+                    log_error!(services.logger, "open_resume_window failed: {error}");
+                    respond(&mut write_half, &ErrorResponse::new(error)).await;
+                }
+            }
+        }
+        Request::Doctor => {
+            let info = core.lock().expect("core mutex poisoned").handle_info();
+            let runner = services.terminal.clone();
+            let env = services.doctor.clone();
+            match worker::run(move || Ok(crate::doctor::run(&env, &info, runner.as_ref()))).await {
+                Ok(checks) => respond(&mut write_half, &DoctorResponse { ok: true, checks }).await,
+                Err(error) => {
+                    log_error!(services.logger, "doctor failed: {error}");
+                    respond(&mut write_half, &ErrorResponse::new(error)).await;
+                }
+            }
+        }
+        Request::ConversationsSearch { query } => match services.conversations.search(query).await {
+            Ok(conversations) => {
+                respond(&mut write_half, &ConversationsSearchResponse { ok: true, conversations }).await
+            }
+            Err(error) => {
+                // A query without a valid term is the user's input, not a
+                // failure of the daemon.
+                if error == QUERY_TOO_SHORT_MESSAGE {
+                    log_info!(services.logger, "conversations search rejected: {error}");
+                } else {
+                    log_error!(services.logger, "conversations search failed: {error}");
+                }
+                respond(&mut write_half, &ErrorResponse::new(error)).await;
+            }
+        },
+        Request::ConversationsShow { session_id } => match services.conversations.show(session_id).await {
+            Ok(conversation) => {
+                respond(&mut write_half, &ConversationsShowResponse { ok: true, conversation }).await
+            }
+            Err(error) => {
+                log_error!(services.logger, "conversations show failed: {error}");
+                respond(&mut write_half, &ErrorResponse::new(error)).await;
+            }
+        },
+        Request::ConversationsIndex => {
+            // Stream every event; the connection closes after `done` or
+            // `error`. A client that goes away does not stop the build: the
+            // index stays consistent and the next catch-up reuses it.
+            let mut events = services.conversations.index();
+            let mut client_open = true;
+            while let Some(event) = events.recv().await {
+                if let IndexEvent::Error { message } = &event {
+                    log_error!(services.logger, "conversations index failed: {message}");
+                }
+                if client_open {
+                    client_open = write_line(&mut write_half, &event).await;
+                }
+            }
+        }
+    }
+}
+
+async fn write_line<T: serde::Serialize>(write_half: &mut tokio::net::unix::OwnedWriteHalf, value: &T) -> bool {
+    match codec::encode_line(value) {
+        Ok(out) => write_half.write_all(out.as_bytes()).await.is_ok(),
+        Err(_) => false,
     }
 }
 

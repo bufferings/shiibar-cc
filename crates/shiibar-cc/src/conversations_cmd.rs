@@ -1,154 +1,112 @@
-//! `shiibar-cc conversations index|search|show` (DESIGN.md §4.4): the CLI
-//! face of the conversations module. Output is dual, like doctor: default
-//! human-readable text, `--json` machine-readable — and the JSON shapes
-//! are the PUBLIC contract scripts may depend on (snake_case, epoch
-//! seconds, consumers ignore unknown fields).
+//! `shiibar-cc conversations index|search|show` (DESIGN.md §4.4): send the
+//! `conversations_index` / `conversations_search` / `conversations_show`
+//! request (§4.2) and print the answer. Output is dual, like doctor: default
+//! human-readable text, `--json` machine-readable — and the JSON shapes are
+//! the PUBLIC contract scripts may depend on (snake_case, epoch seconds,
+//! consumers ignore unknown fields).
 //!
-//! Exit codes (§4.4): `index`/`search` 0 or 1 (0 matches is still 0;
-//! a query with no valid term is 1, never a silent empty result);
-//! `show` 0 / 1 / 2 (2 = session id not in the index).
+//! Exit codes (§4.4): `index`/`search` 0 or 1 (0 matches is still 0; a query
+//! with no valid term is 1, never a silent empty result); `show` 0 / 1 / 2
+//! (2 = session id not in the index). No daemon is exit 1.
 
-use crate::conversations::{self, Deps, ProgressEvent, SearchError};
+use crate::daemon::{self, Failure};
 use crate::exitcode;
 use serde::Serialize;
+use shiibar_cc_client::ClientError;
+use shiibar_cc_proto::{
+    ConversationDetail, ConversationSummary, ConversationsSearchResponse, ConversationsShowResponse, IndexEvent,
+    QUERY_TOO_SHORT_ERROR, Request,
+};
 use std::io::Write;
+use std::path::Path;
 
 /// §4.4: `{"conversations":[{"session_id","cwd","title","updated_at","live","last_prompt"}]}`.
 #[derive(Serialize)]
 struct SearchJson<'a> {
-    conversations: Vec<ConversationJson<'a>>,
+    conversations: &'a [ConversationSummary],
 }
 
-#[derive(Serialize)]
-struct ConversationJson<'a> {
-    session_id: &'a str,
-    cwd: Option<&'a str>,
-    title: Option<&'a str>,
-    updated_at: i64,
-    live: bool,
-    /// Head of the last human utterance; null when there is none (§4.4).
-    last_prompt: Option<&'a str>,
+fn print_failure(err: &mut dyn Write, failure: Failure) -> i32 {
+    let _ = writeln!(err, "{}", failure.message);
+    failure.exit_code
 }
 
-/// §4.4: `{"session_id","cwd","title","updated_at","messages":[{"seq","role","text"}]}`.
-#[derive(Serialize)]
-struct ShowJson<'a> {
-    session_id: &'a str,
-    cwd: Option<&'a str>,
-    title: Option<&'a str>,
-    /// Equal to `search`'s `updated_at` for the same conversation, so the
-    /// conversation pane can age the end marker without re-running search
-    /// (§4.4).
-    updated_at: i64,
-    messages: Vec<MessageJson<'a>>,
-}
-
-#[derive(Serialize)]
-struct MessageJson<'a> {
-    seq: i64,
-    role: &'a str,
-    text: &'a str,
-}
-
-/// §4.4 `index --json` line events.
-#[derive(Serialize)]
-#[serde(tag = "event", rename_all = "snake_case")]
-enum IndexEventJson {
-    Start { total: u64, full_build: bool },
-    Progress { done: u64, total: u64 },
-    Done { indexed: u64, removed: u64 },
-    Error { message: String },
-}
-
-fn write_event(out: &mut dyn Write, event: &IndexEventJson) {
-    if let Ok(line) = serde_json::to_string(event) {
-        let _ = writeln!(out, "{line}");
-        let _ = out.flush(); // line stream: consumers draw the latest line
-    }
-}
-
-/// `conversations index [--json]`.
-pub fn run_index(deps: &Deps, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let mut last_done: Option<(u64, u64)> = None;
-    let result = conversations::run_index(deps, &mut |event| {
+/// `conversations index [--json]`: the daemon's event stream, printed line
+/// by line as it arrives with `--json`.
+pub fn run_index(socket_path: &Path, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    const PREFIX: &str = "shiibar-cc conversations index";
+    let lines = match shiibar_cc_client::connection::request_lines(socket_path, &Request::ConversationsIndex) {
+        Ok(lines) => lines,
+        Err(e) => return print_failure(err, daemon::failure(PREFIX, e)),
+    };
+    for line in lines {
+        let line = match line {
+            Ok(line) => line,
+            Err(e) => return print_failure(err, daemon::failure(PREFIX, e)),
+        };
+        let event = match serde_json::from_str::<IndexEvent>(&line) {
+            Ok(event) => event,
+            // Not an event: the daemon rejected the request.
+            Err(_) => return print_failure(err, daemon::failure(PREFIX, rejection(&line))),
+        };
         if json {
-            let e = match event {
-                ProgressEvent::Start { total, full_build } => {
-                    IndexEventJson::Start { total, full_build }
+            let _ = writeln!(out, "{line}");
+            let _ = out.flush(); // line stream: consumers draw the latest line
+        }
+        match event {
+            IndexEvent::Done { indexed, removed } => {
+                if !json {
+                    let _ = writeln!(out, "Indexed {indexed} conversation(s), removed {removed}.");
                 }
-                ProgressEvent::Progress { done, total } => IndexEventJson::Progress { done, total },
-                ProgressEvent::Done { indexed, removed } => {
-                    IndexEventJson::Done { indexed, removed }
-                }
-            };
-            write_event(out, &e);
-        }
-        if let ProgressEvent::Done { indexed, removed } = event {
-            last_done = Some((indexed, removed));
-        }
-    });
-    match result {
-        Ok(()) => {
-            if !json {
-                let (indexed, removed) = last_done.unwrap_or((0, 0));
-                let _ = writeln!(out, "Indexed {indexed} conversation(s), removed {removed}.");
+                return exitcode::OK;
             }
-            exitcode::OK
-        }
-        Err(e) => {
-            if json {
-                write_event(
-                    out,
-                    &IndexEventJson::Error {
-                        message: e.to_string(),
-                    },
-                );
+            IndexEvent::Error { message } => {
+                let _ = writeln!(err, "{PREFIX}: {message}");
+                return exitcode::ERROR;
             }
-            let _ = writeln!(err, "shiibar-cc conversations index: {e}");
-            exitcode::ERROR
+            IndexEvent::Start { .. } | IndexEvent::Progress { .. } => {}
         }
+    }
+    let _ = writeln!(err, "{PREFIX}: shiibar-ccd closed the stream before the build finished");
+    exitcode::ERROR
+}
+
+/// The error of a line that is not an index event: the daemon's
+/// `{"ok":false,"error":...}`, or an unreadable line.
+fn rejection(line: &str) -> ClientError {
+    let value: Option<serde_json::Value> = serde_json::from_str(line).ok();
+    match value
+        .as_ref()
+        .and_then(|v| v.get("error"))
+        .and_then(serde_json::Value::as_str)
+    {
+        Some(error) => ClientError::Daemon(error.to_string()),
+        None => ClientError::Protocol(format!("invalid response from shiibar-ccd: {line}")),
     }
 }
 
 /// `conversations search [<query>] [--json]`.
 pub fn run_search(
-    deps: &Deps,
+    socket_path: &Path,
     query: Option<&str>,
     json: bool,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    // "Building index…" goes to stderr when this call starts a full build
-    // itself, then the search waits for completion (§4.4/§4.6).
-    let result = conversations::run_search(deps, query, &mut || {
-        let _ = writeln!(err, "Building index\u{2026}");
-    });
-    let rows = match result {
-        Ok(rows) => rows,
-        Err(SearchError::QueryTooShort) => {
-            let _ = writeln!(err, "query too short (minimum 2 characters)");
+    let req = Request::ConversationsSearch {
+        query: query.unwrap_or("").to_string(),
+    };
+    let rows = match shiibar_cc_client::connection::request::<ConversationsSearchResponse>(socket_path, &req) {
+        Ok(resp) => resp.conversations,
+        // The user's input, printed as it is (§4.4).
+        Err(ClientError::Daemon(message)) if message == QUERY_TOO_SHORT_ERROR => {
+            let _ = writeln!(err, "{message}");
             return exitcode::ERROR;
         }
-        Err(SearchError::Other(e)) => {
-            let _ = writeln!(err, "shiibar-cc conversations search: {e}");
-            return exitcode::ERROR;
-        }
+        Err(e) => return print_failure(err, daemon::failure("shiibar-cc conversations search", e)),
     };
     if json {
-        let payload = SearchJson {
-            conversations: rows
-                .iter()
-                .map(|r| ConversationJson {
-                    session_id: &r.session_id,
-                    cwd: r.cwd.as_deref(),
-                    title: r.title.as_deref(),
-                    updated_at: r.updated_at,
-                    live: r.live,
-                    last_prompt: r.last_prompt.as_deref(),
-                })
-                .collect(),
-        };
-        if let Ok(s) = serde_json::to_string(&payload) {
+        if let Ok(s) = serde_json::to_string(&SearchJson { conversations: &rows }) {
             let _ = writeln!(out, "{s}");
         }
     } else {
@@ -158,44 +116,24 @@ pub fn run_search(
 }
 
 /// `conversations show <session-id> [--json]`.
-pub fn run_show(
-    deps: &Deps,
-    session_id: &str,
-    json: bool,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    let result = match conversations::run_show(deps, session_id) {
-        Ok(Some(r)) => r,
-        Ok(None) => {
-            let _ = writeln!(
-                err,
-                "no conversation with session id '{session_id}' in the index"
-            );
+pub fn run_show(socket_path: &Path, session_id: &str, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let req = Request::ConversationsShow {
+        session_id: session_id.to_string(),
+    };
+    let result = match daemon::request::<ConversationsShowResponse>(socket_path, &req, "shiibar-cc conversations show")
+    {
+        Ok(ConversationsShowResponse {
+            conversation: Some(c), ..
+        }) => c,
+        Ok(ConversationsShowResponse { conversation: None, .. }) => {
+            let _ = writeln!(err, "no conversation with session id '{session_id}' in the index");
             return exitcode::NOT_FOUND;
         }
-        Err(e) => {
-            let _ = writeln!(err, "shiibar-cc conversations show: {e}");
-            return exitcode::ERROR;
-        }
+        Err(f) => return print_failure(err, f),
     };
     if json {
-        let payload = ShowJson {
-            session_id: &result.session_id,
-            cwd: result.cwd.as_deref(),
-            title: result.title.as_deref(),
-            updated_at: result.updated_at,
-            messages: result
-                .messages
-                .iter()
-                .map(|m| MessageJson {
-                    seq: m.seq,
-                    role: &m.role,
-                    text: &m.text,
-                })
-                .collect(),
-        };
-        if let Ok(s) = serde_json::to_string(&payload) {
+        // §4.4: `{"session_id","cwd","title","updated_at","messages":[{"seq","role","text"}]}`.
+        if let Ok(s) = serde_json::to_string::<ConversationDetail>(&result) {
             let _ = writeln!(out, "{s}");
         }
     } else {
@@ -218,7 +156,7 @@ fn now_epoch_secs() -> i64 {
 
 /// Human-facing table (not a contract): age, running marker, folder label,
 /// session id, title.
-fn format_search_table(rows: &[conversations::db::ConversationRow], now: i64) -> String {
+fn format_search_table(rows: &[ConversationSummary], now: i64) -> String {
     if rows.is_empty() {
         return "(no conversations)".to_string();
     }
@@ -238,9 +176,7 @@ fn format_search_table(rows: &[conversations::db::ConversationRow], now: i64) ->
     let label_w = cells.iter().map(|c| c.2.len()).max().unwrap_or(0);
     cells
         .iter()
-        .map(|(age, run, label, id, title)| {
-            format!("{age:>age_w$}  {run:<7}  {label:<label_w$}  {id}  {title}")
-        })
+        .map(|(age, run, label, id, title)| format!("{age:>age_w$}  {run:<7}  {label:<label_w$}  {id}  {title}"))
         .collect::<Vec<_>>()
         .join("\n")
 }

@@ -33,7 +33,7 @@ final class AutomationWarningTests: XCTestCase {
         state.observeReconcile(status(denied: ["iterm2"]))
         state.noteVerbPermissionDenied()
         state.observeReconcile(status(denied: []))
-        XCTAssertTrue(state.isShown, "focus / Resume / Branch exit 3 keeps the one row")
+        XCTAssertTrue(state.isShown, "a focus / Resume / Branch denial keeps the one row")
         XCTAssertFalse(state.reconcileDenied)
         XCTAssertTrue(state.verbDenied)
     }

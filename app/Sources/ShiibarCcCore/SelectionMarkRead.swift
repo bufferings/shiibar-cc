@@ -3,7 +3,7 @@
 // the unreviewed flag", "desktop notifications": `rekey` and notification
 // clicks; §8.66):
 //  1. When a Running row the user selected has stayed selected for the §9
-//     time, the app runs `shiibar-cc seen <target>` if the row is unreviewed
+//     time, the app sends `seen` for its target if the row is unreviewed
 //     at that moment. Selecting does not lower it by itself.
 //  2. A `rekey` moves an entry to a new target; the app remembers old -> new
 //     for the notifications it already delivered.
@@ -143,7 +143,7 @@ public struct TargetRekeyMap: Equatable, Sendable {
     }
 }
 
-/// The `seen` subprocesses the app runs, for the resend after a `rekey`
+/// The `seen` requests the app sends, for the resend after a `rekey`
 /// (§4.5 "operations that lower the unreviewed flag": a `rekey` of the
 /// target between the start and the end of a `seen` makes the app send
 /// `seen` once more to the new target when it has finished, if that entry
@@ -194,7 +194,7 @@ public struct SeenRequestTracker: Equatable, Sendable {
 /// through the `rekey` map (§4.5 "notification click"): jump when the app
 /// can jump to the target, otherwise select the Running row in the list.
 public enum NotificationClickAction: Equatable, Sendable {
-    /// Run `shiibar-cc focus <target>`.
+    /// Send `focus` for the target to the daemon.
     case focus(target: String)
     /// Open the surface and select the row (`UnifiedListEvent.notificationClicked`).
     case selectRow(target: String)

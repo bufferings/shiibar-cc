@@ -6,29 +6,19 @@ import XCTest
 /// "conversation pane" / "conversation pane reload", §8.65, §9): the three
 /// triggers, the procedures (index then show; search then show), the
 /// follow-up reload, the collapsing of triggers, and how a result is
-/// applied. Every subprocess is a spy that never runs; the scheduler and the
-/// clock are injected; defaults are in memory.
+/// applied. Every daemon request goes to a stub the test answers; the
+/// scheduler and the clock are injected; defaults are in memory.
 @MainActor
 final class ConversationPaneReloadModelTests: XCTestCase {
-    private struct OneShot {
-        let arguments: [String]
-        let completion: @MainActor (CLIRunResult) -> Void
-    }
-
-    private struct IndexRun {
-        let arguments: [String]
-        let onLine: @MainActor (String) -> Void
-        let completion: @MainActor (Int32) -> Void
-        let process: ConversationsProcess
-    }
-
+    @MainActor
     private final class Spy {
-        var searches: [OneShot] = []
-        var shows: [OneShot] = []
-        /// The index on open / on key (`--json`).
-        var openIndexes: [IndexRun] = []
+        let requester = StubDaemonRequester()
+        var searches: [StubDaemonRequester.Sent] { requester.searches }
+        var shows: [StubDaemonRequester.Sent] { requester.shows }
+        /// The index on open / on key.
+        var openIndexes: [StubDaemonRequester.Stream] { requester.openIndexes }
         /// The conversation pane's own index runs.
-        var paneIndexes: [IndexRun] = []
+        var paneIndexes: [StubDaemonRequester.Stream] { requester.paneIndexes }
         var scheduled: [(seconds: Double, action: @MainActor () -> Void)] = []
     }
 
@@ -45,33 +35,12 @@ final class ConversationPaneReloadModelTests: XCTestCase {
     private func makeModel() -> MainSurfaceModel {
         spy = Spy()
         let spy = self.spy
-        let launchers = ConversationsLaunchers(
-            search: { arguments, _, completion in
-                spy.searches.append(OneShot(arguments: arguments, completion: completion))
-                return ConversationsProcess(process: Process())
-            },
-            show: { arguments, _, completion in
-                spy.shows.append(OneShot(arguments: arguments, completion: completion))
-                return ConversationsProcess(process: Process())
-            },
-            index: { arguments, _, onLine, completion in
-                let run = IndexRun(arguments: arguments, onLine: onLine, completion: completion,
-                                   process: ConversationsProcess(process: Process()))
-                if arguments.contains("--json") {
-                    spy.openIndexes.append(run)
-                } else {
-                    spy.paneIndexes.append(run)
-                }
-                return run.process
-            }
-        )
         let fixedNow = TimeInterval(now)
         return MainSurfaceModel(
             home: "/Users/example",
             defaults: defaults,
             textSize: TextSizeStore(defaults: defaults),
-            launchers: launchers,
-            runCommand: { _, _ in },
+            requester: spy.requester,
             clock: { Date(timeIntervalSince1970: fixedNow) },
             schedule: { seconds, action in spy.scheduled.append((seconds: seconds, action: action)) },
             markReadSchedule: { _, _ in }
@@ -80,8 +49,13 @@ final class ConversationPaneReloadModelTests: XCTestCase {
 
     // MARK: - Fixtures
 
-    private func ok(_ stdout: String) -> CLIRunResult { CLIRunResult(exitCode: 0, stdout: stdout, stderr: "") }
-    private func exit(_ code: Int32) -> CLIRunResult { CLIRunResult(exitCode: code, stdout: "", stderr: "") }
+    private func ok(_ line: String) -> DaemonReply { .reply(line) }
+    /// A `conversations_show` answer holding the conversation.
+    private func showOK(_ detailJSON: String) -> DaemonReply { .reply(StubReply.show(detailJSON)) }
+    /// A `conversations_show` answer for a session id not in the index.
+    private let notInIndex = DaemonReply.reply(StubReply.notInIndex)
+    /// No answer (no daemon).
+    private let failed = DaemonReply.failure(.connect("no daemon"))
 
     private func resultJSON(_ ids: [String], updatedAt: Int64 = 1) -> String {
         let items = ids.map {
@@ -90,7 +64,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         return #"{"conversations":[\#(items.joined(separator: ","))]}"#
     }
 
-    /// A `show --json` payload; messages alternate user / assistant from
+    /// A `conversations_show` conversation; messages alternate user / assistant from
     /// seq 0. `updatedAt` nil omits the field.
     private func showJSON(_ id: String, texts: [String], updatedAt: Int64? = 9_000) -> String {
         let messages = texts.enumerated().map { index, text in
@@ -113,7 +87,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         model.windowColumnsChanged(.two)
         model.windowDidBecomeKey()
         XCTAssertEqual(model.visibleSurface, .window)
-        spy.openIndexes.last?.completion(0)
+        spy.openIndexes.last?.finish(succeeded: true)
         spy.searches.last?.completion(ok(resultJSON(ids)))
     }
 
@@ -121,8 +95,8 @@ final class ConversationPaneReloadModelTests: XCTestCase {
     private func showRunningRow(_ model: MainSurfaceModel, texts: [String] = ["hello", "hi"]) {
         openWindow(model, agents: [agent(.idle)])
         model.rowClicked(.running(target: target))
-        spy.paneIndexes.last?.completion(0)
-        spy.shows.last?.completion(ok(showJSON("s1", texts: texts)))
+        spy.paneIndexes.last?.finish(succeeded: true)
+        spy.shows.last?.completion(showOK(showJSON("s1", texts: texts)))
         XCTAssertEqual(model.lastPaneRender, .load)
     }
 
@@ -138,11 +112,11 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let searches = spy.searches.count
         model.agentsUpdated([agent(.working)])
         XCTAssertEqual(spy.paneIndexes.count, 2)
-        XCTAssertEqual(spy.paneIndexes[1].arguments, ["conversations", "index"])
+        XCTAssertEqual(spy.paneIndexes[1].request, .conversationsIndex)
         XCTAssertEqual(spy.shows.count, 1, "show waits for the index")
-        spy.paneIndexes[1].completion(1)
-        XCTAssertEqual(spy.shows.count, 2, "show runs whatever the index's exit code")
-        XCTAssertEqual(spy.shows[1].arguments, ["conversations", "show", "s1", "--json"])
+        spy.paneIndexes[1].finish(succeeded: false)
+        XCTAssertEqual(spy.shows.count, 2, "show runs however the index ended")
+        XCTAssertEqual(spy.shows[1].request, .conversationsShow(sessionID: "s1"))
         XCTAssertEqual(spy.searches.count, searches, "no search")
     }
 
@@ -162,16 +136,16 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         // The open index is still running when the Running row is selected.
         model.rowClicked(.running(target: target))
         XCTAssertEqual(spy.paneIndexes.count, 1)
-        XCTAssertFalse(spy.openIndexes[0].process.wasCancelled, "the pane's index leaves the open index alone")
-        spy.paneIndexes[0].completion(0)
-        spy.shows.last?.completion(ok(showJSON("s1", texts: ["hello"])))
+        XCTAssertFalse(spy.openIndexes[0].handle.isCancelled, "the pane's index leaves the open index alone")
+        spy.paneIndexes[0].finish(succeeded: true)
+        spy.shows.last?.completion(showOK(showJSON("s1", texts: ["hello"])))
 
         model.agentsUpdated([agent(.working)])
         XCTAssertEqual(spy.paneIndexes.count, 2)
-        XCTAssertFalse(spy.openIndexes[0].process.wasCancelled)
+        XCTAssertFalse(spy.openIndexes[0].handle.isCancelled)
         model.windowDidBecomeKey()
         XCTAssertEqual(spy.openIndexes.count, 2)
-        XCTAssertFalse(spy.paneIndexes[1].process.wasCancelled, "the open index leaves the pane's index alone")
+        XCTAssertFalse(spy.paneIndexes[1].handle.isCancelled, "the open index leaves the pane's index alone")
     }
 
     func testThePaneIndexOutputChangesNoListState() {
@@ -185,7 +159,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         run.onLine(#"{"event":"error","message":"boom"}"#)
         XCTAssertNil(model.messageText, "no Indexing N of M")
         XCTAssertFalse(model.list.isFullBuild, "the search field stays enabled")
-        run.completion(1)
+        run.finish(succeeded: false)
         XCTAssertNil(model.messageText, "no Indexing failed")
         XCTAssertNil(model.messageError)
         XCTAssertFalse(model.list.isFullBuild)
@@ -208,8 +182,8 @@ final class ConversationPaneReloadModelTests: XCTestCase {
     private func completeStatusChangeReload(_ model: MainSurfaceModel, to status: AgentStatus = .working) -> Int {
         let follow = scheduledFollowUps
         model.agentsUpdated([agent(status)])
-        spy.paneIndexes.last?.completion(0)
-        spy.shows.last?.completion(ok(showJSON("s1", texts: ["hello", "hi"])))
+        spy.paneIndexes.last?.finish(succeeded: true)
+        spy.shows.last?.completion(showOK(showJSON("s1", texts: ["hello", "hi"])))
         XCTAssertEqual(scheduledFollowUps, follow + 1, "the follow-up is scheduled after the reload completed")
         return spy.scheduled.lastIndex { $0.seconds == ConversationPaneReload.followUpSeconds } ?? -1
     }
@@ -222,10 +196,10 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let indexes = spy.paneIndexes.count
         spy.scheduled[followUp].action()
         XCTAssertEqual(spy.paneIndexes.count, indexes + 1, "the follow-up: index")
-        spy.paneIndexes.last?.completion(0)
-        XCTAssertEqual(spy.shows.last?.arguments, ["conversations", "show", "s1", "--json"])
+        spy.paneIndexes.last?.finish(succeeded: true)
+        XCTAssertEqual(spy.shows.last?.request, .conversationsShow(sessionID: "s1"))
         let follow = scheduledFollowUps
-        spy.shows.last?.completion(ok(showJSON("s1", texts: ["hello", "hi"])))
+        spy.shows.last?.completion(showOK(showJSON("s1", texts: ["hello", "hi"])))
         XCTAssertEqual(scheduledFollowUps, follow, "no further follow-up after the follow-up")
     }
 
@@ -235,7 +209,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let followUp = completeStatusChangeReload(model)
         model.refresh()
         spy.searches.last?.completion(ok(resultJSON(["a"])))
-        spy.shows.last?.completion(ok(showJSON("s1", texts: ["hello", "hi"])))
+        spy.shows.last?.completion(showOK(showJSON("s1", texts: ["hello", "hi"])))
         let indexes = spy.paneIndexes.count
         let shows = spy.shows.count
         spy.scheduled[followUp].action()
@@ -271,10 +245,10 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let model = makeModel()
         openWindow(model, agents: [agent(.idle)])
         model.rowClicked(.running(target: target))
-        XCTAssertEqual(spy.paneIndexes.map(\.arguments), [["conversations", "index"]])
+        XCTAssertEqual(spy.paneIndexes.map(\.request), [.conversationsIndex])
         XCTAssertTrue(spy.shows.isEmpty)
-        spy.paneIndexes[0].completion(1)
-        XCTAssertEqual(spy.shows.map(\.arguments), [["conversations", "show", "s1", "--json"]])
+        spy.paneIndexes[0].finish(succeeded: false)
+        XCTAssertEqual(spy.shows.map(\.request), [.conversationsShow(sessionID: "s1")])
     }
 
     func testAHistoryRowsFirstLoadRunsShowOnly() {
@@ -282,7 +256,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         openWindow(model, delivering: ["a"])
         model.rowClicked(.conversation(sessionID: "a"))
         XCTAssertTrue(spy.paneIndexes.isEmpty)
-        XCTAssertEqual(spy.shows.map(\.arguments), [["conversations", "show", "a", "--json"]])
+        XCTAssertEqual(spy.shows.map(\.request), [.conversationsShow(sessionID: "a")])
     }
 
     func testAnArchiveViewRowsFirstLoadRunsShowOnly() {
@@ -292,7 +266,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         model.archivedMenuItemChosen()
         model.rowClicked(.conversation(sessionID: "a"))
         XCTAssertTrue(spy.paneIndexes.isEmpty)
-        XCTAssertEqual(spy.shows.map(\.arguments), [["conversations", "show", "a", "--json"]])
+        XCTAssertEqual(spy.shows.map(\.request), [.conversationsShow(sessionID: "a")])
     }
 
     // MARK: - Triggers 2 and 3: the search, then show
@@ -302,11 +276,11 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         showRunningRow(model)
         model.windowDidBecomeKey()
         XCTAssertEqual(spy.shows.count, 1)
-        spy.openIndexes.last?.completion(0)
+        spy.openIndexes.last?.finish(succeeded: true)
         XCTAssertEqual(spy.shows.count, 1, "not before the search result")
         spy.searches.last?.completion(ok(resultJSON(["a"])))
         XCTAssertEqual(spy.shows.count, 2)
-        XCTAssertEqual(spy.shows[1].arguments, ["conversations", "show", "s1", "--json"])
+        XCTAssertEqual(spy.shows[1].request, .conversationsShow(sessionID: "s1"))
         XCTAssertEqual(spy.paneIndexes.count, 1, "the search caught the index up")
     }
 
@@ -316,8 +290,8 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         model.surfaceDidHide(.window)
         model.windowColumnsChanged(.two)
         model.surfaceDidShow(.window)
-        spy.openIndexes.last?.completion(0)
-        spy.searches.last?.completion(exit(1))
+        spy.openIndexes.last?.finish(succeeded: true)
+        spy.searches.last?.completion(failed)
         XCTAssertEqual(spy.shows.count, 2, "a failed search also stands for the trigger's search")
     }
 
@@ -326,7 +300,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         showRunningRow(model)
         let searches = spy.searches.count
         model.windowDidBecomeKey()
-        spy.openIndexes.last?.completion(1)
+        spy.openIndexes.last?.finish(succeeded: false)
         XCTAssertEqual(spy.searches.count, searches, "a failed open index runs no search")
         XCTAssertEqual(spy.shows.count, 2, "show follows the index")
     }
@@ -335,9 +309,9 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let model = makeModel()
         openWindow(model, delivering: ["a"])
         model.rowClicked(.conversation(sessionID: "a"))
-        spy.shows[0].completion(ok(showJSON("a", texts: ["hello"])))
+        spy.shows[0].completion(showOK(showJSON("a", texts: ["hello"])))
         model.windowDidBecomeKey()
-        spy.openIndexes.last?.completion(0)
+        spy.openIndexes.last?.finish(succeeded: true)
         spy.searches.last?.completion(ok(resultJSON(["a"])))
         XCTAssertEqual(spy.shows.count, 1)
     }
@@ -347,7 +321,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         showRunningRow(model)
         model.refresh()
         XCTAssertEqual(spy.shows.count, 1)
-        spy.searches.last?.completion(exit(1))
+        spy.searches.last?.completion(failed)
         XCTAssertEqual(spy.shows.count, 2, "after the search, failed or not")
     }
 
@@ -356,23 +330,23 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let model = makeModel()
         openWindow(model, delivering: ["a", "b"])
         model.rowClicked(.conversation(sessionID: "a"))
-        spy.shows[0].completion(ok(showJSON("a", texts: ["hello"])))
+        spy.shows[0].completion(showOK(showJSON("a", texts: ["hello"])))
         model.refresh()
         spy.searches.last?.completion(ok(resultJSON(["a", "b"])))
-        XCTAssertEqual(spy.shows.map(\.arguments).last, ["conversations", "show", "a", "--json"])
+        XCTAssertEqual(spy.shows.map(\.request).last, .conversationsShow(sessionID: "a"))
         XCTAssertEqual(spy.shows.count, 2)
-        spy.shows[1].completion(ok(showJSON("a", texts: ["hello"])))
+        spy.shows[1].completion(showOK(showJSON("a", texts: ["hello"])))
         // Refresh needs its reconcile to finish before the next one; start
         // over with a fresh model for the Archive view.
         let archived = makeModel()
         openWindow(archived, delivering: ["a", "b"])
         archived.archivedMenuItemChosen()
         archived.rowClicked(.conversation(sessionID: "b"))
-        spy.shows[0].completion(ok(showJSON("b", texts: ["hello"])))
+        spy.shows[0].completion(showOK(showJSON("b", texts: ["hello"])))
         archived.refresh()
         spy.searches.last?.completion(ok(resultJSON(["a", "b"])))
         XCTAssertEqual(spy.shows.count, 2)
-        XCTAssertEqual(spy.shows[1].arguments, ["conversations", "show", "b", "--json"])
+        XCTAssertEqual(spy.shows[1].request, .conversationsShow(sessionID: "b"))
     }
 
     func testAReplacingSearchStandsForTheTriggersSearch() {
@@ -401,17 +375,17 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         spy.searches.last?.completion(ok(resultJSON(["a"])))
         XCTAssertEqual(spy.paneIndexes.count, 2)
         XCTAssertEqual(spy.shows.count, 1)
-        spy.paneIndexes[1].completion(0)
+        spy.paneIndexes[1].finish(succeeded: true)
         XCTAssertEqual(spy.shows.count, 2)
         // While show runs: one more status change.
         model.agentsUpdated([agent(.working)])
         XCTAssertEqual(spy.paneIndexes.count, 2)
-        spy.shows[1].completion(ok(showJSON("s1", texts: ["hello", "hi"])))
+        spy.shows[1].completion(showOK(showJSON("s1", texts: ["hello", "hi"])))
         XCTAssertEqual(spy.paneIndexes.count, 3, "one rerun, index first")
         XCTAssertEqual(spy.shows.count, 2)
-        spy.paneIndexes[2].completion(0)
+        spy.paneIndexes[2].finish(succeeded: true)
         XCTAssertEqual(spy.shows.count, 3)
-        spy.shows[2].completion(ok(showJSON("s1", texts: ["hello", "hi"])))
+        spy.shows[2].completion(showOK(showJSON("s1", texts: ["hello", "hi"])))
         XCTAssertEqual(spy.paneIndexes.count, 3, "only one rerun")
     }
 
@@ -426,12 +400,12 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         model.agentsUpdated([agent(.working)])
         model.refresh()
         spy.searches.last?.completion(ok(resultJSON(["a"])))
-        spy.paneIndexes[1].completion(0)
-        spy.shows[1].completion(ok(showJSON("s1", texts: ["hello", "hi"])))
+        spy.paneIndexes[1].finish(succeeded: true)
+        spy.shows[1].completion(showOK(showJSON("s1", texts: ["hello", "hi"])))
         XCTAssertEqual(scheduledFollowUps, 0, "not yet: the rerun is in flight")
         XCTAssertEqual(spy.paneIndexes.count, 3)
-        spy.paneIndexes[2].completion(0)
-        spy.shows[2].completion(ok(showJSON("s1", texts: ["hello", "hi"])))
+        spy.paneIndexes[2].finish(succeeded: true)
+        spy.shows[2].completion(showOK(showJSON("s1", texts: ["hello", "hi"])))
         XCTAssertEqual(scheduledFollowUps, 1, "after the merged reload completed")
 
         // The status change was merged into a Refresh reload.
@@ -440,10 +414,10 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         other.refresh()
         other.agentsUpdated([agent(.working)])
         spy.searches.last?.completion(ok(resultJSON(["a"])))
-        spy.shows[1].completion(ok(showJSON("s1", texts: ["hello", "hi"])))
+        spy.shows[1].completion(showOK(showJSON("s1", texts: ["hello", "hi"])))
         XCTAssertEqual(scheduledFollowUps, 0)
-        spy.paneIndexes[1].completion(0)
-        spy.shows[2].completion(ok(showJSON("s1", texts: ["hello", "hi"])))
+        spy.paneIndexes[1].finish(succeeded: true)
+        spy.shows[2].completion(showOK(showJSON("s1", texts: ["hello", "hi"])))
         XCTAssertEqual(scheduledFollowUps, 1)
     }
 
@@ -457,10 +431,10 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         XCTAssertEqual(spy.paneIndexes.count, 1, "collapsed while waiting for the search")
         spy.searches.last?.completion(ok(resultJSON(["a"])))
         XCTAssertEqual(spy.shows.count, 2)
-        spy.shows[1].completion(ok(showJSON("s1", texts: ["hello", "hi"])))
+        spy.shows[1].completion(showOK(showJSON("s1", texts: ["hello", "hi"])))
         XCTAssertEqual(spy.paneIndexes.count, 2, "the rerun runs the index")
         XCTAssertEqual(spy.shows.count, 2)
-        spy.paneIndexes[1].completion(0)
+        spy.paneIndexes[1].finish(succeeded: true)
         XCTAssertEqual(spy.shows.count, 3)
     }
 
@@ -470,12 +444,12 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         model.rowClicked(.running(target: target))
         model.agentsUpdated([agent(.working)])
         XCTAssertEqual(spy.paneIndexes.count, 1, "the first load is not cancelled")
-        XCTAssertFalse(spy.paneIndexes[0].process.wasCancelled)
-        spy.paneIndexes[0].completion(0)
-        spy.shows[0].completion(ok(showJSON("s1", texts: ["hello"])))
+        XCTAssertFalse(spy.paneIndexes[0].handle.isCancelled)
+        spy.paneIndexes[0].finish(succeeded: true)
+        spy.shows[0].completion(showOK(showJSON("s1", texts: ["hello"])))
         XCTAssertEqual(model.lastPaneRender, .load)
         XCTAssertEqual(spy.paneIndexes.count, 2, "the trigger runs after the first load")
-        spy.paneIndexes[1].completion(0)
+        spy.paneIndexes[1].finish(succeeded: true)
         XCTAssertEqual(spy.shows.count, 2)
     }
 
@@ -483,14 +457,14 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let model = makeModel()
         showRunningRow(model)
         model.agentsUpdated([agent(.working)])
-        spy.paneIndexes[1].completion(0)
+        spy.paneIndexes[1].finish(succeeded: true)
         model.rowClicked(.conversation(sessionID: "a"))
-        // The stale reload result: as the History row's show, exit 2 would
-        // be the one-line error.
-        spy.shows[1].completion(exit(2))
+        // The stale reload result: as the History row's show, not in the
+        // index would be the one-line error.
+        spy.shows[1].completion(notInIndex)
         XCTAssertNil(model.paneLoadError)
         XCTAssertEqual(spy.shows.count, 3)
-        spy.shows[2].completion(ok(showJSON("a", texts: ["other"])))
+        spy.shows[2].completion(showOK(showJSON("a", texts: ["other"])))
         XCTAssertEqual(model.lastPaneRender, .load)
         XCTAssertEqual(spy.paneIndexes.count, 2, "nothing reruns for the dropped result")
     }
@@ -515,22 +489,22 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         model.query = "needle"
         XCTAssertEqual(model.hits.count, 1)
         model.agentsUpdated([agent(.working)])
-        spy.paneIndexes[1].completion(0)
+        spy.paneIndexes[1].finish(succeeded: true)
         XCTAssertEqual(model.hits.count, 1, "nothing is cleared while reloading")
         XCTAssertNil(model.paneLoadError)
         XCTAssertFalse(model.paneShowsNoConversation)
     }
 
     func testAFailedReloadKeepsTheConversationAndShowsNoError() {
-        let failures = [exit(1), exit(2), ok("not json")]
+        let failures = [failed, notInIndex, ok("not json")]
         for failure in failures {
             let model = makeModel()
             showRunningRow(model, texts: ["a needle", "reply"])
             model.query = "needle"
             model.agentsUpdated([agent(.working)])
-            spy.paneIndexes[1].completion(0)
+            spy.paneIndexes[1].finish(succeeded: true)
             spy.shows[1].completion(failure)
-            XCTAssertNil(model.paneLoadError, "\(failure.exitCode)")
+            XCTAssertNil(model.paneLoadError, "\(failure)")
             XCTAssertFalse(model.paneShowsNoConversation)
             XCTAssertEqual(model.hits.count, 1)
             XCTAssertEqual(model.lastPaneRender, .load, "the page is not touched")
@@ -541,13 +515,13 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let model = makeModel()
         openWindow(model, agents: [agent(.idle)])
         model.rowClicked(.running(target: target))
-        spy.paneIndexes[0].completion(0)
-        spy.shows[0].completion(exit(2))
+        spy.paneIndexes[0].finish(succeeded: true)
+        spy.shows[0].completion(notInIndex)
         XCTAssertTrue(model.paneShowsNoConversation)
         model.agentsUpdated([agent(.working)])
         XCTAssertTrue(model.paneShowsNoConversation, "kept while reloading")
-        spy.paneIndexes[1].completion(0)
-        spy.shows[1].completion(exit(1))
+        spy.paneIndexes[1].finish(succeeded: true)
+        spy.shows[1].completion(failed)
         XCTAssertTrue(model.paneShowsNoConversation)
         XCTAssertNil(model.paneLoadError)
     }
@@ -556,11 +530,11 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let model = makeModel()
         openWindow(model, agents: [agent(.idle)])
         model.rowClicked(.running(target: target))
-        spy.paneIndexes[0].completion(0)
-        spy.shows[0].completion(exit(2))
+        spy.paneIndexes[0].finish(succeeded: true)
+        spy.shows[0].completion(notInIndex)
         model.agentsUpdated([agent(.working)])
-        spy.paneIndexes[1].completion(0)
-        spy.shows[1].completion(ok(showJSON("s1", texts: ["first prompt"])))
+        spy.paneIndexes[1].finish(succeeded: true)
+        spy.shows[1].completion(showOK(showJSON("s1", texts: ["first prompt"])))
         XCTAssertFalse(model.paneShowsNoConversation)
         XCTAssertNil(model.paneLoadError)
         XCTAssertEqual(model.lastPaneRender, .load, "shown from the start")
@@ -570,8 +544,8 @@ final class ConversationPaneReloadModelTests: XCTestCase {
     private func reload(_ model: MainSurfaceModel, texts: [String], updatedAt: Int64? = 9_000,
                         status: AgentStatus) {
         model.agentsUpdated([agent(status)])
-        spy.paneIndexes.last?.completion(0)
-        spy.shows.last?.completion(ok(showJSON("s1", texts: texts, updatedAt: updatedAt)))
+        spy.paneIndexes.last?.finish(succeeded: true)
+        spy.shows.last?.completion(showOK(showJSON("s1", texts: texts, updatedAt: updatedAt)))
     }
 
     func testTheUpdateFollowsHowTheMessagesChanged() {
@@ -619,8 +593,8 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let model = makeModel()
         openWindow(model, agents: [agent(.idle)])
         model.rowClicked(.running(target: target))
-        spy.paneIndexes[0].completion(0)
-        spy.shows[0].completion(ok(showJSON("s1", texts: ["hello"], updatedAt: now - 120)))
+        spy.paneIndexes[0].finish(succeeded: true)
+        spy.shows[0].completion(showOK(showJSON("s1", texts: ["hello"], updatedAt: now - 120)))
         XCTAssertEqual(model.paneElapsedText, ElapsedTime.format(seconds: 120), "first load")
         reload(model, texts: ["hello", "hi"], updatedAt: now - 30, status: .working)
         XCTAssertEqual(model.paneElapsedText, ElapsedTime.format(seconds: 30), "reload")
@@ -630,7 +604,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let model = makeModel()
         openWindow(model, delivering: ["a"])
         model.rowClicked(.conversation(sessionID: "a"))
-        spy.shows[0].completion(ok(showJSON("a", texts: ["hello"], updatedAt: nil)))
+        spy.shows[0].completion(showOK(showJSON("a", texts: ["hello"], updatedAt: nil)))
         // `resultJSON` gives every conversation `updated_at` 1.
         XCTAssertEqual(model.paneElapsedText, ElapsedTime.format(seconds: now - 1))
     }

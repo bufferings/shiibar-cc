@@ -207,61 +207,44 @@ final class MainSurfaceTests: XCTestCase {
 
     // MARK: - Refresh outcome (§4.6 "search field" table)
 
-    /// Every row of the §4.6 table: search success or failure × reconcile
-    /// exit 0, exit 3 (TCC) and other failures.
+    /// Every row of the §4.6 table: search success or failure × a
+    /// reconcile that succeeded, hit the Automation (TCC) denial, or failed
+    /// (a failed gather, or no answer).
     func testRefreshOutcomeTable() {
-        struct Case {
-            let name: String
-            let searchSucceeded: Bool
-            let reconcileExitCode: Int32
-            let transient: MessageTransient?
-            let warning: Bool
-        }
-        let cases = [
-            Case(name: "search ok, reconcile ok", searchSucceeded: true, reconcileExitCode: 0,
-                 transient: .refreshDone, warning: false),
-            Case(name: "search ok, reconcile TCC", searchSucceeded: true, reconcileExitCode: 3,
-                 transient: nil, warning: true),
-            Case(name: "search ok, reconcile exit 1", searchSucceeded: true, reconcileExitCode: 1,
-                 transient: .refreshFailed, warning: false),
-            Case(name: "search ok, reconcile exit 2", searchSucceeded: true, reconcileExitCode: 2,
-                 transient: .refreshFailed, warning: false),
-            Case(name: "search ok, reconcile killed", searchSucceeded: true, reconcileExitCode: -1,
-                 transient: .refreshFailed, warning: false),
-            Case(name: "search failed, reconcile ok", searchSucceeded: false, reconcileExitCode: 0,
-                 transient: nil, warning: false),
-            Case(name: "search failed, reconcile TCC", searchSucceeded: false, reconcileExitCode: 3,
-                 transient: nil, warning: true),
-            Case(name: "search failed, reconcile exit 1", searchSucceeded: false, reconcileExitCode: 1,
-                 transient: nil, warning: false),
-        ]
-        for c in cases {
-            let outcome = RefreshOutcome.decide(searchSucceeded: c.searchSucceeded, reconcileExitCode: c.reconcileExitCode)
-            XCTAssertEqual(outcome, RefreshOutcome(transient: c.transient, raisesAutomationWarning: c.warning), c.name)
-        }
-    }
-
-    /// The reconcile request's outcome, read as the `shiibar-cc reconcile`
-    /// exit code (§4.4) that the table above takes.
-    func testReconcileRequestOutcomeMapsToTheReconcileExitCode() {
         func status(complete: Bool = true, denied: [String] = [], error: String? = nil) -> ReconcileStatus {
             ReconcileStatus(complete: complete, permissionDenied: denied, error: error, finishedAt: 1)
         }
         struct Case {
             let name: String
-            let outcome: ReconcileRequestOutcome
-            let exitCode: Int32
+            let searchSucceeded: Bool
+            let reconcile: ReconcileRequestOutcome
+            let transient: MessageTransient?
+            let warning: Bool
         }
         let cases = [
-            Case(name: "complete round", outcome: .answered(status()), exitCode: 0),
-            Case(name: "incomplete round", outcome: .answered(status(complete: false)), exitCode: 0),
-            Case(name: "denied terminal", outcome: .answered(status(complete: false, denied: ["apple-terminal"])),
-                 exitCode: 3),
-            Case(name: "failed gather", outcome: .answered(status(complete: false, error: "e")), exitCode: 1),
-            Case(name: "no answer", outcome: .failed, exitCode: 1),
+            Case(name: "search ok, complete round", searchSucceeded: true, reconcile: .answered(status()),
+                 transient: .refreshDone, warning: false),
+            Case(name: "search ok, incomplete round", searchSucceeded: true,
+                 reconcile: .answered(status(complete: false)), transient: .refreshDone, warning: false),
+            Case(name: "search ok, reconcile TCC", searchSucceeded: true,
+                 reconcile: .answered(status(complete: false, denied: ["apple-terminal"])),
+                 transient: nil, warning: true),
+            Case(name: "search ok, failed gather", searchSucceeded: true,
+                 reconcile: .answered(status(complete: false, error: "e")), transient: .refreshFailed, warning: false),
+            Case(name: "search ok, no answer", searchSucceeded: true, reconcile: .failed,
+                 transient: .refreshFailed, warning: false),
+            Case(name: "search failed, complete round", searchSucceeded: false, reconcile: .answered(status()),
+                 transient: nil, warning: false),
+            Case(name: "search failed, reconcile TCC", searchSucceeded: false,
+                 reconcile: .answered(status(complete: false, denied: ["iterm2"])), transient: nil, warning: true),
+            Case(name: "search failed, failed gather", searchSucceeded: false,
+                 reconcile: .answered(status(complete: false, error: "e")), transient: nil, warning: false),
+            Case(name: "search failed, no answer", searchSucceeded: false, reconcile: .failed,
+                 transient: nil, warning: false),
         ]
         for c in cases {
-            XCTAssertEqual(c.outcome.exitCode, c.exitCode, c.name)
+            let outcome = RefreshOutcome.decide(searchSucceeded: c.searchSucceeded, reconcile: c.reconcile)
+            XCTAssertEqual(outcome, RefreshOutcome(transient: c.transient, raisesAutomationWarning: c.warning), c.name)
         }
     }
 
@@ -285,23 +268,23 @@ final class MainSurfaceTests: XCTestCase {
         let jump = RowInvocation.jump(target: "iterm2:w0t0p0")
         let resume = RowInvocation.resume(sessionID: "s", cwd: "/Users/example/a")
         let branch = RowInvocation.branch(sessionID: "s", cwd: "/Users/example/a")
-        let cases: [(RowInvocation, Int32, RowInvocationOutcome, Bool)] = [
-            (jump, 0, .succeeded(refetchHistory: false), true),
-            (jump, 1, .failed(.jumpFailed), false),
-            (jump, 2, .targetNotFound, false),
-            (jump, 3, .permissionDenied, false),
-            (resume, 0, .succeeded(refetchHistory: true), true),
-            (resume, 1, .failed(.resumeFailed), false),
-            (resume, 2, .failed(.resumeFailed), false),
-            (resume, 3, .permissionDenied, false),
-            (branch, 0, .succeeded(refetchHistory: true), true),
-            (branch, 1, .failed(.branchFailed), false),
-            (branch, 3, .permissionDenied, false),
+        let cases: [(RowInvocation, RowVerbResult, RowInvocationOutcome, Bool)] = [
+            (jump, .succeeded, .succeeded(refetchHistory: false), true),
+            (jump, .failed, .failed(.jumpFailed), false),
+            (jump, .notFound, .targetNotFound, false),
+            (jump, .permissionDenied, .permissionDenied, false),
+            (resume, .succeeded, .succeeded(refetchHistory: true), true),
+            (resume, .failed, .failed(.resumeFailed), false),
+            (resume, .notFound, .failed(.resumeFailed), false),
+            (resume, .permissionDenied, .permissionDenied, false),
+            (branch, .succeeded, .succeeded(refetchHistory: true), true),
+            (branch, .failed, .failed(.branchFailed), false),
+            (branch, .permissionDenied, .permissionDenied, false),
         ]
-        for (invocation, code, outcome, closes) in cases {
-            let result = RowInvocationOutcome.classify(invocation, exitCode: code)
-            XCTAssertEqual(result, outcome, "\(invocation) exit \(code)")
-            XCTAssertEqual(result.closesPopover, closes, "\(invocation) exit \(code)")
+        for (invocation, verbResult, outcome, closes) in cases {
+            let result = RowInvocationOutcome.classify(invocation, result: verbResult)
+            XCTAssertEqual(result, outcome, "\(invocation) \(verbResult)")
+            XCTAssertEqual(result.closesPopover, closes, "\(invocation) \(verbResult)")
         }
     }
 }

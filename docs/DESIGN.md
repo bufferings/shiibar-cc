@@ -11,15 +11,16 @@ Claude Code のエージェント状態(working / waiting / idle と、未確認
 ターミナルを持たないセッション(制御端末を持つ祖先のプロセスが無いセッション。エディタの拡張機能、常駐プロセスが起動する実行など)は追跡しない(§4.1)。
 対話でない方法で起動したセッション(`claude -p`)は、追跡せず、会話の一覧にも表示しない(§4.1・§4.6・§8.67)。
 同じ一覧で過去の会話を検索して読み、再開・分岐できる(§4.6)。
-CLI(`shiibar-cc`)はアプリの**裏方**(focus / reconcile / resume / conversations / doctor)であり、
-利用者向けの表面はメニューバーと通知に集約する(`wait` / `watch` などのスクリプト利用も可能だが主役ではない)。
+状態、reconcile、ターミナルの操作(focus、Resume / Branch のウィンドウを開く操作)、会話の索引と検索、設定の検査(doctor)は、daemon(`shiibar-ccd`)が実行する。
+アプリは daemon に直接要求を送り、CLI を起動しない。CLI(`shiibar-cc`)は、利用者と AI のための daemon のクライアントである
+(`list` / `focus` / `conversations` / `doctor` / `wait` / `watch` など。§4.4)。利用者向けの表面はメニューバーと通知に集約する。
 hook の報告は、hook 専用の実行ファイル `shiibar-cc-hook` が daemon に送る(§4.1)。
 
 ### 設計原則
 
 1. **特化する**: Claude Code 専用。タブへのジャンプと、Resume / Branch のウィンドウを開く操作は、
    対応ターミナル(iTerm2 / Terminal.app / Ghostty。§8.47・§8.66)だけで実行する。speculative generality は書かない
-2. **意味の局所化**: 外部依存(ターミナルの ID 形式、AppleScript)を知るコードは `shiibar-cc-client` の
+2. **意味の局所化**: 外部依存(ターミナルの ID 形式、AppleScript)を知るコードは daemon(`crates/shiibar-ccd`)の
    ターミナルモジュール(iterm2 / apple_terminal / ghostty)に閉じ込める。抽象化レイヤーは作らないが、汚染も広げない
 3. **メニューバーは読み取り + focus のみ**: 破壊的・対話的な操作はすべて CLI に置く
 4. **表示クライアントは全部 subscriber**: daemon に対して対等。増減してもコアに手が入らない
@@ -42,13 +43,16 @@ launchd 常駐(§8.8)、PreToolUse 連携による waiting 解除の厳密化(§
 ## 2. アーキテクチャ
 
 ```
-shiibar-cc-hook ──(Unix socket, NDJSON)────► shiibar-ccd
-                                               │ 状態保持 + イベント配信
-                        ┌──────────────────────┼──────────────────────┐
-                        ▼                      ▼                      ▼
-                  メニューバーアプリ        shiibar-cc            (将来の subscriber)
-                  (SwiftUI, menu bar)   list/wait/watch/focus/…
+shiibar-cc-hook ──(Unix socket, NDJSON。hook の報告)──► shiibar-ccd
+                                                         │ 状態の保持、イベントの配信、reconcile、
+                                                         │ ターミナルの操作、会話の索引と検索、doctor
+                  ┌──────(要求と応答、subscribe)───────┼────────────────────────┐
+                  │                                      │                        │
+            メニューバーアプリ                       shiibar-cc              (将来の subscriber)
+            (SwiftUI, menu bar)                list/focus/conversations/…
 ```
+
+アプリと CLI は、どちらも daemon に要求を送るクライアントである。アプリは CLI を起動しない。
 
 - **target は prefix つきの不透明文字列**(`<prefix>:<セッション識別子>`)。対応ターミナルの 3 種類と、
   それ以外のセッションの 1 種類である:
@@ -70,10 +74,10 @@ shiibar-cc-hook ──(Unix socket, NDJSON)────► shiibar-ccd
   - **ジャンプできるかどうかは、prefix で決まる**: `iterm2:` / `apple-terminal:` / `ghostty:` はジャンプできる。
     `process:` と、クライアントが知らない prefix は、ジャンプできない(§4.2「プロトコル契約」)
   - **target を生成するのは daemon である**。生成する場所は 2 つで、`hook` の要求の値からの判定(環境変数と祖先 walk の結果 — §4.1)と、
-    daemon が実行する reconcile の gather(コードは shiibar-cc-client — §3.5)である。
+    daemon が実行する reconcile の gather(`gather` のモジュール — §3.5・§4.3)である。
     **生成した後のエントリの統合では、daemon は target を解釈しない**: `process:` を含めて、どの prefix も見分けず、
     target の文字列の一致と `pid` だけで判定する(§3.6「pid による統合」)。
-    target の意味を知るのは、shiibar-cc-client のターミナルモジュール(iterm2 / apple_terminal / ghostty)と、上記の 2 つの生成の場所である
+    target の意味を知るのは、daemon のターミナルモジュール(iterm2 / apple_terminal / ghostty)と、上記の 2 つの生成の場所である
     (`hook` の要求の環境変数による判定は `crates/shiibar-ccd/src/report.rs` にある — §4.1)。2 つの生成の場所は、`process:<pid>` の target の生成と、
     Ghostty の最小のバージョン(§9)とバージョンの解釈を、`shiibar-cc-proto` の `session` のモジュールで共有する(ghostty のターミナルモジュールも、同じものを使用する)。
     例外は、次のとおりである: アプリは、prefix でジャンプできるかどうかを判定する(§4.2「プロトコル契約」)。アプリは、Resume と Branch を開くターミナルが使用できるかどうかを、
@@ -168,7 +172,7 @@ SessionEnd の時点で制御端末を持たない — §7-12。`CLAUDE_CODE_ENT
 | Stop(background_tasks 残あり)                                                                | 登録:working  | working | working | working | 下ろす       |
 | Stop(background_tasks 空)                                                                    | 登録:idle     | idle    | idle    | idle    | **立てる**   |
 | SessionEnd                                                                                   | 無視          | 削除    | 削除    | 削除    | —            |
-| seen(focus 成功時に client が送る。アプリが送る時点は §4.5「未確認を下ろす操作」。§4.4)   | 無視          | —       | —       | —       | 下ろす       |
+| seen(focus の成功の時点で daemon が適用する。要求を送る時点は §4.5「未確認を下ろす操作」・§4.4) | 無視          | —       | —       | —       | 下ろす       |
 
 この表がそのままテーブル駆動テストの仕様である(status 列と flag 列は独立: seen は status を変えず flag だけ下ろす)。補足:
 
@@ -186,8 +190,8 @@ SessionEnd の時点で制御端末を持たない — §7-12。`CLAUDE_CODE_ENT
 
 ### 3.5 reconcile(claude agents ベース)
 
-gather と適用の両方を daemon が実行する(契機と実行の流れは §4.2「reconcile の実行」)。gather のコード(ターミナルモジュールと reconcile のモジュール)は
-`shiibar-cc-client` にあり、daemon が呼び出す(§4.3)。gather は `claude agents --json` を実行し、各セッションについて、次の手順で live 一覧
+gather と適用の両方を daemon が実行する(契機と実行の流れは §4.2「reconcile の実行」)。gather のコード(ターミナルモジュールと `gather` のモジュール)は
+daemon の crate にある(§4.3)。gather は `claude agents --json` を実行し、各セッションについて、次の手順で live 一覧
 (適用の入力)を作成する:
 
 1. **target を導出**: `pid → tty(`ps`)` を取り、**起動中の対応ターミナル**の走査結果と突き合わせる —
@@ -202,7 +206,7 @@ gather と適用の両方を daemon が実行する(契機と実行の流れは 
    実行中のセッションの Bash ツールが起動した `claude -p` のプロセスも、tty を持たない — §7-9)は、含めない。
    **対話でない方法で起動したセッションの pid も、含めない**: `claude agents` の一覧は、`claude -p` のプロセスも `kind` が `interactive` のセッションとして返す(§7-13)。
    pid ごとに、Claude Code の `~/.claude/sessions/<pid>.json` の `entrypoint` を読み取り、値が `sdk-cli` の pid を除外する(§8.67。
-   このファイルを読み取る処理は、gather と同じく `shiibar-cc-client` の reconcile のモジュールに配置し、gather には、pid から値を返す処理として渡す。
+   このファイルを読み取る処理は、gather と同じく daemon の `gather` のモジュールに配置し、gather には、pid から値を返す処理として渡す。
    テストでは、この処理を差し替える — §4.3)。
    ファイルが無い、読み取れない、JSON として解釈できない、`entrypoint` が無い、値が `sdk-cli` 以外の場合は、除外しない。
    どのセッションにも、`claude agents` の一覧の pid を付けて含める(live 一覧の `pid`。live 一覧の項目は §4.2「reconcile の実行」)。
@@ -501,7 +505,8 @@ Rust 製 daemon。tokio + Unix socket。
 // gather が失敗した回(§3.5)も、ok は true である(要求は処理した。結果は reconcile の内容で表す):
 // → {"ok":true,"reconcile":{"complete":false,"permission_denied":[],"error":"claude agents could not be run: …","finished_at":1751600420}}
 
-// エントリの手動削除・既読化(shiibar-cc remove / seen。seen は、focus の成功時、アプリで利用者が選択した行の選択が続いた時点、Mark all as read で送られる)
+// エントリの手動削除・既読化(shiibar-cc remove / seen。seen は、アプリで利用者が選択した行の選択が続いた時点と、Mark all as read で、アプリが送る — §4.5。
+// focus の成功の時点の既読化は、daemon が focus の要求の中で適用する。下記 focus)
 {"cmd":"remove","target":"…"}   // → {"ok":true}(未登録でも ok)
 {"cmd":"seen","target":"…"}     // → {"ok":true}(未登録でも ok)。unreviewed フラグを下ろす(status は変えない。§3.2)。
                                 //    last_seen も更新しない(last_seen は report / reconcile 由来。§3.6)
@@ -513,16 +518,75 @@ Rust 製 daemon。tokio + Unix socket。
 {"cmd":"info"}      // → {"ok":true,"version":"…","started_at":…,"last_report_at":…}
                     //    last_report_at は、daemon が最後に hook の要求を受け取った時刻(daemon が何もしなかった要求を含む。§4.1)。
                     //    受け取っていなければ項目を出力しない
+
+// ターミナルのタブへのジャンプ(アプリの Jump と通知のクリック — §4.5、shiibar-cc focus — §4.4)。daemon がターミナルモジュールの focus を実行し(§4.3)、
+// 成功した場合は、その target の seen(上記)を適用してから応答する
+{"cmd":"focus","target":"iterm2:D2DA6A1F-…"}
+// → {"ok":true,"focus":"focused","message":null}
+//    focus: "focused"(タブを前面にした)/ "not_found"(該当するセッションが無い。タブが閉じられた、ターミナルが起動していない、
+//    未知の prefix、空の target — §4.3「振り分けの規則」)/ "not_jumpable"(`process:` の target。osascript を実行しない — §2)/
+//    "permission_denied"(オートメーションの権限の拒否。TCC は、ok が true の結果として返す)。
+//    message は、not_jumpable と permission_denied の利用者向けの文言で、それ以外は null である:
+// → {"ok":true,"focus":"not_jumpable","message":"the session is running in a terminal Shiibar CC can't drive; there is no tab to jump to"}
+// → {"ok":true,"focus":"permission_denied","message":"osascript automation permission for the terminal is denied"}
+// ターミナルの実行のエラー(osascript を実行できない、出力を解釈できないなど):
+// → {"ok":false,"error":"…"}
+
+// 最前面の対応ターミナルの、前面のセッションの target(shiibar-cc focused — §4.4。照会の順は §4.3)
+{"cmd":"focused"}
+// → {"ok":true,"target":"iterm2:D2DA6A1F-…","permission_denied":false}
+// → {"ok":true,"target":null,"permission_denied":false}   // 対応ターミナルが最前面に無い
+// → {"ok":true,"target":null,"permission_denied":true}    // TCC(focus と同じく、ok が true の結果として返す)
+// 実行のエラー: {"ok":false,"error":"…"}
+
+// 過去の会話を、新しいターミナルのウィンドウで再開する(アプリの Resume と Branch — §4.6、shiibar-cc resume — §4.4)。
+// terminal は "iterm2" / "apple-terminal" / "ghostty"(Settings の Terminal の値。daemon は開くターミナルを自分で決めない)。
+// fork が true のときは、実行するコマンドに --fork-session を追加する(省略時は false)。
+// daemon は、osascript の前に、cwd が絶対パスで、存在するディレクトリであることを確認する(transcript はフォルダより長く残るため)
+{"cmd":"open_resume_window","cwd":"/Users/example/project","session_id":"…","terminal":"iterm2","fork":false}
+// → {"ok":true,"resume":"opened","message":null}
+// → {"ok":true,"resume":"permission_denied","message":"osascript automation permission for the terminal is denied"}
+// cwd のエラー、1.4.0 未満の Ghostty(§4.3 の ghostty モジュールの文言)、実行のエラー:
+// → {"ok":false,"error":"--cwd must be an absolute path, got 'relative/path'"}
+//    error の文言は、shiibar-cc resume の stderr の、`shiibar-cc resume: ` の後の部分である(§4.4)
+
+// 設定の検査(アプリの Setup Check — §4.5、shiibar-cc doctor — §4.4)。daemon が §4.4 の doctor の検査を実行する
+{"cmd":"doctor"}
+// → {"ok":true,"checks":[{"id":"daemon","status":"ok","summary":"daemon reachable at … (version …, started_at …)","hint":null},…]}
+//    各要素の形と検査の内容は §4.4 の doctor。status は "ok" / "info" / "warn" / "fail"
+
+// 会話の検索(§4.6)。daemon は索引の追いつきを実行してから検索する。query が空、または空白だけのときは、全件を新しい順に返す(browse)
+{"cmd":"conversations_search","query":"rust sqlite"}
+// → {"ok":true,"conversations":[{"session_id":"…","cwd":"…","title":"…","updated_at":…,"live":false,"last_prompt":"…"}]}
+//    各項目は §4.4 の search の JSON と同じ。0 件は空の配列
+// 有効な検索語が無いクエリ(error は次の固定の文言)と、索引を構築できない場合:
+// → {"ok":false,"error":"query too short (minimum 2 characters)"}
+
+// 1 つの会話の発言(§4.6)。追いつきを実行せず、索引だけを読む
+{"cmd":"conversations_show","session_id":"…"}
+// → {"ok":true,"conversation":{"session_id":"…","cwd":"…","title":"…","updated_at":…,"messages":[{"seq":0,"role":"user","text":"…"}]}}
+//    conversation は §4.4 の show の JSON と同じ。索引に無い session_id は {"ok":true,"conversation":null}
+// 索引を読めない場合: {"ok":false,"error":"…"}
+
+// 索引の追いつき(§4.6)。ストリームの応答で、行を 1 行ずつ送り、done または error の行の後に接続を閉じる。
+// 行の形と意味は §4.4 の index の JSON と同じ
+{"cmd":"conversations_index"}
+// → {"event":"start","total":4200,"full_build":true}
+//   {"event":"progress","done":340,"total":4200}
+//   …
+//   {"event":"done","indexed":4200,"removed":0}       // または {"event":"error","message":"…"}
 ```
 
 #### プロトコル契約
 
-- 接続は 1 リクエスト 1 レスポンス(`hook` はレスポンスなし、`subscribe` のみストリームとして接続維持)
+- 接続は 1 リクエスト 1 レスポンス(`hook` はレスポンスなし。`subscribe` はストリームとして接続を維持する。`conversations_index` はストリームで応答し、
+  `done` または `error` の行の後に接続を閉じる)
 - 不正な JSON・未知の `cmd` には `{"ok":false,"error":"…"}` を返して接続を閉じる
 - **処理順序**: daemon は接続の accept 順・受信順に直列で処理する。観測可能な順序は subscribe ストリームが定義する
   (テストは watch の出力列を assert すればよい。sleep 同期は不要)。
-  例外は、daemon の起動の直後の `subscribe` の snapshot と `list` の保留と、reconcile の gather である(下記「reconcile の実行」。
-  gather は直列の流れの外で実行し、その結果の適用は直列の流れで実行する)
+  例外は、daemon の起動の直後の `subscribe` の snapshot と `list` の保留と、時間のかかる処理である。
+  **時間のかかる処理(reconcile の gather、ターミナルの操作、索引の構築、検索、会話の取得、doctor の検査)は、別のスレッドで実行し、
+  状態の変更(gather の結果の適用、focus の成功の後の seen)だけを、直列の流れで適用する**(下記「reconcile の実行」「時間のかかる要求の実行」)
 - **前方互換**: クライアントは未知の `event` / `status` / フィールドを無視すること(バージョン番号は設けない)
 - **target の種類**: daemon は、`hook` の要求の値からの判定(§4.1)と reconcile の gather(§3.5)で target を生成する。生成した後のエントリの統合では、target を解釈せず、文字列の一致と `pid` だけで判定する(§2・§3.6「pid による統合」)。
   クライアントは、target の prefix で、そのセッションのタブへジャンプできるかどうかを判定する —
@@ -558,9 +622,22 @@ Rust 製 daemon。tokio + Unix socket。
   開発時および M4 以前のドッグフーディングは `shiibar-ccd --foreground` で手動起動する。
   daemon 不在中の hook の報告は失われる(許容。§8.8)
 
+#### 時間のかかる要求の実行
+
+- **対象**: `focus`、`focused`、`open_resume_window`、`doctor`、`conversations_search`、`conversations_show`、`conversations_index`、索引の温め(§4.6)
+- **要求ごとに別のスレッドで実行する**: 実行の間、`hook`、`seen`、`subscribe` などの状態の要求を待たせない。
+  状態を変更するのは、focus の成功の後の seen だけで、これは直列の流れで適用してから、focus の応答を返す(応答を受け取った時点で、未確認は下りている)
+- **失敗を、その要求のエラーにする**: 実行中の panic(transcript の解釈の失敗などを含む)は、そのスレッドで捕まえて、
+  要求のエラー(`{"ok":false,"error":"…"}`。`conversations_index` のストリームでは `error` の行)として返す。daemon のプロセスと状態の処理は止めない(§8.69)。
+  実行中の処理は状態の排他を持たないので、panic が状態を壊すことはない
+- **daemon が使用する外部の資源**: ターミナルの操作と doctor の TCC の検査は、daemon が `osascript` を実行する。daemon はアプリが `Process` で起動するので、
+  daemon が送る Apple Events の許可は、アプリの名前で扱われる(§7-14)。会話の索引は、daemon が transcript(`~/.claude/projects/`)と
+  `~/.claude/sessions/` を読み、状態ディレクトリの DB を開く(§4.6)
+- **ログ**: ターミナルの実行のエラー、doctor の失敗、検索・取得・索引の構築の失敗を error で記録する(有効な検索語が無いクエリは、利用者の入力なので info)
+
 #### reconcile の実行
 
-- **daemon が gather と適用の両方を実行する**(§3.5)。gather のコードは `shiibar-cc-client` にあり(§4.3)、daemon は、実際の `claude agents --json`、`ps`、
+- **daemon が gather と適用の両方を実行する**(§3.5)。gather のコードは daemon の `gather` のモジュールにあり(§4.3)、daemon は、実際の `claude agents --json`、`ps`、
   `osascript` を実行して呼び出す。daemon はアプリが `Process` で起動するので、daemon が送る Apple Events の許可は、アプリの名前で扱われる(§7-14)
 - **契機**: (1) daemon の起動時(下記)、(2) 定期(下記)、(3) `reconcile` の要求(アプリの Refresh — §4.6、`shiibar-cc reconcile` — §4.4)
 - **live 一覧**(gather の結果で、適用の入力。ワイヤには載らない): 回の全体に `complete`(試みた走査がすべて完全だったか。false なら prune を行わない — §3.5)を持ち、
@@ -587,19 +664,21 @@ Rust 製 daemon。tokio + Unix socket。
   state.json には保存しない(daemon の起動の直後は、完了した回が無い)
 - **ログ**: 回の開始(契機)と完了(`complete`、`permission_denied`)を info、gather の失敗(理由)を error で記録する
 
-### 4.3 shiibar-cc-proto / shiibar-cc-client(`crates/shiibar-cc-proto`, `crates/shiibar-cc-client`)
+### 4.3 shiibar-cc-proto / shiibar-cc-client / daemon のターミナルモジュール
 
-- `shiibar-cc-proto`: メッセージ型(serde)と NDJSON codec。daemon / ctl / `shiibar-cc-hook` で共有。
+- `shiibar-cc-proto`(`crates/shiibar-cc-proto`): メッセージ型(serde)と NDJSON codec。daemon / CLI / `shiibar-cc-hook` で共有。
   `session` のモジュールに、祖先 walk(`shiibar-cc-hook` が使用する)、`sdk-cli` の判定(§4.1・§3.5・§4.6)、`process:` の target の生成と
   Ghostty のバージョンの解釈(daemon の判定と、reconcile の gather と ghostty のターミナルモジュールが共有する)の純粋な関数も置く
   (メニューバーアプリは Swift なので共有しない。プロトコル = NDJSON 自体を安定境界とする)
-- `shiibar-cc-client`: socket 接続、list / subscribe / wait のクライアント実装と、
-  **ターミナルモジュール(iterm2 / apple_terminal / ghostty)**
-    (モジュール名は target の prefix と同名 — ハイフンは Rust の識別子制約でアンダースコアになる)と、reconcile の gather(`reconcile` モジュール)
+- `shiibar-cc-client`(`crates/shiibar-cc-client`): daemon の socket のクライアントだけを置く。socket の接続、要求と応答(ストリームの応答を含む)、
+  `subscribe` / `wait`、selector の解決、cwd のラベル。ターミナルと会話の知識は持たない
   - `wait` は subscribe 1 本で実装する(最初に snapshot が来るので、別途 list を叩く必要はない)
+- **daemon のターミナルモジュール**(`crates/shiibar-ccd` の iterm2 / apple_terminal / ghostty)と、その振り分けの入口(`terminal` のモジュール)
+  (モジュール名は target の prefix と同名 — ハイフンは Rust の識別子制約でアンダースコアになる)と、reconcile の gather(`gather` のモジュール)。
+  daemon が、ターミナルの操作の要求(`focus` / `focused` / `open_resume_window` — §4.2)、doctor の TCC の検査、reconcile の gather で呼び出す
   - **reconcile の gather**(§3.5 の 1・2): `claude agents --json` の解釈、`ps`、各ターミナルモジュールの `<ターミナル>_targets` を組み合わせて、
-    live 一覧(§4.2「reconcile の実行」)と、権限の拒否があったターミナルの prefix と、gather の失敗の理由を返す。**gather を呼び出すのは daemon である**
-    (shiibar-ccd はこのクレートに依存する。§4.2「reconcile の実行」)。`~/.claude/sessions/<pid>.json` の `entrypoint` を読み取る処理(§3.5 の 1)も、このモジュールに置く。
+    live 一覧(§4.2「reconcile の実行」)と、権限の拒否があったターミナルの prefix と、gather の失敗の理由を返す。
+    `~/.claude/sessions/<pid>.json` の `entrypoint` を読み取る処理(§3.5 の 1)も、このモジュールに置く。
     `claude agents` の実行、`ps` の実行、osascript の実行、`entrypoint` の読み取りは、それぞれ差し替え可能にする(テストは実物を実行しない)
   - **ターミナルモジュールの共通規則**: 各ターミナルの知識(ID 形式・AppleScript)はそのモジュールに
     のみ存在させる。target の prefix(§2)で同名のモジュールに振り分ける入口を 1 箇所だけ持ち、
@@ -607,11 +686,12 @@ Rust 製 daemon。tokio + Unix socket。
     (focus / focused / probe / <ターミナル>_targets / open_resume_window)までで、それ以上を固定しない。
     ターミナルの知識を含まない純関数(tty の正規化など)は、モジュールの間で共有してよい)。
     **振り分けの規則**: `iterm2:` → iterm2、`apple-terminal:` → apple_terminal、`ghostty:` → ghostty。
-    `process:` は、どのモジュールにも渡さず「該当なし」にする(ジャンプできない target — §2)。`:` を含まない target は
+    `process:` は、どのモジュールにも渡さず「該当なし」にする(ジャンプできない target — §2。`focus` の要求は、振り分けの前に `process:` を判定して
+    `not_jumpable` を返す — §4.2)。空の target は「該当なし」にする(osascript を実行しない)。`:` を含まない target は
     `iterm2:` とみなす(§2 の移行前の値・手打ち UUID の互換。アップグレード前に配信済みの
     通知が持つ旧 target もこれで飛べる)。prefix 部が `wNtNpN` 形式なら `:` 以降を UUID として
     iterm2 に渡す(`$ITERM_SESSION_ID` を手で貼る利用の互換)。それ以外の未知 prefix は「該当なし」
-    (exit 2 系統 — 黙って iterm2 に流さない)。
+    (focus の要求の `not_found` — 黙って iterm2 に流さない)。
     `focused` は、iterm2、apple_terminal、ghostty の順に照会し、最初に target を返したモジュールの結果を返す(最前面のアプリは 1 つなので、順序は結果に影響しない)。
     **テスト分離**: AppleScript ソースの生成と osascript 出力のパースは純関数として切り出し、
     osascript プロセス実行部だけを差し替え可能にする(全モジュール共通)。
@@ -692,7 +772,7 @@ Rust 製 daemon。tokio + Unix socket。
       比較の規則は §4.1 と同じである(最初の `-` または `+` より前の部分を、3 つの数値として解釈する)。1.4.0 未満のときは、
       `tty` を参照せず(`v1.3.1` の `terminal` には `tty` が無い — §7-8)、focus と focused は「該当なし」、`ghostty_targets` は空の結果を完全な走査として返す
       (その Ghostty のセッションは、hook でも reconcile でも `process:` になる — §4.1・§3.5)。`open_resume_window` は、専用のエラー
-      (`Ghostty 1.4.0 or later is required. Quit and reopen Ghostty after updating it.`)を返す(CLI は exit 1 — §4.4。
+      (`Ghostty 1.4.0 or later is required. Quit and reopen Ghostty after updating it.`)を返す(`open_resume_window` の要求のエラー — §4.2。CLI は exit 1 — §4.4。
       インストールされている Ghostty が 1.4.0 以上でも、起動中の Ghostty が古い場合に発生する)
       このバージョンの照会が、上記「共通規則」の、起動中であることを確認するスクリプトを兼ねる: アプリを名前(`application "Ghostty"`)で指定し、
       is-running の確認の中で `version` だけを取得する(Ghostty の固有の用語を含まない)。Ghostty がインストールされていない Mac でも、
@@ -732,28 +812,34 @@ Rust 製 daemon。tokio + Unix socket。
 shiibar-cc list [--json]      # 非 --json は「状態 / ラベル / 経過時間 / target」の整列テキスト
 shiibar-cc wait <selector> --status waiting|idle|working [--timeout SEC]
 shiibar-cc watch              # subscribe のイベントを行 JSON で標準出力へ
-shiibar-cc focus <selector>   # ジャンプ。成功時: daemon に seen を送る
-shiibar-cc focused            # 前面の対応ターミナル(iTerm2 / Terminal.app / Ghostty)の前面セッションの target を出力(なければ exit 2)
+shiibar-cc focus <selector>   # ジャンプ(daemon に focus の要求を送る。成功時は daemon が seen を適用する — §4.2)
+shiibar-cc focused            # 前面の対応ターミナル(iTerm2 / Terminal.app / Ghostty)の前面セッションの target を出力(なければ exit 2。focused の要求 — §4.2)
 shiibar-cc reconcile          # daemon に reconcile の要求を送り、daemon が実行した回の結果を待つ(gather は daemon が実行する。§3.5・§4.2「reconcile の実行」)
 shiibar-cc remove <selector>  # 幽霊エントリの手動削除(通常は reconcile が自動で消す)
-shiibar-cc seen <selector>    # unreviewed フラグを消す(daemon に seen を送る。アプリが、利用者が選択した行の選択が続いた時点と、Mark all as read で target ごとに呼ぶ。§4.5)
-shiibar-cc resume --cwd <dir> [--terminal iterm2|apple-terminal|ghostty] [--fork] <session-id>  # 新しいターミナルウィンドウを開き <dir> で claude --resume を実行(既定 iterm2。--fork は分岐。アプリの Resume / Branch が呼ぶ。§4.6)
-shiibar-cc conversations index [--json]           # 会話索引の更新(差分。初回は全構築。--json = 進捗の行 JSON。§4.6)
-shiibar-cc conversations search [<query>] [--json] # 会話の検索(追いつき込み。クエリ無しは全件 = browse。§4.6)
-shiibar-cc conversations show <session-id> [--json] # 会話全文の取得(§4.6)
-shiibar-cc doctor             # 診断(下記)
+shiibar-cc seen <selector>    # unreviewed フラグを消す(daemon に seen を送る)
+shiibar-cc resume --cwd <dir> [--terminal iterm2|apple-terminal|ghostty] [--fork] <session-id>  # 新しいターミナルウィンドウを開き <dir> で claude --resume を実行(既定 iterm2。--fork は分岐。open_resume_window の要求 — §4.2)
+shiibar-cc conversations index [--json]           # 会話索引の更新(差分。初回は全構築。--json = 進捗の行 JSON。conversations_index の要求 — §4.2・§4.6)
+shiibar-cc conversations search [<query>] [--json] # 会話の検索(追いつき込み。クエリ無しは全件 = browse。conversations_search の要求)
+shiibar-cc conversations show <session-id> [--json] # 会話全文の取得(conversations_show の要求)
+shiibar-cc doctor [--json]    # 診断(下記。doctor の要求)
 ```
+
+- **CLI は daemon のクライアントである**: どのサブコマンドも daemon に要求を送り、ターミナルの操作、会話の索引、doctor の検査を自分では実行しない
+  (`osascript`、`claude`、transcript、索引の DB に触れない)。アプリは CLI を起動しない(§4.5)。
+  **`focus` / `focused` / `resume` / `conversations` は、daemon に接続できない場合、exit 1 で、stderr に
+  `shiibar-cc: the daemon isn't running; open Shiibar CC first` を出す**(`doctor` の例外は下記)
 
 - **selector**: target の完全一致、または `.`(カレントディレクトリと cwd が一致するエージェント。
   UUID の手打ちを不要にする)。cwd 部分一致などの拡張は実運用のシグナル待ち(§8.10)。
   複数一致は exit 1(該当なしの 2 と区別。理由は stderr)
-- **focus の selector 解決**: 完全一致 target は destination そのものなので daemon を介さず、prefix で振り分けたターミナルモジュール(§4.3)へ直接渡す
-  (daemon が落ちていても・entry が stale で消えていてもタブが生きていれば飛べる。「該当なし」はターミナル走査の失敗=exit 2)。
-  **`process:` の target は、ジャンプできないので exit 2**(osascript を実行しない。stderr に、対応ターミナル以外で実行中のセッションである旨を出す —
-  `shiibar-cc focus: the session is running in a terminal Shiibar CC can't drive; there is no tab to jump to`。タブが見つからない場合の文言とは別である。
-  `.` で解決したエントリの target が `process:` の場合も同じ)。`seen` / `remove` / `wait` は、`process:` の target を、ほかの target と同じに扱う。
-  daemon の list を引くのは `.`(cwd 一致)を解決するときだけ。focus 成功後の `seen` 送信は
-  best-effort(失敗しても飛べた事実は覆さない)
+- **focus の selector 解決**: 完全一致 target は、そのまま focus の要求の target にする(エントリが stale で消えていても、タブが生きていれば飛べる)。
+  `.`(cwd 一致)は、`list` で解決してから focus の要求を送る。応答の変換: `focused` は exit 0 / `not_found` は exit 2
+  (stderr `shiibar-cc focus: no matching terminal session (tab may be closed)`)/ `not_jumpable` は exit 2(stderr は `shiibar-cc focus: ` に続けて応答の `message` —
+  `shiibar-cc focus: the session is running in a terminal Shiibar CC can't drive; there is no tab to jump to`。タブが見つからない場合の文言とは別である)/
+  `permission_denied` は exit 3 / `{"ok":false}` は exit 1(stderr は `shiibar-cc focus: ` に続けて `error`)。
+  `seen` / `remove` / `wait` は、`process:` の target を、ほかの target と同じに扱う。
+  成功時の seen は daemon が適用する(CLI は seen を送らない — §4.2)
+- **focused**: 応答の `target` を出力して exit 0。`target` が null は exit 2、`permission_denied` が true は exit 3、`{"ok":false}` は exit 1
 - **exit code(全サブコマンド共通)**: 0 成功 / 1 接続・内部エラー(daemon 不在含む。stderr に理由) /
   2 該当なし(wait では対象消滅。理由は stderr に出す) /
   3 osascript 権限(TCC)エラー / 124 wait タイムアウト。
@@ -763,22 +849,22 @@ shiibar-cc doctor             # 診断(下記)
   CLI は gather を実行しない(`claude agents`、`ps`、`osascript` を実行しない)
 - **wait の selector 解決**: 開始時に 1 回解決し、以降はその target を追う(未登録なら出現を待つ)。
   `--timeout` 省略時は無限に待つ
-- **resume は daemon に接続しない**(ターミナルモジュール直呼び。§4.3 の `open_resume_window`)。
+- **resume は `open_resume_window` の要求を送る**(§4.2)。
   引数は cwd と session_id の明示指定、`--terminal`(省略時 `iterm2`)、`--fork` である — 会話の知識
-  (transcript)は持たない(それは conversations モジュール。§4.6)。**どのターミナルで開くかも
+  (transcript)は使用しない。**どのターミナルで開くかも
   自分では判断しない**: focus と違って飛び先のタブが存在せず target からも導けないため、
-  呼び出し側 = アプリが、Settings の `Terminal` の値を渡す(§4.6)。
-  CLI を直接使うスクリプトには `--terminal` が明示手段になる。
+  CLI を使うスクリプトは `--terminal` で明示する(アプリの Resume / Branch は、Settings の `Terminal` の値を、同じ要求の `terminal` に入れる — §4.6)。
   **`--fork` を付けると、ターミナルで実行するコマンドに `--fork-session` を追加する**
   (`claude --resume <session-id> --fork-session`。その会話のコピーから新しい session ID の会話が始まり、
   元の会話は変更されない — 測定結果は §7-6)。違いはこのフラグだけで、ウィンドウの開き方・cwd の確認・
-  exit code は `--fork` なしと同じ。**cwd は絶対パス必須で、実行前に存在を確認する**(相対パス・
-  不存在は AppleScript に触る前に exit 1 — transcript はフォルダより長生きするため)。
-  exit code は 0 成功 / 1 内部エラー / 3 TCC(共通系統のうち 2 と 124 は使わない)。
+  exit code は `--fork` なしと同じ。**cwd は絶対パス必須で、daemon が実行前に存在を確認する**(相対パス・
+  不存在は AppleScript に触る前にエラー — transcript はフォルダより長生きするため)。
+  exit code は 0 成功(`opened`)/ 1 内部エラー(`{"ok":false}`。stderr は `shiibar-cc resume: ` に続けて `error`)/ 3 TCC(`permission_denied`)
+  (共通系統のうち 2 と 124 は使わない)。
   起動中の Ghostty が 1.4.0 未満のときの `--terminal ghostty` は、exit 1 である(stderr には、ほかのエラーと同じ `shiibar-cc resume: ` の接頭辞に続けて、§4.3 の ghostty モジュールの文言を出す)
-- **conversations 系も daemon に接続しない**(データ源は transcript と `~/.claude/sessions/` の
-  pid ファイル。§4.6)。exit code: `index` / `search` は 0 成功(検索 0 件も成功)/ 1 内部エラー
-  (索引構築不能・有効な検索語が無いクエリを含む — 黙って 0 件を返さない)。`show` は 0 / 1 / 2
+- **conversations は、daemon の `conversations_index` / `conversations_search` / `conversations_show` の要求を送る**(索引の処理は daemon が実行する — §4.6)。
+  `--json` の出力は、要求の応答と同じ内容である(下記)。exit code: `index` / `search` は 0 成功(検索 0 件も成功)/ 1 内部エラー
+  (索引構築不能・有効な検索語が無いクエリを含む — 黙って 0 件を返さない。有効な検索語が無いクエリの stderr は `query too short (minimum 2 characters)`)。`show` は 0 / 1 / 2
   (session-id が索引に無い。人の発話が 1 つも無い transcript と、対話でない方法で起動した会話の transcript の session-id を含む — §4.6「索引の内容」)。出力は既定が人間向けテキスト、`--json` で機械可読(doctor と同じ 2 面性)
 - **conversations の出力 JSON(スクリプトが依存してよい公開契約)**。命名は NDJSON プロトコルと同じ
   snake_case、時刻は epoch 秒、消費者は未知フィールドを無視する(§4.2 と同じ前方互換):
@@ -796,11 +882,11 @@ shiibar-cc doctor             # 診断(下記)
     カウンタは非単調**(構築者の交代 — §4.6 の中継)。消費者は常に最新の行を描く。
     `full_build` は、その構築が全構築(初回・スキーマ更新後・破損からの回復)のとき true、
     差分の更新のとき false である(中継された `start` も、構築者と同じ値を持つ)
-- **conversations の排他と進捗**: 機構(flock・meta 表への進捗記録・ロック待ち中の中継)は
+- **conversations の排他と進捗**: 機構(構築を 1 つに限る規則・待っている要求への進捗の中継)は
   §4.6「追いつき」「索引の更新」が正。CLI 契約として保証するのは「どの `index` を呼んでも
-  同じ形の進捗ストリームが得られ、呼び出し側は子プロセスの管理を持たなくてよい」こと
-- **doctor**: 以下を順に検査して人間向けに報告する —
-  socket 疎通(`info` の応答)/ daemon の version・last_report_at(daemon が最後に `hook` の要求を受け取った時刻。
+  同じ形の進捗ストリームが得られる」こと
+- **doctor**: daemon の `doctor` の要求(§4.2)で、daemon が以下を順に検査し、CLI が人間向けに報告する —
+  socket 疎通(daemon が応答できたことで成功とする)/ daemon の version・last_report_at(daemon が最後に `hook` の要求を受け取った時刻。
   daemon が何もしなかった要求 — `sdk-cli`、ターミナルを持たないセッション — でも更新する。§4.1・§4.2)/ hooks プラグインの有無
   (`~/.claude/settings.json` の `enabledPlugins` に `shiibar-cc@shiibar-cc` が有効値で入っているか。§4.1)/
   `shiibar-cc-hook` が PATH にあるか(検査の id は `hook_path`。無ければ fail — hook が実行するのは `shiibar-cc-hook` で、無い間は hook の報告が daemon に届かない)/
@@ -813,9 +899,15 @@ shiibar-cc doctor             # 診断(下記)
   OFF だと focus がウィンドウのある Space / ディスプレイに切り替われない。§7-1。
   未設定・`1`・読み取り失敗は ok 扱い — 既定が ON のため誤警告より見逃しを選ぶ)。
   「通知が来ない」「飛べない」の切り分けはまずこれを実行する。
-  **`--json`** で同じ検査結果を `{"checks":[{"id","status"("ok"|"warn"|"fail"),"summary","hint"}]}` として
-  出力する(アプリの Setup Check が読む。exit code の意味は人間向けと同じ。判定ロジックは CLI 側が正。
-  人間向け出力だけにある `[info]`(ターミナル未起動で TCC 未検査)は JSON では `ok` に畳む — 失敗ではないため)
+  **`--json`** で同じ検査結果を `{"checks":[{"id","status"("ok"|"info"|"warn"|"fail"),"summary","hint"}]}` として
+  出力する(各要素は `doctor` の要求の応答の `checks` の要素と同じ。exit code の意味は人間向けと同じ。判定ロジックは daemon 側が正)。
+  `info` は、検査する対象が無いので検査しなかった項目である(ターミナルが起動していないので TCC を検査しなかった場合。人間向けの `[info]`)。
+  **PATH の検査は、daemon のプロセスの PATH で行う**(アプリが daemon に渡す PATH — §4.5「daemon のライフサイクル管理」)。
+  この PATH は、Claude Code が hook を実行する PATH と同じとは限らない(`shiibar-cc-hook` が hook の PATH にだけある場合、またはその逆の場合に、
+  実際とは異なる結果になる)。
+  **daemon に接続できない場合**は、ほかの検査を実行できないので、socket 疎通の検査だけを fail として表示し(summary は
+  `daemon not reachable at <socket のパス>: <理由>`、hint は `the daemon isn't running; open Shiibar CC first`)、exit 1 で終了する。
+  exit code は、socket 疎通の検査が fail のときだけ 1 で、ほかの検査の結果では変わらない(daemon が応答した場合は 0)
 
 ### 4.5 メニューバーアプリ(`app/`)
 
@@ -906,7 +998,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   **閉じる契機**: アイコンのクリック / ポップオーバーの外のクリック / 他のアプリへの切り替え /
   Esc(Archive の一覧を表示している間を除く — 下記「キー操作」)/ ⌘W / `Open in window` / ⌄ メニューの About・Settings… / Jump・Resume・Branch の成功。
   Jump・Resume・Branch が失敗したときは閉じず、メッセージ行または警告行にエラーを表示する
-  (Jump の該当なし — exit 2 — のときも閉じないが、エラーは表示しない。下記「実行のボタン」)。
+  (Jump の該当なし — focus の応答の `not_found` / `not_jumpable` — のときも閉じないが、エラーは表示しない。下記「実行のボタン」)。
   **他のアプリへの切り替えでは、アプリが非アクティブになった通知
   (`NSApplication.didResignActiveNotification`)を受信した時点で、アプリがポップオーバーを閉じる**
   (ポップオーバーの中からメニューを開いた後は、OS がポップオーバーを自動で閉じないため。§8.58)。
@@ -1067,7 +1159,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   対応ターミナル以外で実行しているセッション(target が `process:` — §2)の行も、内容、状態記号、点、並びは同じである
   (違いは、下記「実行のボタン」の Jump だけである)
 - **未確認を下ろす操作**(§8.66): Running の行の未確認は、次の操作で下ろす。対応ターミナルのセッションと、それ以外のセッションで、同じ規則である。
-  アプリが下ろすときは、`shiibar-cc seen <target>` を実行する(Jump は、CLI が成功時に送る)
+  アプリが下ろすときは、daemon に `seen` の要求(§4.2)を送る(Jump の成功では、daemon が focus の要求の中で下ろす)
   - **利用者が選択した行の選択が、§9 の時間続いたとき**: 利用者の操作で Running の行を選択した時点から計測し、その行の選択が §9 の時間続いた時点で、
     行が未確認であれば下ろす。**選択の時点では下ろさない**(↑ / ↓ で通過しただけの行と、選択してすぐに別の行へ移動した行の点は、残る)。
     計測を開始する選択の操作は、行のクリック、↑ / ↓、選択なしの間の Enter による先頭の行の選択(検索欄と一覧のどちらでも — 下記「キー操作」)、
@@ -1094,8 +1186,8 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
     計測中に target が付け替わった場合は、計測を継続し、時間が経過した時点で、新しい target に `seen` を実行する
   - **すぐに下ろす操作**: **Jump の成功**(下記「実行のボタン」。通知のクリックの focus を含む)と、**`Mark all as read`**(下記「⌄ メニュー」)
   - **会話ペインの操作では下ろさない**: 会話ペイン(2 列の右の列、1 列の詳細ページ)の中のクリック、キーの入力、スクロールは、未確認を変更しない
-  - **`rekey` の後の再送**: アプリが実行した `seen` の subprocess の開始から終了までの間に、その target の `rekey`(下記「デスクトップ通知」)を
-    受信した場合に限り、subprocess の終了の後に、`to` のエントリが未確認であれば、`to` に `seen` を 1 回だけ再送する
+  - **`rekey` の後の再送**: アプリが送った `seen` の要求の送信から応答(または失敗)までの間に、その target の `rekey`(下記「デスクトップ通知」)を
+    受信した場合に限り、応答の後に、`to` のエントリが未確認であれば、`to` に `seen` を 1 回だけ再送する
     (古い target への `seen` は、何も変更しない — §4.2。この期間の外の `rekey` では、再送しない — 後から立った未確認を下ろさないため)。
     選択が続いた場合の `seen` と、`Mark all as read` の `seen` の、どちらにも適用する(`Mark all as read` は、対象の行ごとの `seen` を、並行して実行する)
 
@@ -1109,8 +1201,9 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   画面に表示する実行のボタンは常に 1 組である。行を選択していない間と、検索欄にフォーカスがある間は、
   ボタンを表示しない(§4.6「下部パネル」)。
   ポップオーバーは、実行が成功すると閉じる(上記「ポップオーバー」)。
-  - **Jump**: `shiibar-cc focus <target>` を subprocess 実行する(成功時に seen が送られ、未確認が消える)。
-    該当なし(exit 2)のときは、エラーを表示しない(ポップオーバーも閉じない) — Running の行は
+  - **Jump**: daemon に `focus` の要求(§4.2)を送る(成功時は daemon が seen を適用し、未確認が消える)。
+    失敗(`{"ok":false}`、daemon に接続できない)のときは、メッセージ行に `Jump failed` を表示する(ポップオーバーは閉じない)。
+    該当なし(応答の `not_found` / `not_jumpable`)のときは、エラーを表示しない(ポップオーバーも閉じない) — Running の行は
     subscribe でライブに再生成され、消えたタブの行は reconcile で一覧から除かれる
   - **Resume** / **Branch**: §4.6。Branch は Running の行でも History の行でも押せる
     (実行中の会話の分岐は、その時点までに記録された会話のコピーから始まる — §7-6)。
@@ -1355,7 +1448,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   **Mark all as read**(全セッションの unreviewed フラグを消す。未読が 1 つも無ければ disabled。
   消えるのは、未確認の点(アクセントカラー)だけである。waiting のオレンジは、そのセッションが waiting でなくなるまで残る(§3.1)。
   通知センターの配信済み通知は**変更しない**(§8.24 — 通知は利用者が自分で消す)。
-  実装は未読 target ごとに `shiibar-cc seen <target>` を呼ぶ)/ セパレーター / **Quit**。
+  実装は未読 target ごとに daemon に `seen` の要求を送る)/ セパレーター / **Quit**。
   UI 文言は英語。
   **メニューには、画面のほかの場所で提供していない操作だけを含める**(§8.54)。Refresh は、見出し行のボタンで提供するので、
   メニューに含めない(§8.62)。Archive の一覧は、普段は表示する必要が無く、Archive した会話は増え続けるので、
@@ -1475,7 +1568,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
     判定は、Settings ウィンドウを表示したとき、ポップオーバーまたはウィンドウを表示したとき、アプリがアクティブになったときに、再度実行する
     (ウィンドウを表示したままターミナルをインストールした場合にも、アプリに戻った時点で反映する)。
     インストールされている Ghostty が最小のバージョン以上で、起動中の Ghostty が古い場合(更新の後に再起動していない場合)は、この判定では検出しない。
-    Resume または Branch の実行が失敗し(CLI の exit 1 — §4.4)、メッセージ行にエラーを表示する(§4.6「メッセージ行」)。
+    Resume または Branch の実行が失敗し(`open_resume_window` の要求のエラー — §4.2)、メッセージ行にエラーを表示する(§4.6「メッセージ行」)。
     **最初の値**は、アプリの起動時に、値が保存されていない場合に 1 回だけ決めて保存する。次の順である: UserDefaults に `cc.shiibar.lastObservedTerminal` の値がある場合
     (保存形式の 1 回の移行 — §8.66。値が `iterm2` または `apple-terminal` の場合に、その値にする。このキーは、アプリの起動時に、
     この設定の値が保存済みかどうかに関係なく、削除する)
@@ -1553,9 +1646,12 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   - 値は UserDefaults に保存する。保存済みの値が整数でない場合と、範囲の外の場合は、
     四捨五入して範囲の中の値として扱う(保存済みの値は、次に変更するまで書き換えない)。
     保存済みの値が数値でない場合は、13 として扱う。
-- **Setup Check のタブ**(Settings ウィンドウの 2 つ目のタブ。§8.65): 導入の状態の確認。`shiibar-cc doctor --json`(§4.4)の
+- **Setup Check のタブ**(Settings ウィンドウの 2 つ目のタブ。§8.65): 導入の状態の確認。daemon の `doctor` の要求(§4.2・§4.4)の
   結果に、アプリでしか取得できない 2 項目(通知の許可の状態 / ログイン時の起動の登録の状態)を加えて表示する。
-  判定のロジックはアプリに複製しない(doctor が正)。開く経路は、Settings ウィンドウのタブだけである
+  判定のロジックはアプリに複製しない(doctor が正)。開く経路は、Settings ウィンドウのタブだけである。
+  検査の `status` の `info`(ターミナルが起動していないので TCC を検査しなかった項目)は、`ok` と同じ ✓ で表示する。
+  **daemon に接続できない場合**(要求が失敗した場合を含む)は、Doctor の枠に、socket の疎通の失敗の行だけを表示する
+  (✗、要約 `daemon not reachable at <socket のパス>: <理由>`、ヒント ``start it with `shiibar-ccd --foreground` ``)
   - **構成**: 見出し付きの枠が 2 つである。**Doctor** = doctor の結果の行、**App** = アプリの 2 項目の行。枠、見出し、行の余白、行の間の線は、
     General のタブと同じである(上記「見た目の規則」)
   - **行**: 左端に結果の記号(✓ / ⚠ / ✗。13pt の太字、幅 16pt の中央。色は、✓ が緑、⚠ が黄、✗ が赤で、確認の結果を示す色である — §3.1 の状態の色とは別である)、
@@ -1612,7 +1708,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
     いずれも無いフィールドは行ごと省く(フックが運んでこないもの — 質問文そのもの等 — は出さない。§7-3)
   - 遅延通知: 3 秒後にタイマー発火した時点で**最新状態を再確認**し、まだ unreviewed なら通知する
     (即応した場合だけ通知を出さない仕組み。スリープ跨ぎでも安全)。**対象が前面でも出す**(§8.16 —
-    前面かどうかの判定は行わず、`shiibar-cc focused` も呼ばない)
+    前面かどうかの判定は行わず、`focused` の要求も送らない)
   - 通知の掃除: focus・unreviewed が下りたときに該当 target の配信済み通知を `removeDeliveredNotifications` で消す。
     **そのエントリの以前の target で配信した通知も、同時に消す**(付け替えの対応 — 上記の `rekey` — で、その target に読み替えられる古い target の通知。
     付け替えの前に配信した通知が、確認の後に通知センターに残らないようにする)。
@@ -1621,7 +1717,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
     それ以外の reason は掃除してよい(§4.2)
   - **通知のクリック**(§8.66): 通知が持つ target を、付け替えの対応(上記の `rekey`)があれば新しい target に読み替えてから、
     その prefix で分岐する(§4.2「プロトコル契約」)。
-    **ジャンプできる target** は、`shiibar-cc focus <target>` を実行する(成功で未確認が下りる)。
+    **ジャンプできる target** は、daemon に `focus` の要求を送る(成功で未確認が下りる。`permission_denied` は下記「異常の可視化」の警告行)。
     **ジャンプできない target** は、次の順で、一覧のその Running の行を選択する(未確認は、この選択が §9 の時間続いた時点で下りる。その行が既に選択中の場合も、計測を最初から開始する — 上記「未確認を下ろす操作」):
     表示の形の画面(ポップオーバーまたはウィンドウ)を開く → Archive の一覧を表示している場合は、通常の一覧に戻す → Running の区画が閉じている場合は、開く →
     検索文字列がある場合は、消去する → 1 列の詳細ページで、ほかの会話を表示している場合は、一覧のページに戻る(その会話を表示している場合は、詳細ページのままにする)→
@@ -1644,11 +1740,12 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   (1) daemon の reconcile の状態(§4.2「reconcile の実行」)の `permission_denied` が空でない(snapshot と `reconcile_status` で受け取る。
   reconcile が権限で沈黙すると backstop ごと失われるため)。`permission_denied` が空の状態を受け取ったら、この原因は無くなる。
   snapshot の `reconcile` が無い場合と null の場合は、まだ完了した回が無いものとして扱い、この原因は無い。
-  (2) アプリが実行した focus、Resume、Branch の CLI が exit 3 を返した(一度表示したら、アプリの終了まで表示を続ける)。
+  (2) アプリが送った `focus`(Jump と通知のクリック)、`open_resume_window`(Resume と Branch)の要求の応答が `permission_denied` だった(§4.2。一度表示したら、アプリの終了まで表示を続ける)。
   **通知権限の denied 判定は、ポップオーバーまたはウィンドウを表示するたびに再評価する**(起動後に許可を変更しても
   アプリの再起動なしで警告行の表示/非表示に反映される)。
-  また、アプリが実行する subprocess の失敗(非ゼロ exit)は exit code と stderr を os_log に記録する
-  (黙って握りつぶさない — 本項の大原則)。
+  また、daemon への要求の失敗(接続できない、タイムアウト、`{"ok":false,"error":…}`、解釈できない応答)は、要求の種類と理由を os_log に記録する
+  (黙って握りつぶさない — 本項の大原則)。アプリは、どの要求も 1 つの部品で送り、タイムアウトと失敗の記録をその部品で行う
+  (ストリームの応答 — `conversations_index` — も、同じ部品が行ごとに渡す)。
 - **入力欄の横に表示される AutoFill のメニューを表示しない**(Edit メニューの AutoFill の項目は対象外である — 上記の Edit メニューの記述): 2 つの設定を使用する。アプリのバンドルの `Info.plist` に、`NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac` を true で入れる
   (`scripts/lib/bundle.sh` が生成する)。起動時に、UserDefaults の既定値として、`NSAutoFillHeuristicControllerEnabled` を false で登録する
   (`register(defaults:)` なので、利用者の設定のデータベースには保存しない)。macOS 26 以降は、文字を入力できるすべてのアプリで、Messages または Mail が検出した認証コードの
@@ -1661,6 +1758,10 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   (アプリのクラッシュ等で残った orphan daemon もここで回収される。daemon 側の二重起動防止は §4.2 の
   起動シーケンスが担う)。応答がなければ同梱の `shiibar-ccd` を spawn し、バックオフ再接続で繋ぐ。
   アプリ終了(Quit)時は `shutdown` を送って daemon も止める。
+  **spawn する daemon の PATH**: アプリが継承した PATH(Finder やログイン項目から起動したアプリは、launchd の最小の PATH
+  `/usr/bin:/bin:/usr/sbin:/sbin` を持つ)の後に、`~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` を加えた PATH を渡す。
+  daemon は reconcile の gather で `claude` を PATH で探し(`claude` のネイティブのインストール先は `~/.local/bin` である)、
+  doctor の PATH の検査もこの PATH で行う(§4.4)
   **バージョンが異なる daemon には、アタッチしない**: 応答があった daemon に `info` を送り、`version` が、アプリのバンドルのバージョン
   (`CFBundleShortVersionString`。末尾の `-dev` は除いて比較する。アプリと daemon は、同じワークスペースのバージョンでビルドする —
   §8.28)と異なるときは、その daemon に `shutdown` を送り、daemon が停止した後に、同梱の `shiibar-ccd` を spawn する
@@ -1714,8 +1815,9 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   追従できないので、固定の値にする —「未確認を知らせる見張り」の一言。状態記号の縦積みは持たない)。32px 以下は ✻ のみ(中央)の簡略版
   (点は小サイズで潰れるため付けない)。install スクリプトが生成スクリプトから `.icns` を
   作って同梱する(`CFBundleIconFile`)。ジオメトリの正は生成スクリプト(リポジトリ内)
-- **同梱**: `shiibar-ccd` / `shiibar-cc` / `shiibar-cc-hook` は .app の `Contents/Helpers/` に同梱し、それぞれ署名する。アプリは同梱バイナリを
-  絶対パスで呼ぶ(PATH 非依存)。install スクリプトが `~/.local/bin/` の `shiibar-cc` / `shiibar-ccd` / `shiibar-cc-hook` → 同梱バイナリへの
+- **同梱**: `shiibar-ccd` / `shiibar-cc` / `shiibar-cc-hook` は .app の `Contents/Helpers/` に同梱し、それぞれ署名する。アプリが起動するのは
+  同梱の `shiibar-ccd` だけで、絶対パスで起動する(PATH 非依存)。アプリは `shiibar-cc` を起動しない(操作はすべて daemon への要求である)。
+  `shiibar-cc` は、利用者と AI が使用するために同梱する。install スクリプトが `~/.local/bin/` の `shiibar-cc` / `shiibar-ccd` / `shiibar-cc-hook` → 同梱バイナリへの
   シンボリックリンクを張り(brew cask は、`binary` で同じリンクを Homebrew の `bin` に張る)、hooks(`shiibar-cc-hook`)や手動 CLI は
   PATH 経由で同じ実体を使う(**アプリを入れれば全部入る**)
 
@@ -1723,9 +1825,12 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
 
 会話の履歴をフォルダ横断で**一覧し**(browse)、**検索し**(search)、**全文を表示し**(read)、新しい
 ターミナルウィンドウで**再開**(Resume)または**分岐**(Branch)する機能。消費者は 2 つ —
-**アプリとスクリプト(CLI)** — で、どちらも同じ CLI コマンドを使用する。
+**アプリとスクリプト(CLI)** — で、どちらも daemon の同じ要求(§4.2)を使用する。
 ポップオーバーとウィンドウ(§4.5)では、Starred と Recent の区画と会話ペインがこの機能の表示である。
-**daemon・プロトコル・hooks・状態モデルには変更を加えない**(§8.34)。状態モデルとの接点は
+**索引、検索、会話の取得、Resume / Branch のウィンドウを開く操作は、daemon が実行する**(daemon への要求 — §4.2。§8.69)。
+会話の機能は、hooks と状態モデルに項目を追加しない(§8.34)。
+**検索、会話の取得、Resume / Branch は daemon を必要とする**: daemon に接続できない間は、検索は `Search failed`(下記「メッセージ行」)、
+会話ペインは取得に失敗した場合の表示(下記「会話ペインの表示」)、Resume / Branch は失敗した場合の表示(下記「Resume と Branch」)になる。状態モデルとの接点は
 2 つ — (1) Running の行(daemon の一覧)と session_id が一致する会話を Starred と Recent から除く
 (2) Resume / Branch のターミナル選択と Jump が、アプリが購読済みのエージェント一覧を参照する
 (下記「Resume と Branch」。§8.47)。
@@ -1733,27 +1838,28 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
 **会話ペイン**は、1 つの会話を表示する領域(ヘッダ・検索バー行(1 列だけ)・メッセージ面・下部パネル)の名前である。
 1 列では詳細ページ、2 列では右の列が会話ペインになる(§4.5「幅による切り替え」)。
 
-#### 索引と検索(CLI・Rust)
+#### 索引と検索(daemon)
 
-- **不変条件**: `conversations` の各コマンドは **transcript の現在に対して答える**。DB は
+- **不変条件**: 会話の各要求は **transcript の現在に対して答える**。DB は
   アクセス時に自己更新される内部キャッシュ(冪等・クラッシュ安全)であり、利用者が索引の状態を
   意識する必要はない(§8.34)
 - **データ源**: `~/.claude/projects/<cwd スラグ>/<session_id>.jsonl`(Claude Code の transcript。§7-6)。
   **非公開フォーマットへの読み取り専用の依存**であり、Claude Code の更新で一覧・閲覧が壊れ得る
-  (README に明記する)。**transcript と pid ファイルの知識、SQLite は `crates/shiibar-cc` 内の
+  (README に明記する)。**transcript と pid ファイルの知識、SQLite は daemon(`crates/shiibar-ccd`)の
   conversations モジュール一箇所に閉じ込める**(iTerm2 の知識を iterm2 モジュールに閉じるのと同じ
-  局所化 — 設計原則 2)。アプリは CLI を呼んで JSON を読むだけで、Swift に transcript パースも
-  SQLite も持たない(daemon に対する表示クライアントの姿 — 設計原則 4 — が索引に対しても成り立つ)
-- **CLI 動詞**(契約・JSON スキーマは §4.4): `conversations index` / `conversations search` /
-  `conversations show`。**外部との境界は各コマンドの出力 JSON だけ**で、DB スキーマは Rust の私有
-  (自由に変更できる。NDJSON プロトコルが daemon の安定境界であるのと同じ関係)
+  局所化 — 設計原則 2)。アプリと CLI は daemon への要求の JSON を読むだけで、transcript のパースも
+  SQLite も持たない。**会話の処理は、要求ごとに別のスレッドで実行し、その失敗(panic を含む)を要求のエラーとして返す**
+  (壊れやすい外部の形式の処理で、daemon のプロセスと状態の処理を止めない — §4.2「時間のかかる要求の実行」・§8.69)
+- **要求**(形は §4.2。CLI の動詞と JSON の契約は §4.4): `conversations_index` / `conversations_search` /
+  `conversations_show`(CLI の `conversations index` / `search` / `show`)。**外部との境界は要求の JSON だけ**で、DB スキーマは Rust の私有
+  (自由に変更できる)
 - **索引の内容**: **全会話**(実行中も含む)+ **live/past フラグ**。絞り込みは消費者の責任。
   **対話でない方法で起動した会話の transcript は、会話として扱わない**(§8.67): transcript の行のうち、`entrypoint` の項目を持つ行のすべてで、
-  値が `sdk-cli` であるファイルは、索引に会話として登録しない(`search` の結果に含まれず、`show` は exit 2 になる。人の発話が無い transcript と同じ扱いで、
+  値が `sdk-cli` であるファイルは、索引に会話として登録しない(`search` の結果に含まれず、`show` は索引に無い場合と同じ結果になる。人の発話が無い transcript と同じ扱いで、
   ファイルの `(パス, mtime, サイズ)` を記録して、追いつきで読み直さない)。`entrypoint` を持つ行が 1 つも無いファイルと、`sdk-cli` 以外の値を持つ行が
   1 つでもあるファイル(`claude -p` で開始した会話を、対話で再開した場合を含む)は、会話として扱う。
   **人の発話が 1 つも無い transcript は、会話として扱わない**(§8.64): 発話列(下記)に人の発話が無いファイルは、索引に会話として登録しない。
-  `search` の結果に含まれず、`show` は、索引に無い session-id と同じ結果(exit 2 — §4.4)を返す。
+  `search` の結果に含まれず、`show` は、索引に無い session-id と同じ結果(`conversation` が null — §4.2。CLI は exit 2 — §4.4)を返す。
   Claude Code を起動して、発話を送らずに終了したセッション(スラッシュコマンドだけを実行したセッション、起動時の指定の誤りで終了したセッションなど)が該当する。
   後から人の発話が追加されたファイルは、次の追いつき(下記)で、会話として登録する。
   会話ごとに: タイトル(**最後の `custom-title` → 無ければ最後の `ai-title` → 無ければ最初の
@@ -1776,20 +1882,21 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   レジストリがファイル名 = pid であるため自己解決する(新しい claude が同名ファイルを上書きし、
   中身は常に現住者のもの)。`claude agents` は使わない(§8.34)
 - **追いつき**(`index` と `search` の前段。冪等。`show` は追いつかない — DB を読むだけで、
-  一覧に出た会話は索引済みなので常に読める): **DB パスから導出したロックファイル
-  (`<DB パス>.lock`)への `flock` で全体を排他**(プロセスが死ねば OS が解放 — 立ちっぱなしが
-  起きない。DB パスの注入 — テスト分離 — に自動で追従する)→ (1) `~/.claude/projects` を stat 掃引し、`(パス, mtime, サイズ)` が変わった
+  一覧に出た会話は索引済みなので常に読める): **daemon は、索引の構築を同時に 1 つだけ実行する**。
+  追いつきは、**DB パスから導出したロックファイル(`<DB パス>.lock`)への `flock` で全体を排他**する
+  (DB を開くのは daemon だけだが、追いつきは要求ごと・温めごとに別のスレッドで実行するので、その間の排他に使う。
+  flock はファイルの開き方ごとに排他するので、同じプロセスのスレッドの間でも排他できる。ロックは、ファイルを閉じた時点 — panic の巻き戻しと、プロセスの終了を含む — で解放されるので、
+  立ちっぱなしが起きない。DB パスの注入 — テスト分離 — に自動で追従する)→ (1) `~/.claude/projects` を stat 掃引し、`(パス, mtime, サイズ)` が変わった
   ファイルだけ**全体を読み直してアクティブ経路を計算し直し、その会話の行を丸ごと入れ替える**
   (ファイル内の追記差分管理はしない — 全読み直しでも平均数 ms・最大 0.1 秒 <§7-6 の実測> で、
   rewind を機構なしで吸収できる)。読み直した結果、人の発話が 1 つも無いファイルと、対話でない方法で起動した会話のファイル(上記「索引の内容」)は、会話として登録せず(登録済みの会話は索引から消す)、
   そのファイルの `(パス, mtime, サイズ)` だけを記録する(変化するまで読み直さない。変化したときは、ほかのファイルと同じく読み直して、
   人の発話があれば会話として登録する)。消えたファイルは索引からも消す (2) pid ファイルから live/past
   フラグを更新する。**search はこのロックを待って必ず追いつく** — 全構築(初回・スキーマ更新後・
-  破損後)に当たった場合も完了まで待つ(stderr に "Building index…" の一言)。構築中の部分結果は
-  返さない
+  破損後)に当たった場合も完了まで待つ。構築中の部分結果は返さない
 - **SQLite の規律**: WAL モード / 書き込みトランザクションは `BEGIN IMMEDIATE` / **コミットは
   会話単位**(中断・クラッシュで作業が失われず、次回は続きから)/ ロック待ち時間は明示設定 /
-  全再構築は**ファイル削除ではなく同一接続内のテーブル作り直し**(並行プロセスとの削除レースを
+  全再構築は**ファイル削除ではなく同一接続内のテーブル作り直し**(並行する読み取りの接続との削除レースを
   作らない)。スキーマ版は meta 表に持ち、不一致・破損検知(open / クエリ失敗)で自動的に全再構築。
   手動の再インデックス動詞・UI は持たない(逃げ道は DB ファイルの削除。DEVELOPMENT.md)
 - **DB**: SQLite 1 ファイル `conversations-index.db` を**状態ディレクトリ**(§2。
@@ -1797,29 +1904,32 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   **0600 を明示**(transcript 本体の保護 — dir 0700 / file 0600、実測 — より緩くしない)。
   FTS5 + **trigram トークナイザ**(辞書レスで言語非依存の部分一致。§8.34)。リンク先は macOS 同梱の
   libsqlite3(FTS5 実測確認済み。§7-6。バンドルしない — §10)
-- **検索**(`conversations search <query>`): 追いつき後に検索。クエリは**前後の空白(半角・全角)を
+- **検索**(`conversations_search`): 追いつき後に検索。クエリは**前後の空白(半角・全角)を
   trim** し、**空白で語に分割して AND** — すべての語が、その会話のタイトル・cwd・本文の合算の
   どこかに現れる会話がヒットする(フレーズ検索 = 空白を含む連続文字列の検索は持たない)。
   各語は大文字小文字無視の単純部分一致。**クエリと索引する本文は NFC に正規化してから照合する**
   (正準等価の同一視 — 分解形(NFD)の濁点・半濁点はバイト列が違うだけの同じ文字。§8.38(12))。
   アクセントや濁点を**取り除く**同一視はしない(§7-6)。**語は 2 文字から** —
-  1 文字の語は無視し、有効な語が 1 つも無ければ exit 1(§4.4。黙って 0 件を返さない)。
+  1 文字の語は無視し、有効な語が 1 つも無ければエラー(`query too short (minimum 2 characters)` — §4.2。CLI は exit 1 — §4.4。黙って 0 件を返さない)。
   語数の上限は設けない。実行は**語ごとに独立のクエリ**で会話の集合を取り、
   **コードで積集合**する(語の長さによる経路の場合分けを作らない。クエリは直列で足りる — 実測は §7-6): **2 文字の語 = LIKE**
   (`%` `_` はエスケープ。唯一の LIKE 経路。大文字小文字の畳みは ASCII のみ — SQLite の LIKE の仕様。
   実測 10ms/3.5M 文字 — §7-6)/ **3 文字以上の語 = FTS の MATCH**(語をフレーズ文字列として引用し、
   内部の `"` は二重化 — FTS5 のクエリ言語を注入させない)。
   返すのは会話ごとに 1 件・6 フィールド(§4.4)。並びは常に新しい順。クエリ無し(trim 後空)は全件(browse)
-- **全文の取得**(`conversations show <session-id>`): その会話の発話列全体を返す(切り詰めは
+- **全文の取得**(`conversations_show`): その会話の発話列全体を返す(切り詰めは
   表示側の責任 — DB は全文を持つ)
-- **索引の更新**(`conversations index`): 追いつきだけを実行する動詞(+ `--json` で進捗ストリーム —
-  §4.4)。構築の進捗は meta 表にコミットごとに記録し、**ロック待ちになった `index` は待っている間
-  その進捗を読んで自分のストリームとして中継する**(呼び出し側は子プロセスの管理を持たなくてよい)。
-  処理は新しい順
+- **索引の更新**(`conversations_index`): 追いつきだけを実行する要求(応答は進捗のストリーム —
+  §4.2・§4.4)。構築の進捗は meta 表にコミットごとに記録し、**構築の実行中に来た `conversations_index` は、その構築を待ち、
+  待っている間その進捗を読んで自分のストリームとして中継する**(どの要求の呼び出し側も、同じ形の進捗を受け取る)。
+  追いつきが必要な `conversations_search` も、実行中の構築を待つ。処理は新しい順
+- **索引の温め**: daemon が、起動の後と、前の回の完了から約 10 分ごと(§9)に、差分の更新(追いつき)を実行する。
+  検索のたびの追いつきを小さく保つためである。失敗は静か(daemon のログだけ)。FSEvents は使わない
+  (表示の鮮度は利用者の操作で決まる — 下記)
 
 #### History(Starred と Recent の区画)と会話ペイン(アプリ)
 
-- **Recent の区画**(§4.5 の一覧の、History の見出しの下の 2 つ目): `conversations search` の結果から、**Running の行と
+- **Recent の区画**(§4.5 の一覧の、History の見出しの下の 2 つ目): `conversations_search` の結果から、**Running の行と
   session_id が一致する会話と、スター付きの会話(下記「Starred の区画」)と、Archive した会話(下記「Archive」)を除いたもの**を表示する
   (同じ会話を複数の区画に表示しない。
   除外は表示のたびに適用するので、Running に行が現れた時点で、対応する History の行は消える)。
@@ -1852,7 +1962,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
     クエリが空の結果を表示している間は `No conversations`、有効なクエリの結果を表示している間は `No matching conversations`。
     索引の全構築中(下記「ポップオーバーまたはウィンドウを開いたとき」)と、起動後に最初の search の結果を
     受け取るまでの間は、この 1 行を表示しない
-- **Starred の区画**(§4.5 の一覧の、History の見出しの下の 1 つ目。§8.60): `conversations search` の結果のうち、スター付きの会話を表示する
+- **Starred の区画**(§4.5 の一覧の、History の見出しの下の 1 つ目。§8.60): `conversations_search` の結果のうち、スター付きの会話を表示する
   (Running の行と session_id が一致する会話を除く。Archive した会話は、スターを持たない — 下記「Archive」)。
   **並びは、利用者が決めた順序である**(下記「スター」の順序付きの一覧の順。検索中も同じ)。
   表示する行の数に上限は無い(§9 の上限は、Recent だけに適用する)。
@@ -1867,7 +1977,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   スターを解除した会話は、Recent の新しい順の位置に表示する(上限を超える位置の会話は、表示しない)。
   スターは、行のドラッグでも変更できる(§4.5「行のドラッグ」)。
   **スターはアプリの表示設定**であり、**session_id の順序付きの一覧**を UserDefaults に保存する
-  (一覧の順が Starred の並びである)。CLI・索引・
+  (一覧の順が Starred の並びである)。daemon・索引・
   Claude Code 側には書き込まない(索引 DB は自動で再構築されるキャッシュなので保存先にしない)。
   **スター付きの会話が Running にある間は、Running にだけ表示する**(星は表示しない。Running の行の記号は、状態記号だけである)。
   スターと、順序付きの一覧の中の位置は保持し、会話が終了すると、Starred の、一覧の順の位置に表示する。
@@ -1909,7 +2019,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
     終了した後は Recent に表示する
   - **保存**: Archive は、スターと同じく、アプリの表示設定である。**Archive した会話の session_id の、順序付きの一覧**を
     UserDefaults に保存する(一覧の順は、Archive した時刻の新しい順である。新しく Archive した会話を、先頭に追加する)。
-    ポップオーバーとウィンドウで共通で、アプリを再起動しても保持する。CLI・索引・Claude Code 側には書き込まない。
+    ポップオーバーとウィンドウで共通で、アプリを再起動しても保持する。daemon・索引・Claude Code 側には書き込まない。
     保存済みの値が想定の形でない場合は、Archive した会話が無いものとして扱う。同じ session_id が複数ある場合は、最初の 1 つだけを使用する。
     Branch で作成した会話は、Archive を引き継がない(別の session_id になる)。
     **Archive は会話の削除を防がない**: クエリが空の一覧を取得した時点で、一覧に無い session_id を、Archive の一覧から破棄する(スターと同じ規則)
@@ -1919,7 +2029,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   - **表示する内容**: Running、Starred、Recent の区画と、その見出しを表示しない。一覧の先頭に、**帯の見出し `‹ Archived`** を表示し
     (帯の形は §4.5「一覧は 3 つの区画」の帯と同じ。左から、左向きの山形 `‹`、名前 `Archived`、行数。右端の山形は無い)、
     その下に、Archive した会話の行を、1 つの枠の中に、**Archive した時刻の新しい順**に表示する(保存している一覧の順)。
-    表示するのは、`conversations search` の結果にある会話だけである。表示する行は、この並びの先頭から §9 の上限(Recent と同じ値)までで、
+    表示するのは、`conversations_search` の結果にある会話だけである。表示する行は、この並びの先頭から §9 の上限(Recent と同じ値)までで、
     上限を超えた会話があるときは、行の枠の下の `N more` の行と、見出しの `first 100` の形式を、Recent と同じ規則で表示する(上記「Recent の区画」)。
     最初の search の結果を受け取る前(アプリの起動の直後、索引の全構築中)は、帯の見出しに行数を表示せず、帯の下には何も表示しない。
     結果を受け取った時点で、行数と行を表示する
@@ -1965,9 +2075,9 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   ツールチップは `Clear`、
   アクセシビリティの名前は `Clear search` である。ボタンは、キーのフォーカスを受け取らない。
   検索欄が無効の間(全構築中)は、ボタンを表示しない。
-  インクリメンタル。デバウンス(§9)後に `conversations search --json` を
-  subprocess 実行し、進行中の実行はキャンセルして新しいクエリを投げる。
-  クエリは送信前に NFC へ正規化する(CLI 側でも正規化する — 二重の防御。§8.38(12))。
+  インクリメンタル。デバウンス(§9)後に daemon に `conversations_search` の要求を送る。
+  新しいクエリを送るときは、進行中の要求の接続を閉じ、その結果を反映しない(daemon は、その検索を最後まで実行する。追いつきの結果は索引に残る)。
+  クエリは送信前に NFC へ正規化する(daemon 側でも正規化する — 二重の防御。§8.38(12))。
   **日本語入力(IME)の扱い**: 変換が未確定(marked text)の間は検索を発行せず、
   **確定した時点で必ず発行する**(ひらがなの中間状態で無駄な検索が走らない。§8.38(12))。
   **⌘F は検索欄にフォーカスを移す**(文書内検索の標準ショートカットの受け皿 —
@@ -2009,14 +2119,14 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   **表示中の会話が結果に残っている間、search の結果の更新そのものは、会話ペインの表示を変更しない**(下記「表示の状態規則」。
   会話ペインの内容を更新する契機は、下記「会話ペインの再読み込み」が定める)
 - **会話ペインの表示**: 会話ペインが表示する会話が決まると(1 列で詳細ページを開いたとき、
-  2 列で行を選択したとき、1 列の詳細ページで ⌥↑ / ⌥↓ またはヘッダの前後のボタンで会話を切り替えたとき)、`conversations show` で
+  2 列で行を選択したとき、1 列の詳細ページで ⌥↑ / ⌥↓ またはヘッダの前後のボタンで会話を切り替えたとき)、`conversations_show` の要求で
   **全文を 1 回で取得**し、古い順に表示する(下端 = 最新)。スクロールは自由。
-  Running の行の会話では、先に `conversations index` を実行し、その終了の後に(exit code に関係なく)show を実行する
+  Running の行の会話では、先に `conversations_index` の要求を送り、その終了の後に(結果に関係なく)show を実行する
   (show は追いつかないので、先に索引を最新にする。この index の扱いは、下記「会話ペインの再読み込み」の契機 1 の index と同じである)。
   History の行と、Archive の一覧の行の会話では、show だけを実行する。
   `session_id` が空の行では、show を実行しない(§4.5「行のクリック」)。
-  show が exit 2(索引に無い — 直前に消えた等)または exit 1 のときは、メッセージ面に
-  1 行のエラーを表示する(一覧は維持)。**Running の行の会話で show が exit 2 のとき**は、エラーではなく、
+  show の応答の `conversation` が null(索引に無い — 直前に消えた等)のとき、または show が失敗したとき(`{"ok":false}`、daemon に接続できない、応答を解釈できない)は、メッセージ面に
+  1 行のエラーを表示する(一覧は維持)。**Running の行の会話で `conversation` が null のとき**は、エラーではなく、
   メッセージ面の中央に `No conversation to show` の 1 行を表示する(発話をまだ送っていないセッションは、索引に無い — 上記「索引の内容」。
   `session_id` が空の行と同じ表示である)。この表示は、その行を選択し直したときと、下記「会話ペインの再読み込み」の契機で、
   show を再度実行して更新する(その時点の transcript に人の発話があれば、会話を表示する)。
@@ -2057,7 +2167,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   (誤爆より取りこぼしを選ぶ。§8.38)
 - **ヒットナビゲーション**: show 取得後、アプリが**描画後のテキスト**(Markdown 記号を消費した後の、
   画面に見えている文字列)から**各語の全出現**を計算し(大文字小文字無視の部分一致 —
-  会話の絞り込みは CLI が生テキストで行い、文書内の位置決めは表示テキストで行う。
+  会話の絞り込みは daemon が生テキストで行い、文書内の位置決めは表示テキストで行う。
   記号にだけヒットした会話は一覧に出るが本文ヒット 0 件になり得る — それは正しい表示)、
   **本文に 1 件以上あるときだけ**、カウンタと ‹ › を表示して(1 列では会話の上部の検索バー行、2 列では見出し行 — 下記)、
   全語を同色でハイライト(現在位置のみ濃く)、初期位置は**どれかの語の最新の出現**。0 件なら表示せず下端から。
@@ -2099,10 +2209,10 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
     ウィンドウが key になったとき(表示していない間の変化を反映する)
   - **契機 3(Refresh)**: Refresh を実行したとき(見出し行のボタン / ⌘R)。表示している会話が、History の行、
     Archive の一覧の行の会話でも、再読み込みする
-  - **手順(契機 1)**: `conversations index`(追いつきだけを実行する — 上記「索引の更新」)を実行し、その終了の後に
-    `conversations show` を実行する(show は追いつかないので、先に索引を最新にする。search は再実行しないので、一覧は変化しない)。
-    index の exit code に関係なく、show を実行する。この index は、ポップオーバーまたはウィンドウを開いたときの index
-    (下記「ポップオーバーまたはウィンドウを開いたとき」)とは別のプロセスとして実行し、互いに中止しない。
+  - **手順(契機 1)**: `conversations_index` の要求(追いつきだけを実行する — 上記「索引の更新」)を送り、その終了の後に
+    `conversations_show` の要求を送る(show は追いつかないので、先に索引を最新にする。search は再実行しないので、一覧は変化しない)。
+    index の結果に関係なく、show を実行する。この index は、ポップオーバーまたはウィンドウを開いたときの index
+    (下記「ポップオーバーまたはウィンドウを開いたとき」)とは別の要求として送り、互いに中止しない。
     この index の進捗、全構築の状態、エラー終了は、表示せず、一覧の状態(History の表示、検索欄、メッセージ行)を変更しない
   - **手順(契機 2 と契機 3)**: その契機で実行する search(上記「History を再取得する契機」)が追いつきを含むので、
     search の結果を受け取った後に、show だけを実行する。契機の後に最初に受け取った search の結果(成功または失敗)を、
@@ -2121,7 +2231,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
     表示中の発言がすべて同じで、末尾に発言が追加されているときは、追加された発言だけを末尾に追加する
     (表示中の発言の選択範囲、展開の状態、コピーの反応を維持する)。
     表示中の発言が変化しているとき(発言の数が減った場合を含む)は、全体を描画し直す(選択範囲と展開の状態は破棄する)。
-    show が失敗したとき(exit 1、exit 2、出力を解釈できない)は、表示中の内容(会話、`No conversation to show`、エラーの 1 行)を維持し、
+    show が失敗したとき(`{"ok":false}`、`conversation` が null、daemon に接続できない、応答を解釈できない)は、表示中の内容(会話、`No conversation to show`、エラーの 1 行)を維持し、
     エラーを新しく表示しない
   - **スクロール**: 表示を更新する直前に、終端マーカー(下記「下端(最新)の手がかり」)の一部が表示範囲にあったときは、
     更新の後に、下端までスクロールする(末尾を読んでいる間は、新しい末尾を表示する)。それ以外のときは、スクロール位置を変更しない
@@ -2177,7 +2287,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   リンクを復元する。原文の文字列一致ではなく「選択した部分の Markdown 表現」)
 - **発言ごとのコピー**(§8.49): 各発言のラベルの行の右端に、コピーのアイコンボタン(ツールチップ `Copy`)を
   常に表示する。
-  押すと**その発言の全文**(`conversations show` の `text` そのまま —
+  押すと**その発言の全文**(`conversations_show` の `text` そのまま —
   Claude の発言は Markdown の原文。畳まれている発言も全文)をプレーンテキストでコピーする。
   選択範囲には影響しない。押した後は、一定時間(§9)、アイコンをチェックマークに替え、同時に、アイコンの左に
   小さい表示 **`Copied`** を表示する(アイコンの形の変化だけでは、コピーが実行されたことに気付きにくいため。§8.65)。
@@ -2220,14 +2330,16 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   **Resume と Jump は同幅**(長い方のラベルに揃えて固定 — 行を移ってボタンが替わっても
   端の位置とクリックターゲットが移動しない)。cwd の無い会話では Resume と Branch を disabled にする。
   **ボタン状態を導出するのは、行の選択時・History の再取得時・Running の行の増減時**である
-- **Resume と Branch**: `shiibar-cc resume --cwd <cwd> --terminal <t> <session_id>` を subprocess
-  実行する(アプリの操作は CLI 経由の原則 — §8.24)。**Branch は同じコマンドに `--fork` を付ける**(§4.4)。
+- **Resume と Branch**: daemon に `open_resume_window` の要求(§4.2)を、会話の `cwd`、`session_id`、下記の `terminal` で送る。
+  **Branch は同じ要求の `fork` を true にする**。
+  応答が `opened` のときが成功である。`permission_denied` のときは、TCC の警告行を表示する(§4.5「異常の可視化」)。
+  それ以外(`{"ok":false}`、daemon に接続できない)のときは、メッセージ行に `Resume failed` / `Branch failed` を表示する(下記「メッセージ行」)。
   成功すると、ポップオーバーは閉じ、ウィンドウは閉じない(§4.5)。成功直後に search を再実行する。開始された会話は
   SessionStart の hook で通常どおり Running に現れる(Resume した会話は、その時点で History から
   除かれる。Branch で作成された会話は新しい session ID を持つ)。
   **Branch は実行中の会話にも実行できる**(その時点までに記録された会話のコピーから始まり、
   元の会話には影響しない — §7-6)。
-  **どのターミナルで開くかは、Settings の `Terminal` の値で決める**(§4.5「Settings ウィンドウ」。§8.66): 値を `--terminal` に渡す
+  **どのターミナルで開くかは、Settings の `Terminal` の値で決める**(§4.5「Settings ウィンドウ」。§8.66): 値を要求の `terminal` に入れる
   (iTerm2 = `iterm2`、Terminal = `apple-terminal`、Ghostty = `ghostty`)。実行中のセッションのターミナルは、開く先に影響しない
   (対応ターミナル以外で実行しているセッションの Branch も、選択したターミナルで開く)。
   **選択したターミナルを使用できないとき**(§4.5「Settings ウィンドウ」の Terminal)は、Resume と Branch を disabled にして、
@@ -2236,23 +2348,23 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   (cwd の無い会話の disabled には、理由の表示が無い。両方に該当する場合は、ターミナルの理由を表示する)。
   **一覧の表示からクリックまでの時間差で、他の場所で resume された会話への二重 resume は防がない**
   (意図的な割り切り。§8.34)
-- **Jump**: 選択中の会話に対応する Running の行の target へ `shiibar-cc focus <target>` を実行する。
-  成功時の seen 送信・TCC(exit 3)の扱い・該当なし(exit 2)でエラーを表示しない点は、
+- **Jump**: 選択中の会話に対応する Running の行の target へ、daemon に `focus` の要求を送る。
+  成功時の seen の適用・TCC(`permission_denied`)の扱い・該当なし(`not_found` / `not_jumpable`)でエラーを表示しない点・
+  失敗(`{"ok":false}`、daemon に接続できない)で `Jump failed` を表示する点は、
   §4.5「実行のボタン」のとおりである。成功すると、ポップオーバーは閉じ、ウィンドウは閉じない。
   ジャンプできるかどうかは、target の prefix で判定する(§4.2。ジャンプできない target では、主ボタンが disabled で、focus を実行しない)。
   Jump の後に search の再実行はしない
   (会話の状態は何も変化しないため)。**事前チェックは持たない** — 行き先の有無は focus の全走査が
   確認であり、タブが残っていれば claude が終了していても着地する(focus の意味は「タブへ行く」。§8.48)
-- **索引の温め**(表示とは独立の背景動作): アプリ起動時に `conversations index` をキック(失敗は
-  静か — ログのみ)+ `NSBackgroundActivityScheduler` で約 10 分ごと(§9。§8.22 と同じ流儀)。
+- **索引の温め**(表示とは独立の背景動作): daemon が実行する(上記「索引と検索」。§9)。アプリは実行しない。
   目的は search 時の追いつきを常に小さく保つことで、表示の鮮度はこれに依存しない
-- **ポップオーバーまたはウィンドウを開いたとき**: `conversations index --json` を実行し、
+- **ポップオーバーまたはウィンドウを開いたとき**: `conversations_index` の要求を送り、
   進捗(`Indexing N of M…`)をメッセージ行に表示する。完了したら現在のクエリ(空なら全件)の
   search で History を表示する。全構築でない index の実行中は、前回の History を表示したままにする。
   ウィンドウが key になったときも、同じく index を実行してから search を実行する。
   **全構築中(`start` の `full_build` が true — §4.4)は検索欄を無効にして進捗だけを表示する**(Refresh の実行中は、下記「メッセージ行」の優先順位に従って `Refreshing…` を表示する)
   (構築中の部分結果は表示しない — §8.34)。
-  index がエラー終了したら、メッセージ行にエラーを表示する(次の契機で回復)。前回の History があるときは
+  index がエラー終了したら(`error` の行、`done` の前に接続が終わった、daemon に接続できない)、メッセージ行にエラーを表示する(次の契機で回復)。前回の History があるときは
   表示したままにし、無いときは History を表示しない。
   Running の区画は index を待たずに表示する(daemon の一覧であり、索引に依存しない)。
   行の選択は §4.5「行の選択」の規則に従う。1 列では、利用者が View ボタンを押すか、一覧にフォーカスがある間に → を押すまで
@@ -2272,10 +2384,10 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
 shiibar-cc/
 ├── Cargo.toml              # workspace
 ├── crates/
-│   ├── shiibar-cc-proto/
-│   ├── shiibar-cc-client/
-│   ├── shiibar-ccd/
-│   ├── shiibar-cc/
+│   ├── shiibar-cc-proto/   # メッセージ型と NDJSON codec(§4.3)
+│   ├── shiibar-cc-client/  # daemon の socket のクライアント(§4.3)
+│   ├── shiibar-ccd/        # daemon: 状態、reconcile と gather、ターミナルモジュール、会話の索引、doctor(§4.2・§4.3・§4.6)
+│   ├── shiibar-cc/         # CLI: daemon のクライアント(§4.4)
 │   └── shiibar-cc-hook/    # hook 専用の実行ファイル(§4.1)
 ├── app/                    # SwiftUI メニューバーアプリ(Swift Package。dev-install.sh が .app 化)
 ├── .claude-plugin/
@@ -4642,10 +4754,10 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
 | Settings のエラーと案内の文字の色 | ライト `#A0390A`、ダーク `#F08A5D`(§4.5「Settings ウィンドウ」) | 固定 |
 | 文字の大きさ(Text size)   | 既定 13pt・範囲 9〜18pt の整数(§4.5「文字の大きさ」。⌘= / ⌘− / ⌘0) | Settings ウィンドウ / ⌘ ショートカット |
 | メッセージの畳み             | 先頭 500 文字(描画後テキスト)を超えたら畳む(`Show full message` / `Show less`。DB は全文) | 固定 |
-| UI 検索のデバウンス          | 200ms(`conversations search` の subprocess 起動前) | 固定 |
+| UI 検索のデバウンス          | 200ms(`conversations_search` の要求を送る前) | 固定 |
 | 検索語                       | 2 文字から(1 文字の語は無視)・語数上限なし(照合規則は §4.6) | 固定 |
 | SQLite ロック待ち(busy timeout) | 5 秒(明示設定 — §4.6) | 固定 |
-| 索引の温め                   | アプリ起動時 + 約 10 分ごと(tolerance 5 分。`NSBackgroundActivityScheduler`) | 固定 |
+| 索引の温め                   | daemon の起動の後 + 前の回の完了から約 10 分ごと(daemon が実行する — §4.6) | 固定 |
 | index 進捗イベントの間引き   | 100 ファイルまたは 250ms ごと | 固定             |
 | 会話索引 DB                  | 状態ディレクトリ内 `conversations-index.db`(dir 0700 / DB 0600) | `SHIIBAR_CC_STATE_DIR` |
 

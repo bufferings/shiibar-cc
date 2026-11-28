@@ -274,6 +274,237 @@ pub enum Request {
     /// then answers with a `ReconcileResponse` for the first round that
     /// started after this request arrived.
     Reconcile,
+    /// Jump to the target's terminal tab (§4.2). On success the daemon
+    /// applies `seen` for the target before answering (`FocusResponse`).
+    Focus { target: String },
+    /// The frontmost supported terminal's session target (`FocusedResponse`).
+    Focused,
+    /// Open a new terminal window running `claude --resume <session_id>` in
+    /// `cwd` (`--fork-session` appended when `fork`) — the app's Resume and
+    /// Branch (§4.2, §4.6). Answered with `ResumeResponse`.
+    OpenResumeWindow {
+        cwd: String,
+        session_id: String,
+        terminal: TerminalKind,
+        #[serde(default)]
+        fork: bool,
+    },
+    /// Run the setup checks (§4.4 doctor) inside the daemon (`DoctorResponse`).
+    Doctor,
+    /// Catch up the conversations index, then search it (§4.6). An empty or
+    /// blank `query` lists every conversation (`ConversationsSearchResponse`).
+    ConversationsSearch {
+        #[serde(default)]
+        query: String,
+    },
+    /// One conversation's utterances from the index (§4.6), without a
+    /// catch-up (`ConversationsShowResponse`).
+    ConversationsShow { session_id: String },
+    /// Catch up the conversations index. Answered with a stream of
+    /// `IndexEvent` lines that ends with `done` or `error` (§4.2).
+    ConversationsIndex,
+}
+
+/// The terminal `open_resume_window` opens in (§4.2): the target prefixes
+/// without the trailing `:`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TerminalKind {
+    #[serde(rename = "iterm2")]
+    Iterm2,
+    #[serde(rename = "apple-terminal")]
+    AppleTerminal,
+    #[serde(rename = "ghostty")]
+    Ghostty,
+}
+
+impl TerminalKind {
+    /// Parse the wire value (`iterm2` / `apple-terminal` / `ghostty`).
+    /// Anything else is rejected by the caller.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "iterm2" => Some(TerminalKind::Iterm2),
+            "apple-terminal" => Some(TerminalKind::AppleTerminal),
+            "ghostty" => Some(TerminalKind::Ghostty),
+            _ => None,
+        }
+    }
+}
+
+/// The outcome of a `focus` request (§4.2). `Unknown` is the forward-compat
+/// fallback for a client; the daemon never sends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusOutcome {
+    /// The tab was brought to the front, and `seen` was applied.
+    Focused,
+    /// No terminal session matches the target (the tab may be closed, the
+    /// terminal is not running, or the target's prefix is unknown or empty).
+    NotFound,
+    /// A `process:` target: a terminal Shiibar CC can't drive, so there is no
+    /// tab to jump to. No osascript runs.
+    NotJumpable,
+    /// The Automation (TCC) permission for the terminal is denied.
+    PermissionDenied,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Response to `focus` (§4.2). `message` is the user-facing text for
+/// `not_jumpable` and `permission_denied`, `null` otherwise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FocusResponse {
+    pub ok: bool,
+    pub focus: FocusOutcome,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// Response to `focused` (§4.2). An Automation (TCC) denial is an `ok`
+/// result with `permission_denied` true and no target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FocusedResponse {
+    pub ok: bool,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub permission_denied: bool,
+}
+
+/// The outcome of an `open_resume_window` request (§4.2). `Unknown` is the
+/// forward-compat fallback for a client; the daemon never sends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResumeOutcome {
+    Opened,
+    PermissionDenied,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Response to `open_resume_window` (§4.2). `message` is the user-facing
+/// text for `permission_denied`, `null` otherwise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeResponse {
+    pub ok: bool,
+    pub resume: ResumeOutcome,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// One doctor check's result (§4.4). `info` is a check that was skipped
+/// because there is nothing to check (a terminal that is not running), not a
+/// problem. `Unknown` is the forward-compat fallback for a client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    Ok,
+    Info,
+    Warn,
+    Fail,
+    #[serde(other)]
+    Unknown,
+}
+
+/// One doctor check (§4.4). `hint` is a short pointer to the remedy, `null`
+/// when there is nothing actionable to add.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoctorCheck {
+    pub id: String,
+    pub status: CheckStatus,
+    pub summary: String,
+    #[serde(default)]
+    pub hint: Option<String>,
+}
+
+impl DoctorCheck {
+    /// The human-facing line of `shiibar-cc doctor`: `[tag] summary (hint)`,
+    /// or `[tag] summary` without a hint. An unknown status shows as `[warn]`
+    /// (surfaced, neither hidden as ok nor overstated as a failure).
+    pub fn human_line(&self) -> String {
+        let tag = match self.status {
+            CheckStatus::Ok => "[ok]  ",
+            CheckStatus::Info => "[info]",
+            CheckStatus::Warn | CheckStatus::Unknown => "[warn]",
+            CheckStatus::Fail => "[fail]",
+        };
+        match &self.hint {
+            Some(h) => format!("{tag} {} ({h})", self.summary),
+            None => format!("{tag} {}", self.summary),
+        }
+    }
+}
+
+/// Response to `doctor` (§4.2, §4.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoctorResponse {
+    pub ok: bool,
+    pub checks: Vec<DoctorCheck>,
+}
+
+/// One conversation in a search result (§4.4, §4.6). `last_prompt` is the
+/// head of the last human utterance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationSummary {
+    pub session_id: String,
+    pub cwd: Option<String>,
+    pub title: Option<String>,
+    pub updated_at: i64,
+    pub live: bool,
+    pub last_prompt: Option<String>,
+}
+
+/// The `error` of a `conversations_search` whose non-blank query has no
+/// valid term (§4.4: never a silent empty result). A fixed text, so a client
+/// can tell the user's input apart from a failed search.
+pub const QUERY_TOO_SHORT_ERROR: &str = "query too short (minimum 2 characters)";
+
+/// Response to `conversations_search` (§4.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationsSearchResponse {
+    pub ok: bool,
+    pub conversations: Vec<ConversationSummary>,
+}
+
+/// One utterance of a conversation (§4.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationMessage {
+    pub seq: i64,
+    pub role: String,
+    pub text: String,
+}
+
+/// A conversation's utterances (§4.4). `updated_at` equals the search
+/// result's `updated_at` for the same conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationDetail {
+    pub session_id: String,
+    pub cwd: Option<String>,
+    pub title: Option<String>,
+    pub updated_at: i64,
+    pub messages: Vec<ConversationMessage>,
+}
+
+/// Response to `conversations_show` (§4.2): `conversation` is `null` when
+/// the session id is not in the index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationsShowResponse {
+    pub ok: bool,
+    pub conversation: Option<ConversationDetail>,
+}
+
+/// One line of the `conversations_index` stream (§4.2, §4.4). `start` can
+/// appear more than once and the counters are not monotonic (the waiting
+/// request relays the running build's progress); the stream ends with
+/// `done` or `error`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum IndexEvent {
+    /// `full_build`: a full build (first build, schema version rebuild,
+    /// corruption recovery) rather than an incremental catch-up.
+    Start { total: u64, full_build: bool },
+    Progress { done: u64, total: u64 },
+    Done { indexed: u64, removed: u64 },
+    Error { message: String },
 }
 
 /// Generic `{"ok":false,"error":"..."}` response, used for malformed JSON
@@ -790,5 +1021,124 @@ mod tests {
         };
         let s = serde_json::to_string(&event).unwrap();
         assert!(!s.contains(r#""to""#), "got {s}");
+    }
+
+    // ---- terminal operations and conversations (§4.2) ----
+
+    #[test]
+    fn focus_request_and_response_match_the_wire_examples() {
+        let req: Request = serde_json::from_str(r#"{"cmd":"focus","target":"iterm2:UUID-1"}"#).unwrap();
+        assert_eq!(req, Request::Focus { target: "iterm2:UUID-1".into() });
+        let resp = FocusResponse { ok: true, focus: FocusOutcome::Focused, message: None };
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"ok":true,"focus":"focused","message":null}"#
+        );
+        let parsed: FocusResponse =
+            serde_json::from_str(r#"{"ok":true,"focus":"not_jumpable","message":"m"}"#).unwrap();
+        assert_eq!(parsed.focus, FocusOutcome::NotJumpable);
+        let future: FocusResponse = serde_json::from_str(r#"{"ok":true,"focus":"teleported"}"#).unwrap();
+        assert_eq!(future.focus, FocusOutcome::Unknown);
+    }
+
+    #[test]
+    fn focused_response_always_carries_target_and_permission_denied() {
+        assert_eq!(serde_json::to_string(&Request::Focused).unwrap(), r#"{"cmd":"focused"}"#);
+        let resp = FocusedResponse { ok: true, target: None, permission_denied: true };
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"ok":true,"target":null,"permission_denied":true}"#
+        );
+    }
+
+    #[test]
+    fn open_resume_window_request_matches_the_wire_example_and_fork_defaults_to_false() {
+        let req: Request = serde_json::from_str(
+            r#"{"cmd":"open_resume_window","cwd":"/Users/example/p","session_id":"S","terminal":"apple-terminal","fork":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            req,
+            Request::OpenResumeWindow {
+                cwd: "/Users/example/p".into(),
+                session_id: "S".into(),
+                terminal: TerminalKind::AppleTerminal,
+                fork: true,
+            }
+        );
+        let without_fork: Request = serde_json::from_str(
+            r#"{"cmd":"open_resume_window","cwd":"/p","session_id":"S","terminal":"ghostty"}"#,
+        )
+        .unwrap();
+        assert!(matches!(without_fork, Request::OpenResumeWindow { fork: false, .. }));
+        assert!(
+            serde_json::from_str::<Request>(
+                r#"{"cmd":"open_resume_window","cwd":"/p","session_id":"S","terminal":"tmux"}"#
+            )
+            .is_err()
+        );
+        let resp = ResumeResponse { ok: true, resume: ResumeOutcome::Opened, message: None };
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"ok":true,"resume":"opened","message":null}"#
+        );
+    }
+
+    #[test]
+    fn terminal_kind_parses_the_three_wire_values() {
+        assert_eq!(TerminalKind::parse("iterm2"), Some(TerminalKind::Iterm2));
+        assert_eq!(TerminalKind::parse("apple-terminal"), Some(TerminalKind::AppleTerminal));
+        assert_eq!(TerminalKind::parse("ghostty"), Some(TerminalKind::Ghostty));
+        assert_eq!(TerminalKind::parse("tmux"), None);
+    }
+
+    #[test]
+    fn doctor_response_carries_info_as_its_own_status() {
+        let resp = DoctorResponse {
+            ok: true,
+            checks: vec![DoctorCheck {
+                id: "tcc_ghostty".into(),
+                status: CheckStatus::Info,
+                summary: "Ghostty is not running; Automation permission not checked".into(),
+                hint: None,
+            }],
+        };
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"ok":true,"checks":[{"id":"tcc_ghostty","status":"info","summary":"Ghostty is not running; Automation permission not checked","hint":null}]}"#
+        );
+    }
+
+    #[test]
+    fn conversations_requests_match_the_wire_examples() {
+        let search: Request = serde_json::from_str(r#"{"cmd":"conversations_search","query":"rust"}"#).unwrap();
+        assert_eq!(search, Request::ConversationsSearch { query: "rust".into() });
+        let browse: Request = serde_json::from_str(r#"{"cmd":"conversations_search"}"#).unwrap();
+        assert_eq!(browse, Request::ConversationsSearch { query: String::new() });
+        let show: Request = serde_json::from_str(r#"{"cmd":"conversations_show","session_id":"S"}"#).unwrap();
+        assert_eq!(show, Request::ConversationsShow { session_id: "S".into() });
+        assert_eq!(
+            serde_json::to_string(&Request::ConversationsIndex).unwrap(),
+            r#"{"cmd":"conversations_index"}"#
+        );
+    }
+
+    #[test]
+    fn show_response_without_a_conversation_is_null() {
+        let resp = ConversationsShowResponse { ok: true, conversation: None };
+        assert_eq!(serde_json::to_string(&resp).unwrap(), r#"{"ok":true,"conversation":null}"#);
+    }
+
+    #[test]
+    fn index_events_keep_the_index_json_line_shapes() {
+        let lines = [
+            (IndexEvent::Start { total: 3, full_build: true }, r#"{"event":"start","total":3,"full_build":true}"#),
+            (IndexEvent::Progress { done: 1, total: 3 }, r#"{"event":"progress","done":1,"total":3}"#),
+            (IndexEvent::Done { indexed: 3, removed: 0 }, r#"{"event":"done","indexed":3,"removed":0}"#),
+            (IndexEvent::Error { message: "m".into() }, r#"{"event":"error","message":"m"}"#),
+        ];
+        for (event, wire) in lines {
+            assert_eq!(serde_json::to_string(&event).unwrap(), wire);
+        }
     }
 }

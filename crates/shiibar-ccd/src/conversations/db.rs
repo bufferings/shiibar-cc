@@ -1,6 +1,6 @@
 //! The conversations index: one SQLite file (FTS5 + trigram) in the state
 //! dir (DESIGN.md §4.6). The schema is PRIVATE to this module — the public
-//! contract is the CLI's output JSON only (§4.4), so anything here may
+//! contract is the requests' JSON only (§4.2, §4.4), so anything here may
 //! change freely behind a schema-version bump.
 //!
 //! SQLite discipline (§4.6): WAL mode; writes use BEGIN IMMEDIATE; one

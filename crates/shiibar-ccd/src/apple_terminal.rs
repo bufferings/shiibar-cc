@@ -367,7 +367,7 @@ pub fn probe(runner: &dyn AppleScriptRunner) -> TerminalResult<ProbeOutcome> {
 /// Terminal.app window and run `claude --resume <session_id>` there, `cd`-ed
 /// into `cwd` (with `--fork-session` appended when `fork` is true — same as
 /// iterm2, §4.3/§4.4). `cwd` and `session_id` are escaped, not validated —
-/// `shiibar-cc resume` checks `cwd` first (§4.4).
+/// `operations::open_resume_window` checks `cwd` first (§4.2).
 pub fn open_resume_window(
     cwd: &str,
     session_id: &str,

@@ -19,8 +19,7 @@ final class ListDragTrackingTests: XCTestCase {
     }
 
     private var defaults = InMemoryDefaults()
-    private var searches: [@MainActor (CLIRunResult) -> Void] = []
-    private var indexCompletions: [@MainActor (Int32) -> Void] = []
+    private var requester = StubDaemonRequester()
     private var window: NSWindow?
     private var otherWindow: NSWindow?
     /// The mouse buttons the tracker reads as held.
@@ -51,28 +50,18 @@ final class ListDragTrackingTests: XCTestCase {
         defaults.set(stars, forKey: MainSurfaceDefaultsKeys.starredSessionList)
         buttons = 1
         clock = 100
+        requester = StubDaemonRequester()
         let model = MainSurfaceModel(
             home: "/Users/example", defaults: defaults, textSize: TextSizeStore(defaults: defaults),
-            launchers: ConversationsLaunchers(
-                search: { [weak self] _, _, completion in
-                    self?.searches.append(completion)
-                    return ConversationsProcess(process: Process())
-                },
-                show: { _, _, _ in ConversationsProcess(process: Process()) },
-                index: { [weak self] _, _, _, completion in
-                    self?.indexCompletions.append(completion)
-                    return ConversationsProcess(process: Process())
-                }),
-            runCommand: { _, _ in },
+            requester: requester,
             schedule: { _, _ in },
             markReadSchedule: { _, _ in })
         model.surfaceDidShow(.window)
-        try XCTUnwrap(indexCompletions.last)(0)
+        try XCTUnwrap(requester.openIndexes.last).finish(succeeded: true)
         let json = ["a", "b"].map {
             #"{"session_id":"\#($0)","cwd":"/Users/example/demo","title":"t","updated_at":1,"live":false,"last_prompt":null}"#
         }
-        try XCTUnwrap(searches.last)(CLIRunResult(
-            exitCode: 0, stdout: #"{"conversations":[\#(json.joined(separator: ","))]}"#, stderr: ""))
+        try XCTUnwrap(requester.searches.last).reply(#"{"ok":true,"conversations":[\#(json.joined(separator: ","))]}"#)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: height),

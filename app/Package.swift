@@ -4,7 +4,8 @@
 // Ventura's end of updates). Pure/testable logic lives in ShiibarCcCore;
 // ConversationsWebPaneKit hosts the Conversations message page (WKWebView —
 // §4.6/§8.38); ShiibarCcApp wires everything to SwiftUI, Network.framework
-// (UDS), UserNotifications, and subprocess calls into the shiibar-cc CLI.
+// (UDS: the subscribe stream and every request to the daemon) and
+// UserNotifications.
 
 import PackageDescription
 
@@ -45,7 +46,7 @@ let package = Package(
         ),
         // View-model tests against the app executable target (SwiftPM
         // supports testing executables): the Conversations search pipeline
-        // with a stubbed subprocess launcher (M39 T7).
+        // with a stubbed daemon requester.
         .testTarget(
             name: "ShiibarCcAppTests",
             dependencies: ["ShiibarCcApp", "ShiibarCcCore"],

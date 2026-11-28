@@ -252,17 +252,11 @@ final class ListColumnWidthStoreTests: XCTestCase {
     // MARK: - Helpers
 
     private func makeModel() -> MainSurfaceModel {
-        let launchers = ConversationsLaunchers(
-            search: { _, _, _ in ConversationsProcess(process: Process()) },
-            show: { _, _, _ in ConversationsProcess(process: Process()) },
-            index: { _, _, _, _ in ConversationsProcess(process: Process()) }
-        )
-        return MainSurfaceModel(
+        MainSurfaceModel(
             home: "/Users/example",
             defaults: defaults,
             textSize: TextSizeStore(defaults: defaults),
-            launchers: launchers,
-            runCommand: { _, _ in },
+            requester: StubDaemonRequester(),
             schedule: { _, _ in },
             markReadSchedule: { _, _ in }
         )

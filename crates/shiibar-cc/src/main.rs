@@ -1,11 +1,9 @@
 //! shiibar-cc: CLI for shiibar-ccd (list / wait / watch / focus / ...).
 //!
 //! Spec: docs/DESIGN.md §4.4. Thin by design: argument parsing and wiring
-//! the real environment (socket path, `$HOME/.claude/settings.json`,
-//! `$PATH`, the real `osascript` runner) into `shiibar-cc`'s library
-//! functions, which do the actual work and are what the test suite drives.
+//! the real socket path into `shiibar-cc`'s library functions, which do the
+//! actual work and are what the test suite drives.
 
-use shiibar_cc_client::terminal::Osascript;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -39,19 +37,6 @@ fn print_usage() {
         "usage: shiibar-cc <list|wait|watch|focus|focused|reconcile|remove|seen|resume|conversations|doctor> ..."
     );
     eprintln!("see docs/DESIGN.md §4.4 for each subcommand's arguments");
-}
-
-/// `$HOME`, or `.` when it is unset.
-fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-/// Claude Code's pid registry, `$HOME/.claude/sessions` (DESIGN.md §4.6):
-/// the source of the live/past flag of `conversations`.
-fn claude_sessions_dir() -> PathBuf {
-    home_dir().join(".claude/sessions")
 }
 
 fn current_dir_or_dot() -> PathBuf {
@@ -126,12 +111,10 @@ fn cmd_focus(args: &[String]) -> i32 {
         eprintln!("usage: shiibar-cc focus <selector>");
         return 1;
     };
-    let runner = Osascript;
     let report = shiibar_cc::focus_cmd::run_focus(
         &shiibar_cc_client::resolve_socket_path(),
         selector,
         current_dir_or_dot(),
-        &runner,
     );
     if let Some(m) = report.message {
         eprintln!("{m}");
@@ -140,8 +123,7 @@ fn cmd_focus(args: &[String]) -> i32 {
 }
 
 fn cmd_focused(_args: &[String]) -> i32 {
-    let runner = Osascript;
-    let report = shiibar_cc::focus_cmd::run_focused(&runner);
+    let report = shiibar_cc::focus_cmd::run_focused(&shiibar_cc_client::resolve_socket_path());
     if let Some(t) = &report.target {
         println!("{t}");
     }
@@ -199,13 +181,12 @@ fn cmd_resume(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let runner = Osascript;
     let report = shiibar_cc::resume_cmd::run_resume(
+        &shiibar_cc_client::resolve_socket_path(),
         &parsed.cwd,
         &parsed.session_id,
         parsed.terminal,
         parsed.fork,
-        &runner,
     );
     if let Some(m) = report.message {
         eprintln!("{m}");
@@ -228,30 +209,22 @@ fn cmd_conversations(args: &[String]) -> i32 {
     let json = rest.iter().any(|a| a == "--json");
     let positional: Vec<&String> = rest.iter().filter(|a| a.as_str() != "--json").collect();
 
-    // Real wiring (DESIGN.md §4.6): transcripts and the pid-file registry
-    // under $HOME/.claude, the DB inside the state dir, the real
-    // process-liveness probe. Tests inject all four via the library.
-    let deps = shiibar_cc::conversations::Deps {
-        projects_dir: home_dir().join(".claude/projects"),
-        sessions_dir: claude_sessions_dir(),
-        db_path: shiibar_cc_client::resolve_state_dir().join("conversations-index.db"),
-        probe: Box::new(shiibar_cc::conversations::live::RealLiveness),
-    };
+    let socket = shiibar_cc_client::resolve_socket_path();
     let mut out = std::io::stdout();
     let mut err = std::io::stderr();
     match verb.as_str() {
         "index" if positional.is_empty() => {
-            shiibar_cc::conversations_cmd::run_index(&deps, json, &mut out, &mut err)
+            shiibar_cc::conversations_cmd::run_index(&socket, json, &mut out, &mut err)
         }
         "search" if positional.len() <= 1 => shiibar_cc::conversations_cmd::run_search(
-            &deps,
+            &socket,
             positional.first().map(|s| s.as_str()),
             json,
             &mut out,
             &mut err,
         ),
         "show" if positional.len() == 1 => {
-            shiibar_cc::conversations_cmd::run_show(&deps, positional[0], json, &mut out, &mut err)
+            shiibar_cc::conversations_cmd::run_show(&socket, positional[0], json, &mut out, &mut err)
         }
         _ => usage(),
     }
@@ -259,30 +232,13 @@ fn cmd_conversations(args: &[String]) -> i32 {
 
 fn cmd_doctor(args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
-    let runner = Osascript;
-    let spaces_reader = shiibar_cc::doctor_cmd::Defaults;
-    let settings_path = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".claude/settings.json");
+    let socket = shiibar_cc_client::resolve_socket_path();
     if json {
-        let checks = shiibar_cc::doctor_cmd::run_doctor_checks(
-            &shiibar_cc_client::resolve_socket_path(),
-            &settings_path,
-            std::env::var_os("PATH").as_deref(),
-            &runner,
-            &spaces_reader,
-        );
+        let checks = shiibar_cc::doctor_cmd::run_doctor_checks(&socket);
         println!("{}", shiibar_cc::doctor_cmd::checks_to_json(&checks));
         shiibar_cc::doctor_cmd::exit_code_for(&checks)
     } else {
-        let report = shiibar_cc::doctor_cmd::run_doctor(
-            &shiibar_cc_client::resolve_socket_path(),
-            &settings_path,
-            std::env::var_os("PATH").as_deref(),
-            &runner,
-            &spaces_reader,
-        );
+        let report = shiibar_cc::doctor_cmd::run_doctor(&socket);
         for line in &report.lines {
             println!("{line}");
         }

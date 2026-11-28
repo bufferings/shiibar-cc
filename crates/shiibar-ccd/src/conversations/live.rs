@@ -13,8 +13,9 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// Injectable process-liveness check (tests substitute this; the real one
-/// is [`RealLiveness`]).
-pub trait LivenessProbe {
+/// is [`RealLiveness`]). `Send + Sync`: the daemon shares one probe across
+/// its worker threads.
+pub trait LivenessProbe: Send + Sync {
     /// True iff `pid` is a live process named `claude`.
     fn is_live_claude(&self, pid: i32) -> bool;
 }
@@ -141,27 +142,27 @@ fn sysctl_argmax() -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::sync::Mutex;
     use std::fs;
 
     /// Fake probe: records every probed pid, answers from a fixed set.
     struct FakeProbe {
         live: Vec<i32>,
-        probed: RefCell<Vec<i32>>,
+        probed: Mutex<Vec<i32>>,
     }
 
     impl FakeProbe {
         fn new(live: &[i32]) -> Self {
             FakeProbe {
                 live: live.to_vec(),
-                probed: RefCell::new(Vec::new()),
+                probed: Mutex::new(Vec::new()),
             }
         }
     }
 
     impl LivenessProbe for FakeProbe {
         fn is_live_claude(&self, pid: i32) -> bool {
-            self.probed.borrow_mut().push(pid);
+            self.probed.lock().unwrap().push(pid);
             self.live.contains(&pid)
         }
     }
@@ -203,7 +204,7 @@ mod tests {
         let probe = FakeProbe::new(&[0, -5, 1234]);
         assert!(live_session_ids(dir.path(), &probe).is_empty());
         assert!(
-            probe.probed.borrow().is_empty(),
+            probe.probed.lock().unwrap().is_empty(),
             "residue files must never reach kill(2)"
         );
     }

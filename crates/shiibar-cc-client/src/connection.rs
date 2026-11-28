@@ -26,8 +26,10 @@ pub enum ClientError {
     Connect(std::io::Error),
     /// Connected, but a later I/O operation failed.
     Io(std::io::Error),
-    /// The daemon returned `{"ok":false,"error":...}`, or a line that
-    /// doesn't decode as the type the caller expected.
+    /// The daemon answered `{"ok":false,"error":...}`; holds the `error`.
+    Daemon(String),
+    /// A line that doesn't decode as the type the caller expected, or no
+    /// answer at all.
     Protocol(String),
 }
 
@@ -36,6 +38,7 @@ impl std::fmt::Display for ClientError {
         match self {
             ClientError::Connect(e) => write!(f, "cannot connect to shiibar-ccd: {e}"),
             ClientError::Io(e) => write!(f, "connection to shiibar-ccd failed: {e}"),
+            ClientError::Daemon(s) => write!(f, "shiibar-ccd returned an error: {s}"),
             ClientError::Protocol(s) => write!(f, "{s}"),
         }
     }
@@ -79,9 +82,7 @@ pub fn request<T: DeserializeOwned>(socket_path: &Path, req: &Request) -> Result
             .get("error")
             .and_then(|v| v.as_str())
             .unwrap_or("unknown error");
-        return Err(ClientError::Protocol(format!(
-            "shiibar-ccd returned an error: {msg}"
-        )));
+        return Err(ClientError::Daemon(msg.to_string()));
     }
     serde_json::from_value(value)
         .map_err(|e| ClientError::Protocol(format!("invalid response from shiibar-ccd: {e}")))
@@ -103,6 +104,20 @@ pub fn request_raw(socket_path: &Path, req: &Request) -> Result<String, ClientEr
         ));
     }
     Ok(resp_line)
+}
+
+/// Send one request and read its answer as a stream of lines (the
+/// `conversations_index` stream, DESIGN.md §4.2): the iterator yields each
+/// line verbatim (without the newline) until the daemon closes the
+/// connection.
+pub fn request_lines(
+    socket_path: &Path,
+    req: &Request,
+) -> Result<impl Iterator<Item = Result<String, ClientError>>, ClientError> {
+    let mut stream = connect(socket_path)?;
+    let line = codec::encode_line(req).map_err(|e| ClientError::Protocol(e.to_string()))?;
+    stream.write_all(line.as_bytes()).map_err(ClientError::Io)?;
+    Ok(BufReader::new(stream).lines().map(|line| line.map_err(ClientError::Io)))
 }
 
 /// A held `subscribe` connection (DESIGN.md §4.2/§4.3): the first event is

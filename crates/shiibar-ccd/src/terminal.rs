@@ -67,8 +67,8 @@ impl AppleScriptRunner for Osascript {
 // ---------------------------------------------------------------------
 
 /// Errors from a terminal operation. The no-match vs. TCC-permission
-/// distinction is required by DESIGN.md §4.4 (shiibar-cc exit 2 vs. 3), and
-/// is the same across every terminal.
+/// distinction is required by DESIGN.md §4.2 (`not_found` vs.
+/// `permission_denied`), and is the same across every terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalError {
     NoMatch,
@@ -238,34 +238,14 @@ pub(crate) fn normalize_tty(tty: &str) -> &str {
 // Prefix dispatch (§4.3)
 // ---------------------------------------------------------------------
 
-/// Which terminal a `resume` should open in (DESIGN.md §4.4 `--terminal`).
-/// The app passes the terminal chosen in Settings (§4.6); the CLI just
-/// opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TerminalKind {
-    Iterm2,
-    AppleTerminal,
-    Ghostty,
-}
-
-impl TerminalKind {
-    /// Parse the `--terminal` argument value (`iterm2` / `apple-terminal` /
-    /// `ghostty`, the target prefixes without the trailing `:`). Anything
-    /// else is rejected by the caller.
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "iterm2" => Some(TerminalKind::Iterm2),
-            "apple-terminal" => Some(TerminalKind::AppleTerminal),
-            "ghostty" => Some(TerminalKind::Ghostty),
-            _ => None,
-        }
-    }
-}
+/// Which terminal `open_resume_window` opens in (DESIGN.md §4.2
+/// `open_resume_window`): a wire type, so it lives in the proto crate.
+pub use shiibar_cc_proto::TerminalKind;
 
 /// Whether `target` is a `process:<pid>` target: a session running in a
 /// terminal shiibar can't drive, which has no tab to jump to (§2). `focus`
-/// routes it to no module (§4.3); `shiibar-cc focus` uses this to report
-/// that case differently from a closed tab (§4.4).
+/// routes it to no module (§4.3); the `focus` request reports that case as
+/// `not_jumpable`, distinct from a closed tab (§4.2).
 pub fn is_process_target(target: &str) -> bool {
     target.starts_with("process:")
 }

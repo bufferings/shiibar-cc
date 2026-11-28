@@ -211,8 +211,8 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             let target = self.rekeys.resolve(edge.target)
             // Re-check at fire time (§4.5): only the "still unreviewed?"
             // condition gates delivery now — foreground suppression was
-            // dropped in M5 (§8.16), so there's no subprocess probe here
-            // anymore, just a synchronous read of the live agent table.
+            // dropped (§8.16), so this is a synchronous read of the live
+            // agent table.
             let agents = self.currentAgentsProvider()
             guard DelayedNotificationDecision.shouldNotify(
                 currentlyUnreviewed: agents.contains(where: { $0.target == target && $0.unreviewed })

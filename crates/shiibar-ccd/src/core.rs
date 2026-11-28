@@ -10,7 +10,7 @@ use crate::transitions::{self, Outcome};
 use crate::{log_debug, log_info};
 use crate::logging::Logger;
 use crate::paths::StateDir;
-use shiibar_cc_client::reconcile::GatherResult;
+use crate::gather::GatherResult;
 use crate::report::{self, HookDecision, ReportPayload};
 use shiibar_cc_proto::{
     Agent, HookEvent, HookRequest, InfoResponse, ListResponse, ReconcileSession, ReconcileStatus,

@@ -9,7 +9,7 @@ import XCTest
 /// be the first to appear after launch (the window form opens the window
 /// without the popover ever showing), so both root views must hand it over.
 /// Each root view is hosted in a window ordered in at an offscreen position
-/// without activating the app or becoming key. No subprocess, state dir or
+/// without activating the app or becoming key. No daemon request, state dir or
 /// `UserDefaults.standard` is used.
 @MainActor
 final class SurfaceSceneOpenerTests: XCTestCase {
@@ -37,12 +37,7 @@ final class SurfaceSceneOpenerTests: XCTestCase {
             home: "/Users/example",
             defaults: defaults,
             textSize: TextSizeStore(defaults: defaults),
-            launchers: ConversationsLaunchers(
-                search: { _, _, _ in ConversationsProcess(process: Process()) },
-                show: { _, _, _ in ConversationsProcess(process: Process()) },
-                index: { _, _, _, _ in ConversationsProcess(process: Process()) }
-            ),
-            runCommand: { _, _ in },
+            requester: StubDaemonRequester(),
             schedule: { _, _ in },
             markReadSchedule: { _, _ in }
         )

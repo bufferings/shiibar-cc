@@ -1,11 +1,11 @@
 // The Settings window's Setup Check tab (DESIGN.md §4.5 "Setup Check tab",
-// §8.65). Shows `shiibar-cc doctor --json` (§4.4) as ✓/⚠/✗ rows in a
-// "Doctor" box, plus the two checks only the running app can answer —
+// §8.65). Shows the daemon's `doctor` response (§4.2/§4.4) as ✓/⚠/✗ rows
+// in a "Doctor" box, plus the two checks only the running app can answer —
 // notification permission and Login Item registration — in an "App" box,
 // with the same boxes, headings, row padding and row lines as the General
 // tab (SettingsView.swift). Judgement logic lives entirely in
 // ShiibarCcCore's SetupCheckLogic (doctor stays the source of truth for its
-// own checks, §4.5); this file is only the I/O (subprocess,
+// own checks, §4.5); this file is only the I/O (the `doctor` request,
 // UNUserNotificationCenter, SMAppService), the tab's view and `Re-run`.
 
 import AppKit
@@ -48,12 +48,12 @@ final class SetupCheckViewModel: ObservableObject {
     }
 
     convenience init(
-        helpersDirectory: URL?,
+        requester: SocketDaemonRequester,
         notificationManager: NotificationManager,
         loginItemEnabledProvider: @escaping () -> Bool
     ) {
         self.init(performChecks: Self.liveChecks(
-            helpersDirectory: helpersDirectory,
+            requester: requester,
             notificationManager: notificationManager,
             loginItemEnabledProvider: loginItemEnabledProvider))
     }
@@ -104,26 +104,32 @@ final class SetupCheckViewModel: ObservableObject {
         hasResults = true
     }
 
-    /// The real checks: `shiibar-cc doctor --json` off the main thread,
-    /// then the notification permission and `SMAppService.mainApp.status`
-    /// (read fresh on every run, never cached — §4.5). Doctor rows first,
-    /// then the two app-side rows.
+    /// The real checks: the daemon's `doctor`, then the notification
+    /// permission and `SMAppService.mainApp.status` (read fresh on every
+    /// run, never cached — §4.5). Doctor rows first, then the two app-side
+    /// rows. Without an answer to `doctor` (the daemon cannot be reached,
+    /// or the request failed), the Doctor box shows the failed socket check
+    /// alone.
     static func liveChecks(
-        helpersDirectory: URL?,
+        requester: SocketDaemonRequester,
         notificationManager: NotificationManager,
         loginItemEnabledProvider: @escaping () -> Bool
     ) -> Checks {
         { completion in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let result = CLIRunner.doctorJSON(helpersDirectory: helpersDirectory)
-                let cliRows = SetupCheckParsing.parseDoctorJSON(result.stdout)
-                Task { @MainActor in
-                    notificationManager.currentPermissionState { permissionState in
-                        let notificationRow = SetupCheckAppSideRows.notificationPermissionRow(state: permissionState)
-                        let loginItemRow = SetupCheckAppSideRows.loginItemRow(enabled: loginItemEnabledProvider())
-                        MainActor.assumeIsolated {
-                            completion(cliRows, [notificationRow, loginItemRow])
-                        }
+            requester.send(.doctor) { reply in
+                let cliRows: [SetupCheckRow]
+                switch reply {
+                case .reply(let line):
+                    cliRows = SetupCheckParsing.parseDoctorJSON(line)
+                case .failure(let failure):
+                    cliRows = SetupCheckParsing.daemonUnreachableRows(
+                        socketPath: requester.socketPath, reason: failure.description)
+                }
+                notificationManager.currentPermissionState { permissionState in
+                    let notificationRow = SetupCheckAppSideRows.notificationPermissionRow(state: permissionState)
+                    let loginItemRow = SetupCheckAppSideRows.loginItemRow(enabled: loginItemEnabledProvider())
+                    MainActor.assumeIsolated {
+                        completion(cliRows, [notificationRow, loginItemRow])
                     }
                 }
             }

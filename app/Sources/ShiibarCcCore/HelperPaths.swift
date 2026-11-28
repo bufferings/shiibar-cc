@@ -2,7 +2,7 @@
 // binaries (DESIGN.md §4.5 bundling rule): when running as a `.app`, always the
 // bundled `Contents/Helpers/<binary>` absolute path (PATH-independent); in
 // development (`swift run`, before `.app` bundling exists) fall back to the
-// bare binary name, resolved via PATH by the subprocess launcher. This is
+// bare binary name, resolved via PATH by the process launcher. This is
 // the one place that difference is allowed to live (task brief M4 §1).
 
 import Foundation

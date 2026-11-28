@@ -14,8 +14,13 @@ use shiibar_ccd::clock::SystemClock;
 use shiibar_ccd::core::Core;
 use shiibar_ccd::logging::{Level, Logger};
 use shiibar_ccd::paths::StateDir;
+use shiibar_ccd::conversations::Deps;
+use shiibar_ccd::conversations::live::LivenessProbe;
+use shiibar_ccd::conversations::service::ConversationsService;
+use shiibar_ccd::doctor::{DoctorEnv, SpacesSettingReader};
 use shiibar_ccd::reconcile::{Gatherer, Reconciler, Sleeper};
-use shiibar_ccd::server;
+use shiibar_ccd::server::{self, Services};
+use shiibar_ccd::terminal::{AppleScriptOutput, AppleScriptRunner};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -27,8 +32,8 @@ use std::time::Duration;
 struct NoGather;
 
 impl Gatherer for NoGather {
-    fn gather(&self) -> shiibar_cc_client::reconcile::GatherResult {
-        shiibar_cc_client::reconcile::GatherResult {
+    fn gather(&self) -> shiibar_ccd::gather::GatherResult {
+        shiibar_ccd::gather::GatherResult {
             complete: false,
             sessions: Vec::new(),
             permission_denied: Vec::new(),
@@ -43,6 +48,58 @@ struct NeverSleeper;
 impl Sleeper for NeverSleeper {
     fn sleep(&self, _duration: Duration) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
         Box::pin(std::future::pending())
+    }
+}
+
+/// Fails every script: `wait` never reaches a terminal operation.
+struct NoTerminal;
+
+impl AppleScriptRunner for NoTerminal {
+    fn run(&self, _script: &str) -> std::io::Result<AppleScriptOutput> {
+        Err(std::io::Error::other("no terminal in tests"))
+    }
+}
+
+/// No process is live.
+struct NoLiveness;
+
+impl LivenessProbe for NoLiveness {
+    fn is_live_claude(&self, _pid: i32) -> bool {
+        false
+    }
+}
+
+/// No Space setting can be read.
+struct NoSpaces;
+
+impl SpacesSettingReader for NoSpaces {
+    fn read(&self) -> Option<String> {
+        None
+    }
+}
+
+/// The non-state services, all pointing inside the temp state dir.
+fn test_services(state_dir: &StateDir, reconciler: Arc<Reconciler>) -> Services {
+    let home = state_dir.root().join("claude-home");
+    Services {
+        reconciler,
+        terminal: Arc::new(NoTerminal),
+        conversations: ConversationsService::new(
+            Deps {
+                projects_dir: home.join("projects"),
+                sessions_dir: home.join("sessions"),
+                db_path: state_dir.conversations_db(),
+                probe: Box::new(NoLiveness),
+            },
+            Logger::new(Level::Debug),
+        ),
+        doctor: Arc::new(DoctorEnv {
+            socket_path: state_dir.socket(),
+            settings_path: home.join("settings.json"),
+            path_env: None,
+            spaces_reader: Box::new(NoSpaces),
+        }),
+        logger: Logger::new(Level::Debug),
     }
 }
 
@@ -85,7 +142,8 @@ impl TestDaemon {
                     Logger::new(Level::Debug),
                 );
                 reconciler.start(Arc::new(NeverSleeper), shutdown.clone());
-                server::serve(listener, core, reconciler, shutdown, sock).await;
+                let services = Arc::new(test_services(&state_dir, reconciler));
+                server::serve(listener, core, services, shutdown, sock).await;
             });
         });
 

@@ -1,13 +1,12 @@
 //! shiibar-cc's command implementations, as a library: `main.rs` is a thin
-//! wrapper (arg parsing + wiring the real `Osascript` runner + real env
-//! paths), so integration tests can call these directly with injected
-//! dependencies (fake `AppleScriptRunner`, temp socket/settings paths)
-//! without spawning the compiled binary — required for exercising focus's
-//! exit 2/3 without a real TCC-gated `osascript` (DESIGN.md / M2 task
-//! brief).
+//! wrapper (arg parsing + the real socket path), so integration tests can
+//! call these directly with a temp socket path without spawning the
+//! compiled binary. The terminal operations, the conversations index and
+//! doctor run in the daemon; these commands send it requests (DESIGN.md
+//! §4.4).
 
-pub mod conversations;
 pub mod conversations_cmd;
+pub mod daemon;
 pub mod doctor_cmd;
 pub mod exitcode;
 pub mod focus_cmd;

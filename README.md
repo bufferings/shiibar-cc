@@ -176,8 +176,8 @@ either.
           and the selected conversation rendered as Markdown on the right,
           with the Branch ⌘↩ and Resume ↩ buttons at the bottom">
 
-The same search is available from scripts, so you don't need the app to
-find a conversation:
+The same search is available from scripts. The search runs in the daemon,
+so Shiibar CC must be running:
 
 ```sh
 shiibar-cc conversations search "auth middleware"   # add --json for a stable
@@ -194,9 +194,12 @@ Installing and running Shiibar CC asks for the following. Each one maps to a
 specific feature — nothing is requested speculatively.
 
 - **Automation (Apple Events) for iTerm2, Terminal.app and Ghostty**: needed to find
-  and select the right window/tab/session when you jump to an agent. Shiibar
-  CC drives whichever of the supported terminals a session runs in, and
-  only asks for a terminal's permission when it actually needs to control it.
+  and select the right window/tab/session when you jump to an agent, and to
+  open a window for Resume and Branch. The daemon (`shiibar-ccd`), which the
+  app starts, sends these Apple Events, and macOS asks for the permission in
+  the app's name. Shiibar CC drives whichever of the supported terminals a
+  session runs in, and only asks for a terminal's permission when it
+  actually needs to control it.
 - **Notifications**: needed to alert you when a session starts waiting on
   you, or finishes.
 - **Login Items**: the app registers itself to start at login automatically
@@ -321,10 +324,9 @@ can revoke it.
 flowchart LR
     hooks[Claude Code hooks] --> report["plugin/hooks/report.sh<br>(shiibar-cc-hook)"]
     report -- "Unix socket, NDJSON" --> daemon[shiibar-ccd daemon]
-    daemon --> app[menu bar app]
-    daemon --> cli[shiibar-cc CLI]
-    app -- "focus" --> cli
-    cli -- "AppleScript" --> term[iTerm2 / Terminal.app / Ghostty tab]
+    app[menu bar app] <-- "requests, subscribe" --> daemon
+    cli[shiibar-cc CLI] <-- "requests" --> daemon
+    daemon -- "AppleScript" --> term[iTerm2 / Terminal.app / Ghostty tab]
 ```
 
 - Every Claude Code hook event runs `plugin/hooks/report.sh`, which runs
@@ -335,14 +337,17 @@ flowchart LR
 - The daemon holds all session state in memory (and persists it to
   `~/.local/state/shiibar-cc/state.json`) and pushes changes to every
   connected subscriber.
-- The `shiibar-cc` CLI is mostly internal glue: the app shells out to it
-  for jumping (`focus`),
-  resuming and branching (`resume`), the Setup Check (`doctor`), and the
-  Conversations index. The exceptions you may want to run yourself are
-  `doctor` (troubleshooting) and `conversations search` (scripted search,
-  above).
+- The daemon also does the work behind the app's actions: jumping
+  (`focus`), opening a window for Resume and Branch, the Conversations index
+  and search, and the Setup Check (`doctor`). The app sends it requests over
+  the same socket; it never runs the CLI.
+- The `shiibar-cc` CLI is a client of the daemon for you and for scripts or
+  AI agents: it sends the same requests and prints the answers. Commands you
+  may want to run yourself are `doctor` (troubleshooting) and
+  `conversations search` (scripted search, above). It needs the daemon, so
+  open Shiibar CC first.
 - Jumping to a session ("focus") drives the session's terminal (iTerm2,
-  Terminal.app or Ghostty) with AppleScript. Those are the only terminals
+  Terminal.app or Ghostty) with AppleScript, run by the daemon. Those are the only terminals
   Shiibar CC knows how to control; sessions in other terminals are tracked
   by the process id of their `claude` process and can't be jumped to.
 - If a session's state ever drifts (a hook was missed, a session was killed),

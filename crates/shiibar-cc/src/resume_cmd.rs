@@ -1,22 +1,18 @@
 //! `shiibar-cc resume --cwd <dir> [--terminal iterm2|apple-terminal|ghostty]
-//! [--fork] <session-id>` (DESIGN.md §4.3/§4.4): open a new terminal window and resume
-//! a past conversation there. With `--fork`, the command run in the terminal
-//! gets `--fork-session` appended, so the conversation continues as a copy
-//! under a new session ID and the original is left unchanged (§4.4/§7-6);
-//! nothing else differs. Called by the app's Resume action, and by its Branch
-//! action with `--fork` (§4.6), and usable standalone from a script. Unlike
-//! `focus`/`seen`/`remove`, this does NOT connect to the daemon and does NOT
-//! resolve a selector — `cwd`, `session_id`, and the terminal are taken as
-//! the caller's explicit, exact values (§4.4: resume makes no decisions of
-//! its own — the app passes the terminal chosen in Settings as
-//! `--terminal`, §4.6; the default is `iterm2`). When a running Ghostty is
-//! older than the minimum version, `--terminal ghostty` is exit 1 with the
-//! ghostty module's message (§4.3/§4.4).
+//! [--fork] <session-id>` (DESIGN.md §4.4): ask the daemon to open a new
+//! terminal window and resume a past conversation there (the
+//! `open_resume_window` request, §4.2). With `--fork`, the command run in
+//! the terminal gets `--fork-session` appended, so the conversation
+//! continues as a copy under a new session ID and the original is left
+//! unchanged (§4.4/§7-6). `cwd`, `session_id` and the terminal are the
+//! caller's explicit, exact values — no selector is resolved, and the
+//! default terminal is `iterm2`. The daemon checks the cwd (absolute and
+//! existing) and the Ghostty version, and its error text is printed after
+//! the `shiibar-cc resume:` prefix.
 
+use crate::daemon::{self, Failure};
 use crate::exitcode;
-use shiibar_cc_client::terminal::{
-    AppleScriptRunner, TerminalError, TerminalKind, open_resume_window,
-};
+use shiibar_cc_proto::{Request, ResumeOutcome, ResumeResponse, TerminalKind};
 use std::path::{Path, PathBuf};
 
 pub struct ResumeReport {
@@ -38,10 +34,15 @@ fn err(code: i32, msg: impl Into<String>) -> ResumeReport {
     }
 }
 
+impl From<Failure> for ResumeReport {
+    fn from(f: Failure) -> Self {
+        err(f.exit_code, f.message)
+    }
+}
+
 /// Parsed `--cwd <dir> [--terminal <t>] [--fork] <session-id>` arguments. Pure token
-/// parsing only — no filesystem access here (that's `run_resume`'s job, so
-/// the "cwd must be absolute and exist" check, DESIGN.md §4.4, can be tested
-/// without touching a real directory for the parsing half).
+/// parsing only — no filesystem access here (the daemon checks that the cwd
+/// is absolute and exists, DESIGN.md §4.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResumeArgs {
     pub cwd: PathBuf,
@@ -102,80 +103,50 @@ pub fn parse_resume_args(args: &[String]) -> Result<ResumeArgs, String> {
     })
 }
 
-/// `resume` (§4.4): validate `cwd` (absolute + exists — before touching
-/// AppleScript at all, since a transcript can outlive the folder it was
-/// recorded in, §4.4), then open a new window in `terminal` there running
-/// `claude --resume <session_id>` (plus `--fork-session` when `fork` is
-/// true — the only difference, §4.4).
+/// `resume` (§4.4): send `open_resume_window` and map the answer: opened
+/// 0, a TCC denial 3, every error 1.
 pub fn run_resume(
+    socket_path: &Path,
     cwd: &Path,
     session_id: &str,
     terminal: TerminalKind,
     fork: bool,
-    runner: &dyn AppleScriptRunner,
 ) -> ResumeReport {
-    if !cwd.is_absolute() {
-        return err(
-            exitcode::ERROR,
-            format!(
-                "shiibar-cc resume: --cwd must be an absolute path, got '{}'",
-                cwd.display()
-            ),
-        );
-    }
-    if !cwd.is_dir() {
-        return err(
-            exitcode::ERROR,
-            format!("shiibar-cc resume: --cwd does not exist: '{}'", cwd.display()),
-        );
-    }
-    let Some(cwd_str) = cwd.to_str() else {
-        return err(
-            exitcode::ERROR,
-            "shiibar-cc resume: --cwd is not valid UTF-8",
-        );
+    // The wire carries the cwd as a string.
+    let Some(cwd) = cwd.to_str() else {
+        return err(exitcode::ERROR, "shiibar-cc resume: --cwd is not valid UTF-8");
     };
+    let req = Request::OpenResumeWindow {
+        cwd: cwd.to_string(),
+        session_id: session_id.to_string(),
+        terminal,
+        fork,
+    };
+    match daemon::request::<ResumeResponse>(socket_path, &req, "shiibar-cc resume") {
+        Ok(resp) => resume_report(resp),
+        Err(f) => f.into(),
+    }
+}
 
-    match open_resume_window(terminal, cwd_str, session_id, fork, runner) {
-        Ok(()) => ok(),
-        Err(TerminalError::PermissionDenied) => err(
+fn resume_report(resp: ResumeResponse) -> ResumeReport {
+    match resp.resume {
+        ResumeOutcome::Opened => ok(),
+        ResumeOutcome::PermissionDenied => err(
             exitcode::TCC_DENIED,
-            "shiibar-cc resume: osascript automation permission for the terminal is denied",
+            format!(
+                "shiibar-cc resume: {}",
+                resp.message
+                    .as_deref()
+                    .unwrap_or("osascript automation permission for the terminal is denied")
+            ),
         ),
-        // NoMatch isn't a real outcome of open_resume_window (it always
-        // creates a new window, it never searches for one) — mapped to the
-        // generic internal-error exit code defensively, since resume's
-        // exit-code contract (§4.4) has no "not found" (2) case.
-        Err(TerminalError::NoMatch) => err(
-            exitcode::ERROR,
-            "shiibar-cc resume: unexpected internal error (no-match result)",
-        ),
-        Err(TerminalError::Other(msg)) => err(exitcode::ERROR, format!("shiibar-cc resume: {msg}")),
+        ResumeOutcome::Unknown => err(exitcode::ERROR, "shiibar-cc resume: unexpected answer from shiibar-ccd"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shiibar_cc_client::terminal::AppleScriptOutput;
-
-    fn out(success: bool, stdout: &str, stderr: &str) -> AppleScriptOutput {
-        AppleScriptOutput {
-            success,
-            stdout: stdout.to_string(),
-            stderr: stderr.to_string(),
-        }
-    }
-
-    struct ScriptedRunner {
-        output: AppleScriptOutput,
-    }
-
-    impl AppleScriptRunner for ScriptedRunner {
-        fn run(&self, _script: &str) -> std::io::Result<AppleScriptOutput> {
-            Ok(self.output.clone())
-        }
-    }
 
     fn args(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -335,320 +306,44 @@ mod tests {
         assert!(parse_resume_args(&args(&[])).is_err());
     }
 
-    // ---- run_resume: cwd validation happens before any AppleScript ----
+    // ---- run_resume: the answer's mapping (§4.4) ----
 
     #[test]
-    fn relative_cwd_is_exit_1_and_never_touches_osascript() {
-        struct PanicRunner;
-        impl AppleScriptRunner for PanicRunner {
-            fn run(&self, _script: &str) -> std::io::Result<AppleScriptOutput> {
-                panic!("osascript must not run for a relative --cwd");
-            }
-        }
-        let report = run_resume(
-            Path::new("relative/path"),
-            "SESSION-1",
-            TerminalKind::Iterm2,
-            false,
-            &PanicRunner,
-        );
-        assert_eq!(report.exit_code, exitcode::ERROR);
-        assert!(report.message.is_some());
+    fn opened_is_exit_0() {
+        let report = resume_report(ResumeResponse {
+            ok: true,
+            resume: ResumeOutcome::Opened,
+            message: None,
+        });
+        assert_eq!(report.exit_code, exitcode::OK);
+        assert_eq!(report.message, None);
     }
 
     #[test]
-    fn nonexistent_cwd_is_exit_1_and_never_touches_osascript() {
-        struct PanicRunner;
-        impl AppleScriptRunner for PanicRunner {
-            fn run(&self, _script: &str) -> std::io::Result<AppleScriptOutput> {
-                panic!("osascript must not run for a nonexistent --cwd");
-            }
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("does-not-exist");
-        let report = run_resume(
-            &missing,
-            "SESSION-1",
-            TerminalKind::Iterm2,
-            false,
-            &PanicRunner,
-        );
-        assert_eq!(report.exit_code, exitcode::ERROR);
-        assert!(report.message.is_some());
-    }
-
-    // ---- run_resume: exit-code mapping from open_resume_window (§4.4) ----
-
-    #[test]
-    fn successful_resume_is_exit_0() {
-        let dir = tempfile::tempdir().unwrap();
-        let runner = ScriptedRunner {
-            output: out(true, "OK\n", ""),
-        };
-        let report = run_resume(
-            dir.path(),
-            "SESSION-1",
-            TerminalKind::Iterm2,
-            false,
-            &runner,
-        );
+    fn permission_denied_is_exit_3() {
+        let report = resume_report(ResumeResponse {
+            ok: true,
+            resume: ResumeOutcome::PermissionDenied,
+            message: Some("osascript automation permission for the terminal is denied".to_string()),
+        });
+        assert_eq!(report.exit_code, exitcode::TCC_DENIED);
         assert_eq!(
-            report.exit_code,
-            exitcode::OK,
-            "message={:?}",
-            report.message
+            report.message.as_deref(),
+            Some("shiibar-cc resume: osascript automation permission for the terminal is denied")
         );
     }
 
     #[test]
-    fn tcc_denied_is_exit_3() {
+    fn without_a_daemon_it_is_exit_1_with_the_daemon_message() {
         let dir = tempfile::tempdir().unwrap();
-        let runner = ScriptedRunner {
-            output: out(
-                false,
-                "",
-                "Not authorized to send Apple events to iTerm2. (-1743)",
-            ),
-        };
         let report = run_resume(
+            &dir.path().join("no-such-socket"),
             dir.path(),
             "SESSION-1",
             TerminalKind::Iterm2,
             false,
-            &runner,
-        );
-        assert_eq!(report.exit_code, exitcode::TCC_DENIED);
-    }
-
-    /// Records the script it was asked to run, so a test can check the
-    /// command line that would be typed into the new window.
-    struct CapturingRunner {
-        scripts: std::cell::RefCell<Vec<String>>,
-    }
-
-    impl CapturingRunner {
-        fn new() -> Self {
-            CapturingRunner {
-                scripts: std::cell::RefCell::new(Vec::new()),
-            }
-        }
-    }
-
-    impl AppleScriptRunner for CapturingRunner {
-        fn run(&self, script: &str) -> std::io::Result<AppleScriptOutput> {
-            self.scripts.borrow_mut().push(script.to_string());
-            Ok(out(true, "OK\n", ""))
-        }
-    }
-
-    #[test]
-    fn fork_appends_fork_session_in_both_terminals() {
-        for terminal in [TerminalKind::Iterm2, TerminalKind::AppleTerminal] {
-            let dir = tempfile::tempdir().unwrap();
-            let runner = CapturingRunner::new();
-            let report = run_resume(dir.path(), "SESSION-1", terminal, true, &runner);
-            assert_eq!(
-                report.exit_code,
-                exitcode::OK,
-                "message={:?}",
-                report.message
-            );
-            let scripts = runner.scripts.borrow();
-            assert_eq!(scripts.len(), 1);
-            assert!(
-                scripts[0].contains("claude --resume 'SESSION-1' --fork-session\""),
-                "{terminal:?}: {}",
-                scripts[0]
-            );
-        }
-    }
-
-    #[test]
-    fn no_fork_omits_fork_session_in_both_terminals() {
-        for terminal in [TerminalKind::Iterm2, TerminalKind::AppleTerminal] {
-            let dir = tempfile::tempdir().unwrap();
-            let runner = CapturingRunner::new();
-            let report = run_resume(dir.path(), "SESSION-1", terminal, false, &runner);
-            assert_eq!(
-                report.exit_code,
-                exitcode::OK,
-                "message={:?}",
-                report.message
-            );
-            let scripts = runner.scripts.borrow();
-            assert_eq!(scripts.len(), 1);
-            assert!(scripts[0].contains("claude --resume 'SESSION-1'\""));
-            assert!(!scripts[0].contains("--fork-session"));
-        }
-    }
-
-    #[test]
-    fn fork_with_a_relative_cwd_is_still_exit_1_without_osascript() {
-        // §4.4: --fork changes nothing about the cwd check.
-        let runner = CapturingRunner::new();
-        let report = run_resume(
-            Path::new("relative/path"),
-            "SESSION-1",
-            TerminalKind::Iterm2,
-            true,
-            &runner,
         );
         assert_eq!(report.exit_code, exitcode::ERROR);
-        assert!(runner.scripts.borrow().is_empty());
-    }
-
-    #[test]
-    fn fork_tcc_denied_is_still_exit_3() {
-        let dir = tempfile::tempdir().unwrap();
-        let runner = ScriptedRunner {
-            output: out(
-                false,
-                "",
-                "Not authorized to send Apple events to Terminal. (-1743)",
-            ),
-        };
-        let report = run_resume(
-            dir.path(),
-            "SESSION-1",
-            TerminalKind::AppleTerminal,
-            true,
-            &runner,
-        );
-        assert_eq!(report.exit_code, exitcode::TCC_DENIED);
-    }
-
-    // ---- run_resume --terminal ghostty (§4.3/§4.4) ----
-
-    /// Answers the ghostty module's version query with `version_stdout` and
-    /// any other script with `OK`, recording every script.
-    struct GhosttyRunner {
-        version_stdout: &'static str,
-        scripts: std::cell::RefCell<Vec<String>>,
-    }
-
-    impl GhosttyRunner {
-        fn new(version_stdout: &'static str) -> Self {
-            GhosttyRunner {
-                version_stdout,
-                scripts: std::cell::RefCell::new(Vec::new()),
-            }
-        }
-    }
-
-    impl AppleScriptRunner for GhosttyRunner {
-        fn run(&self, script: &str) -> std::io::Result<AppleScriptOutput> {
-            self.scripts.borrow_mut().push(script.to_string());
-            if script.contains(r#"return "VERSION:""#) {
-                Ok(out(true, self.version_stdout, ""))
-            } else {
-                Ok(out(true, "OK\n", ""))
-            }
-        }
-    }
-
-    #[test]
-    fn ghostty_resume_opens_a_window_and_is_exit_0() {
-        for (version_stdout, fork) in [
-            ("VERSION:1.4.0\n", false),
-            ("VERSION:1.4.0\n", true),
-            // Not running: the resume script itself launches Ghostty.
-            ("NOT_RUNNING\n", false),
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            let runner = GhosttyRunner::new(version_stdout);
-            let report =
-                run_resume(dir.path(), "SESSION-1", TerminalKind::Ghostty, fork, &runner);
-            assert_eq!(
-                report.exit_code,
-                exitcode::OK,
-                "{version_stdout:?}: message={:?}",
-                report.message
-            );
-            let scripts = runner.scripts.borrow();
-            assert_eq!(scripts.len(), 2, "version query, then the resume script");
-            assert!(scripts[1].contains("initial input"));
-            let expected_tail = if fork {
-                "claude --resume 'SESSION-1' --fork-session\""
-            } else {
-                "claude --resume 'SESSION-1'\""
-            };
-            assert!(scripts[1].contains(expected_tail), "{}", scripts[1]);
-        }
-    }
-
-    #[test]
-    fn ghostty_older_than_the_minimum_version_is_exit_1_with_the_update_message() {
-        for fork in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
-            let runner = GhosttyRunner::new("VERSION:1.3.1\n");
-            let report =
-                run_resume(dir.path(), "SESSION-1", TerminalKind::Ghostty, fork, &runner);
-            assert_eq!(report.exit_code, exitcode::ERROR);
-            assert_eq!(
-                report.message.as_deref(),
-                Some(
-                    format!(
-                        "shiibar-cc resume: {}",
-                        shiibar_cc_client::ghostty::UNSUPPORTED_VERSION_MESSAGE
-                    )
-                    .as_str()
-                )
-            );
-            assert_eq!(
-                runner.scripts.borrow().len(),
-                1,
-                "no window is opened for an old Ghostty"
-            );
-        }
-    }
-
-    #[test]
-    fn ghostty_tcc_denied_is_exit_3() {
-        let dir = tempfile::tempdir().unwrap();
-        let runner = ScriptedRunner {
-            output: out(
-                false,
-                "",
-                "Not authorized to send Apple events to Ghostty. (-1743)",
-            ),
-        };
-        let report = run_resume(
-            dir.path(),
-            "SESSION-1",
-            TerminalKind::Ghostty,
-            false,
-            &runner,
-        );
-        assert_eq!(report.exit_code, exitcode::TCC_DENIED);
-    }
-
-    #[test]
-    fn ghostty_with_a_relative_cwd_is_exit_1_without_osascript() {
-        let runner = GhosttyRunner::new("VERSION:1.4.0\n");
-        let report = run_resume(
-            Path::new("relative/path"),
-            "SESSION-1",
-            TerminalKind::Ghostty,
-            false,
-            &runner,
-        );
-        assert_eq!(report.exit_code, exitcode::ERROR);
-        assert!(runner.scripts.borrow().is_empty());
-    }
-
-    #[test]
-    fn other_osascript_failure_is_exit_1() {
-        let dir = tempfile::tempdir().unwrap();
-        let runner = ScriptedRunner {
-            output: out(false, "", "some other osascript error"),
-        };
-        let report = run_resume(
-            dir.path(),
-            "SESSION-1",
-            TerminalKind::Iterm2,
-            false,
-            &runner,
-        );
-        assert_eq!(report.exit_code, exitcode::ERROR);
+        assert_eq!(report.message.as_deref(), Some(daemon::DAEMON_NOT_RUNNING));
     }
 }

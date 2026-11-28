@@ -317,7 +317,7 @@ public enum UnifiedListEffect: Equatable, Sendable {
     /// Make the visible surface the key window without moving the keyboard
     /// focus (a click on a section heading — §4.5 "collapsing sections").
     case makeSurfaceKey
-    /// Run a row verb; feed the exit code to `RowInvocationOutcome.classify`.
+    /// Run a row verb; feed its result to `RowInvocationOutcome.classify`.
     case invoke(RowInvocation)
     /// Answer with `.deferredDeselectDue(id:)` once the system double-click
     /// interval has passed since the press (`pressedAt`, system uptime;
@@ -328,7 +328,7 @@ public enum UnifiedListEffect: Equatable, Sendable {
     /// the reason a row cannot be dragged stays this long).
     case scheduleDragRefusalDismiss(id: Int, afterSeconds: Double)
     case closePopover
-    /// Run `shiibar-cc seen <target>`: the selected row's selection lasted
+    /// Send `seen` for the target: the selected row's selection lasted
     /// the §9 time and the row is unreviewed (§4.5 "operations that lower
     /// the unreviewed flag").
     case markRead(target: String)
@@ -492,24 +492,24 @@ public struct ConversationPaneModel: Equatable, Sendable {
     public static let nextTooltip = "Next conversation"
 }
 
-/// What the conversation pane shows after `conversations show` (§4.6
-/// "conversation pane"): the messages; the centered `No conversation to
-/// show` line for a Running row's conversation the index does not have yet
-/// (no message sent — §4.6 "index contents", §8.64); or a one-line error
-/// (exit 2 on a History or Archive view row, any other failure).
+/// What the conversation pane shows after a `conversations_show` request
+/// (§4.6 "conversation pane"): the messages; the centered `No conversation
+/// to show` line for a Running row's conversation the index does not have
+/// yet (no message sent — §4.6 "index contents", §8.64); or a one-line error
+/// (not in the index on a History or Archive view row, any other failure).
 public enum ConversationShowOutcome: Equatable, Sendable {
     case messages
     case noConversation
-    /// Exit 2: not in the index.
+    /// Not in the index.
     case unavailable
     case failed
 
     /// `isRunningRow`: the selected row is a Running row.
-    public static func classify(exitCode: Int32, isRunningRow: Bool) -> ConversationShowOutcome {
-        switch exitCode {
-        case 0: return .messages
-        case 2: return isRunningRow ? .noConversation : .unavailable
-        default: return .failed
+    public static func classify(response: ConversationShowResponse, isRunningRow: Bool) -> ConversationShowOutcome {
+        switch response {
+        case .conversation: return .messages
+        case .notInIndex: return isRunningRow ? .noConversation : .unavailable
+        case .failed: return .failed
         }
     }
 }

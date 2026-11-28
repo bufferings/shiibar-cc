@@ -1,24 +1,17 @@
 //! Black-box exit-code contract tests (DESIGN.md §4.4), against the real
 //! compiled `shiibar-cc` and (where needed) a real `shiibar-ccd` subprocess:
-//! "daemon absent" => 1 for every subcommand (`doctor` is run through its
-//! library entry points, see below); `wait`'s
-//! full 0/1/2/124 spread; selector resolution (exact match / `.` / no
-//! match / ambiguous).
+//! "daemon absent" => 1 for every subcommand; `wait`'s full 0/1/2/124
+//! spread; selector resolution (exact match / `.` / no match / ambiguous).
 //!
-//! `focus`'s 2/3 for a terminal target (no matching session / TCC denied)
-//! are NOT tested here — they require injecting a fake `AppleScriptRunner`,
-//! which only the library-level tests in `src/focus_cmd.rs` can do (this
-//! binary always uses the real `osascript`, out of scope for automated
-//! tests). A `process:` target is tested here: it is exit 2 before any
+//! The daemon runs the terminal operations. Its isolated `PATH` has no
+//! `osascript`, so `focus`'s 2/3 for a terminal target (no matching session
+//! / TCC denied) are tested in the daemon crate with a fake runner instead.
+//! A `process:` target is tested here: the daemon answers it before any
 //! osascript would run (§4.4). Likewise `resume` is only exercised up to its
 //! argument and cwd checks, which come before any osascript.
 
 mod support;
 
-use shiibar_cc::doctor_cmd::{
-    DoctorReport, SpacesSettingReader, exit_code_for, run_doctor, run_doctor_checks,
-};
-use shiibar_cc_client::terminal::{AppleScriptOutput, AppleScriptRunner};
 use serde_json::json;
 use shiibar_cc_proto::HookEvent;
 use std::process::{Command, Stdio};
@@ -69,83 +62,65 @@ fn wait_exits_1_when_daemon_absent() {
     assert_eq!(out.code, 1);
 }
 
-// `doctor` is exercised through its library entry points rather than the
-// binary: the binary probes every supported terminal with the real
-// `osascript` and reads the real `defaults` setting and `~/.claude`, which
-// tests must never touch. The daemon side stays real (a `shiibar-ccd`
-// subprocess on a temp state dir), so the exit code still reflects an actual
-// connection attempt.
+const DAEMON_NOT_RUNNING: &str = shiibar_cc::daemon::DAEMON_NOT_RUNNING;
 
-/// Answers every terminal probe as "not running", so no terminal is
-/// contacted, and records the scripts it was given.
-struct NotRunningScripts {
-    scripts: std::cell::RefCell<Vec<String>>,
-}
-
-impl NotRunningScripts {
-    fn new() -> Self {
-        NotRunningScripts {
-            scripts: std::cell::RefCell::new(Vec::new()),
-        }
+#[test]
+fn the_daemon_operations_exit_1_with_the_daemon_message_when_daemon_absent() {
+    let dir = tempdir();
+    let commands: [&[&str]; 6] = [
+        &["focus", "iterm2:UUID"],
+        &["focused"],
+        &["resume", "--cwd", "/Users/example/p", "SESSION-1"],
+        &["conversations", "search", "rust"],
+        &["conversations", "show", "SESSION-1"],
+        &["conversations", "index", "--json"],
+    ];
+    for args in commands {
+        let out = shiibar_cc(dir.path(), args);
+        assert_eq!(out.code, 1, "{args:?}");
+        assert_eq!(out.stderr.trim(), DAEMON_NOT_RUNNING, "{args:?}");
     }
 }
 
-impl AppleScriptRunner for NotRunningScripts {
-    fn run(&self, script: &str) -> std::io::Result<AppleScriptOutput> {
-        self.scripts.borrow_mut().push(script.to_string());
-        Ok(AppleScriptOutput {
-            success: true,
-            stdout: "NOT_RUNNING\n".to_string(),
-            stderr: String::new(),
-        })
-    }
-}
-
-/// Reports the Space-switch setting as on (the system default).
-struct SpacesOn;
-
-impl SpacesSettingReader for SpacesOn {
-    fn read(&self) -> Option<String> {
-        Some("1".to_string())
-    }
-}
-
-/// Run doctor's human form and its `--json` form against `socket_path`,
-/// with a settings file and PATH inside `dir`. Returns the human report and
-/// the `--json` exit code.
-fn run_doctor_both_forms(dir: &std::path::Path, socket_path: &std::path::Path) -> (DoctorReport, i32) {
-    let settings_path = dir.join("settings.json");
-    let runner = NotRunningScripts::new();
-    let report = run_doctor(socket_path, &settings_path, None, &runner, &SpacesOn);
-    let checks = run_doctor_checks(socket_path, &settings_path, None, &runner, &SpacesOn);
-    assert!(
-        !runner.scripts.borrow().is_empty(),
-        "the terminal probes go through the injected runner"
-    );
-    (report, exit_code_for(&checks))
-}
+// The daemon behind these runs its checks with an isolated PATH and HOME:
+// no `osascript`, no `defaults`, no `~/.claude` of the machine.
 
 #[test]
 fn doctor_exits_1_when_daemon_absent() {
     let dir = tempdir();
-    let (report, json_code) = run_doctor_both_forms(dir.path(), &dir.path().join("shiibar-ccd.sock"));
-    assert_eq!(report.exit_code, 1);
-    assert_eq!(json_code, 1, "--json uses the same exit code (§4.4)");
-    assert!(report.lines.iter().any(|l| l.starts_with("[fail]")), "{:?}", report.lines);
+    for args in [&["doctor"][..], &["doctor", "--json"][..]] {
+        let out = shiibar_cc(dir.path(), args);
+        assert_eq!(out.code, 1, "--json uses the same exit code (§4.4)");
+    }
+    let out = shiibar_cc(dir.path(), &["doctor"]);
+    let lines: Vec<&str> = out.stdout.lines().collect();
+    assert_eq!(lines.len(), 1, "only the daemon check: {lines:?}");
+    assert!(lines[0].starts_with("[fail]"), "{lines:?}");
+    assert!(lines[0].contains("open Shiibar CC first"), "{lines:?}");
 }
 
 #[test]
 fn doctor_exits_0_when_daemon_is_reachable() {
     let dir = tempdir();
     let daemon = TestDaemon::start(dir.path());
-    let (report, json_code) = run_doctor_both_forms(dir.path(), &daemon.sock_path);
-    assert_eq!(report.exit_code, 0, "{:?}", report.lines);
-    assert_eq!(json_code, 0, "--json uses the same exit code (§4.4)");
+    let out = shiibar_cc(&daemon.state_dir, &["doctor"]);
+    assert_eq!(out.code, 0, "{}", out.stdout);
     assert!(
-        report.lines.iter().any(|l| l.starts_with("[ok]   daemon reachable")),
-        "{:?}",
-        report.lines
+        out.stdout.lines().any(|l| l.starts_with("[ok]   daemon reachable")),
+        "{}",
+        out.stdout
     );
+    let json = shiibar_cc(&daemon.state_dir, &["doctor", "--json"]);
+    assert_eq!(json.code, 0, "--json uses the same exit code (§4.4)");
+    let value: serde_json::Value = serde_json::from_str(json.stdout.trim()).unwrap();
+    let ids: Vec<&str> = value["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.first(), Some(&"daemon"));
+    assert!(ids.contains(&"tcc_ghostty") && ids.contains(&"spaces"), "{ids:?}");
 }
 
 // ---- wait: 0 / 2 / 124 (1 is covered above) ----
@@ -363,10 +338,11 @@ fn register_process_session(daemon: &TestDaemon, pid: u32, cwd: &str) {
 
 #[test]
 fn focus_with_an_exact_process_target_is_exit_2_with_its_own_message() {
-    // No daemon: an exact target never consults it (§4.4), and a
-    // `process:` target is rejected before any osascript would run.
+    // The daemon rejects a `process:` target before any osascript would
+    // run (§4.4).
     let dir = tempdir();
-    let out = shiibar_cc(dir.path(), &["focus", "process:48213"]);
+    let daemon = TestDaemon::start(dir.path());
+    let out = shiibar_cc(&daemon.state_dir, &["focus", "process:48213"]);
     assert_eq!(out.code, 2, "stderr={}", out.stderr);
     assert_eq!(out.stderr.trim(), PROCESS_TARGET_MESSAGE);
     assert!(
@@ -514,8 +490,9 @@ fn reconcile_exits_1_when_daemon_absent() {
 #[test]
 fn resume_accepts_terminal_ghostty_and_checks_the_cwd_before_anything_else() {
     let dir = tempdir();
+    let daemon = TestDaemon::start(dir.path());
     let out = shiibar_cc(
-        dir.path(),
+        &daemon.state_dir,
         &["resume", "--cwd", "relative/path", "--terminal", "ghostty", "SESSION-1"],
     );
     assert_eq!(out.code, 1);

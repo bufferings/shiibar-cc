@@ -4,7 +4,7 @@
 //! `subscribe` snapshot and `list`, and the periodic timer.
 //!
 //! The gather itself (`claude agents --json`, `ps`, the terminal scans) is
-//! `shiibar_cc_client::reconcile::gather`. It runs on a blocking thread so
+//! `crate::gather::gather`. It runs on a blocking thread so
 //! the serial request flow (`Core` behind its mutex) never waits on it;
 //! only the application of its result takes the `Core` lock, like any other
 //! request.
@@ -18,10 +18,10 @@ use crate::clock::Clock;
 use crate::core::Core;
 use crate::logging::Logger;
 use crate::{log_error, log_info};
-use shiibar_cc_client::reconcile::{
+use crate::gather::{
     ClaudeAgentsRunner, GatherResult, RealClaudeAgents, SessionEntrypoints, SessionFileEntrypoints, gather,
 };
-use shiibar_cc_client::terminal::{AppleScriptRunner, Osascript, PsRunner, RealPs};
+use crate::terminal::{AppleScriptRunner, Osascript, PsRunner, RealPs};
 use shiibar_cc_proto::ReconcileStatus;
 use std::future::Future;
 use std::path::Path;

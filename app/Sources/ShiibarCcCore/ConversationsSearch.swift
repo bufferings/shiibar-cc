@@ -1,19 +1,18 @@
 // Client-side search logic for the History section and the conversation
 // pane (DESIGN.md §4.6):
-// deciding when a typed query becomes a real `conversations search` (vs
+// deciding when a typed query becomes a real `conversations_search` (vs
 // staying on the browse list), and computing in-body hit locations for the
-// conversation pane's hit navigation. The subprocess call and the SwiftUI rendering
+// conversation pane's hit navigation. The daemon request and the SwiftUI rendering
 // live in ShiibarCcApp; the decisions and the offset math live here so they
 // can be unit-tested table-style.
 
 import Foundation
 
 /// Tunable numbers for the conversation search and pane, pinned to DESIGN.md §9 by a
-/// test. The `NSBackgroundActivityScheduler`/subprocess wiring lives in
-/// ShiibarCcApp (AppKit, not unit-testable in this target).
+/// test. The request wiring lives in ShiibarCcApp.
 public enum ConversationsConstants {
-    /// §9: UI search debounce — the delay before the keystroke launches a
-    /// `conversations search` subprocess (200ms).
+    /// §9: UI search debounce — the delay before the keystroke sends a
+    /// `conversations_search` request (200ms).
     public static let searchDebounceSeconds: Double = 0.2
     /// §9: a message longer than this many characters is folded behind
     /// `Show full message` (the DB still holds the full text).

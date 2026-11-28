@@ -17,7 +17,7 @@ final class ResumeTerminalTests: XCTestCase {
     func testValuesKeysAndBundleIdentifiers() {
         XCTAssertEqual(ResumeTerminal.allCases, [.iterm2, .appleTerminal, .ghostty])
         XCTAssertEqual(ResumeTerminal.allCases.map(\.displayName), ["iTerm2", "Terminal", "Ghostty"])
-        XCTAssertEqual(ResumeTerminal.allCases.map(\.cliValue), ["iterm2", "apple-terminal", "ghostty"])
+        XCTAssertEqual(ResumeTerminal.allCases.map(\.requestValue), ["iterm2", "apple-terminal", "ghostty"])
         XCTAssertEqual(ResumeTerminal.allCases.map(\.bundleIdentifier), [iterm2ID, terminalID, ghosttyID])
         XCTAssertEqual(ResumeTerminal.defaultsKey, "cc.shiibar.resumeTerminal")
         XCTAssertEqual(ResumeTerminal.legacyObservedTerminalKey, "cc.shiibar.lastObservedTerminal")
@@ -97,7 +97,7 @@ final class ResumeTerminalTests: XCTestCase {
         XCTAssertEqual(ResumeTerminal.load(from: defaults), .iterm2)
         for terminal in ResumeTerminal.allCases {
             ResumeTerminal.save(terminal, to: defaults)
-            XCTAssertEqual(defaults.string(forKey: "cc.shiibar.resumeTerminal"), terminal.cliValue)
+            XCTAssertEqual(defaults.string(forKey: "cc.shiibar.resumeTerminal"), terminal.requestValue)
             XCTAssertEqual(ResumeTerminal.load(from: defaults), terminal)
         }
     }

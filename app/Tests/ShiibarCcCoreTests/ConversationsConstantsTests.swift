@@ -12,11 +12,4 @@ final class ConversationsConstantsTests: XCTestCase {
         // §9: fold a message longer than 500 characters.
         XCTAssertEqual(ConversationsConstants.messageFoldCharacterLimit, 500)
     }
-
-
-    func testIndexWarmingCadenceMatchesSpec() {
-        // §9: index warming ~10 minutes, tolerance 5 minutes.
-        XCTAssertEqual(ConversationsIndexWarming.intervalSeconds, 600)
-        XCTAssertEqual(ConversationsIndexWarming.toleranceSeconds, 300)
-    }
 }

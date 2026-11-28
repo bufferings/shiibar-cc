@@ -4,7 +4,7 @@
 //! coalescing, when a `reconcile` request is answered, reports applied
 //! while a gather runs, the periodic timer, and the reconcile status.
 //!
-//! The gather is the real `shiibar_cc_client` gather over fake runners
+//! The gather is the real gather (`shiibar_ccd::gather`) over fake runners
 //! (`claude agents`, `ps`, `osascript`, the sessions registry), the clock is
 //! a `FakeClock` and the timers are fired by hand: nothing here runs a real
 //! command, reads the real `~/.claude` or waits on real time, except the
@@ -12,8 +12,8 @@
 
 mod support;
 
-use shiibar_cc_client::reconcile::{ClaudeAgentsRunner, SessionFileEntrypoints};
-use shiibar_cc_client::terminal::{AppleScriptOutput, AppleScriptRunner, PsOutput, PsRunner};
+use shiibar_ccd::gather::{ClaudeAgentsRunner, SessionFileEntrypoints};
+use shiibar_ccd::terminal::{AppleScriptOutput, AppleScriptRunner, PsOutput, PsRunner};
 use shiibar_cc_proto::{
     codec, HookEvent, InfoResponse, ListResponse, ReconcileResponse, ReconcileSession, ReconcileStatus,
     HookEnv, HookRequest, Request, Status, SubscribeEvent,
@@ -111,7 +111,7 @@ struct Script {
 impl AppleScriptRunner for Script {
     fn run(&self, script: &str) -> std::io::Result<AppleScriptOutput> {
         let ok = |stdout: &str| AppleScriptOutput { success: true, stdout: stdout.to_string(), stderr: String::new() };
-        if script == shiibar_cc_client::iterm2::build_running_script() {
+        if script == shiibar_ccd::iterm2::build_running_script() {
             if self.deny_iterm2 {
                 return Ok(AppleScriptOutput {
                     success: false,
@@ -121,7 +121,7 @@ impl AppleScriptRunner for Script {
             }
             return Ok(ok("RUNNING\n"));
         }
-        if script == shiibar_cc_client::ghostty::build_version_script() {
+        if script == shiibar_ccd::ghostty::build_version_script() {
             return Ok(ok("NOT_RUNNING\n"));
         }
         Ok(ok("DONE\t0\n"))
@@ -508,7 +508,7 @@ async fn reconcile_status_is_broadcast_after_the_rounds_agent_events_and_only_wh
     assert_eq!(status.finished_at, 5_120);
 
     // A denial changes the outcome.
-    daemon.gatherer.set_next(shiibar_cc_client::reconcile::GatherResult {
+    daemon.gatherer.set_next(shiibar_ccd::gather::GatherResult {
         complete: false,
         sessions: vec![session("t-a")],
         permission_denied: vec!["apple-terminal".to_string()],
