@@ -205,10 +205,13 @@ fn cmd_doctor(args: &[String]) -> i32 {
 }
 
 fn cmd_setup(args: &[String]) -> i32 {
-    if !args.is_empty() {
-        eprintln!("usage: shiibar-cc setup");
-        return 1;
-    }
+    let marketplace = match shiibar_cc::setup_cmd::parse_setup_args(args, &current_dir_or_dot()) {
+        Ok(marketplace) => marketplace,
+        Err(message) => {
+            eprintln!("{message}");
+            return 1;
+        }
+    };
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         eprintln!("shiibar-cc setup: HOME is not set");
         return 1;
@@ -218,6 +221,7 @@ fn cmd_setup(args: &[String]) -> i32 {
         shiibar_cc::setup_cmd::resolve_claude(std::env::var_os("PATH").as_deref(), Some(&home));
     shiibar_cc::setup_cmd::run_setup(
         &settings,
+        &marketplace,
         claude.as_deref(),
         &mut shiibar_cc::setup_cmd::ProcessRunner,
         &mut std::io::stdout(),

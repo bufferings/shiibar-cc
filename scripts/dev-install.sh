@@ -9,15 +9,21 @@
 # register the app as a Login Item (by launching it once — the app
 # auto-registers via SMAppService on first launch only and never
 # re-registers after a user turns it off, DESIGN.md §4.5), and install or
-# update the hooks plugin by running the bundled `shiibar-cc setup`.
+# update the hooks plugin by running the bundled
+# `shiibar-cc setup --marketplace "$ROOT"`.
 #
 # This script never touches ~/.claude/settings.json itself: hooks are
 # shipped as a Claude Code plugin (this repository doubles as the
 # marketplace, DESIGN.md §4.1/§8.19), so Claude Code — not this script —
 # merges the plugin's hooks into the user's settings when `shiibar-cc setup`
-# runs `claude plugin install`. The plugin logic (which `claude` commands to
-# run, depending on the plugin's `enabledPlugins` entry) lives in that
-# command (DESIGN.md §4.4), shared with the cask's postflight.
+# runs `claude plugin install`. Passing this checkout as the marketplace
+# makes Claude Code read the plugin straight from its plugin/ directory, so
+# the installed hooks match the binaries built here, and edits under
+# plugin/ take effect from the next Claude Code session. The plugin logic
+# (which `claude` commands to run, depending on the plugin's
+# `enabledPlugins` entry and the registered marketplace source) lives in
+# that command (DESIGN.md §4.4), shared with the cask's postflight, which
+# runs it without `--marketplace` (the GitHub repository).
 
 set -euo pipefail
 
@@ -143,9 +149,9 @@ echo
 echo "==> hooks setup"
 # A failed plugin install/update must not stop the rest of the install (the
 # app launch below still matters); report it and say how to retry.
-if ! "$APP_PATH/Contents/Helpers/shiibar-cc" setup; then
+if ! "$APP_PATH/Contents/Helpers/shiibar-cc" setup --marketplace "$ROOT"; then
   echo "warning: the hooks plugin setup failed (see the messages above)." >&2
-  echo "Re-run it with: $BIN_DIR/shiibar-cc setup" >&2
+  echo "Re-run it with: $BIN_DIR/shiibar-cc setup --marketplace \"$ROOT\"" >&2
 fi
 
 echo

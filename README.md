@@ -250,9 +250,9 @@ shiibar-cc setup
 
 `shiibar-cc setup` runs `claude plugin marketplace add bufferings/shiibar-cc`
 and `claude plugin install shiibar-cc@shiibar-cc` when the plugin is not
-installed, updates it when it is enabled, and leaves it alone (printing the
-command to enable it) when you disabled it. It doesn't need the app to be
-running.
+installed, updates it when it is enabled (installing it again from GitHub if
+it came from a local checkout), and leaves it alone (printing the command to
+enable it) when you disabled it. It doesn't need the app to be running.
 
 Then open Shiibar CC once (from Spotlight or `/Applications`) to grant the
 notification permission — this also registers it as a Login Item. It asks for
@@ -301,13 +301,15 @@ the menu bar app as `Shiibar CC.app` (installed to `~/Applications` by
 default), code-signs it locally, symlinks `shiibar-cc` / `shiibar-ccd` /
 `shiibar-cc-hook` onto `~/.local/bin`, and
 launches the app once (which registers it as a Login Item and starts the
-daemon). It also runs `shiibar-cc setup` to install or update the hooks
-plugin (see the Homebrew section above for what it does), and points you at
-`shiibar-cc doctor` to verify everything end to end. If the plugin setup
-fails, the install continues; run it again yourself:
+daemon). It also runs `shiibar-cc setup --marketplace <this checkout>` to
+install or update the hooks plugin from your checkout instead of GitHub (see
+the Homebrew section above for what `setup` does), so the hooks come from
+the checkout's `plugin/` directory, and points you at `shiibar-cc doctor` to verify
+everything end to end. If the plugin setup fails, the install continues; run
+it again yourself from the checkout:
 
 ```sh
-shiibar-cc setup
+shiibar-cc setup --marketplace .
 ```
 
 To remove it:

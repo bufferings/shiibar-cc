@@ -137,8 +137,12 @@ SHIIBAR_CC_STATE_DIR=$(mktemp -d) cargo run -p shiibar-ccd -- --foreground
   `shiibar-cc-hook <event>` を実行するだけで、`shiibar-cc-hook` は PATH で解決する(`scripts/dev-install.sh` が `~/.local/bin/shiibar-cc-hook` を張る。
   インストールせずに試す場合は、`cargo build -p shiibar-cc-hook` の後に `target/debug/` を PATH の先頭に入れて Claude Code を起動する。
   daemon も同じ作業ツリーのビルドにする — `scripts/dev-reload.sh` または `cargo run -p shiibar-ccd -- --foreground`。`hook` の要求を知らない daemon は、要求を受け付けない)
-- **作業ツリーの `plugin/` を読み込ませる(`plugin.json` の version を上げない)**: インストール済みのプラグインは、version が変わるまで
-  キャッシュのコピーが使われ続ける(DESIGN.md §4.1)ので、作業ツリーの `report.sh` を試す場合は、次のコマンドで Claude Code を起動する。
+- **作業ツリーの `plugin/` を読み込ませる(`plugin.json` の version を上げない)**: `scripts/dev-install.sh` は、リポジトリをマーケットプレイスの
+  取得先として `shiibar-cc setup --marketplace <リポジトリのパス>` を実行する(DESIGN.md §4.1・§4.4)。このプラグインは、キャッシュにコピーされず、
+  作業ツリーの `plugin/` から読まれるので、`plugin/` の変更は、次のセッションの開始(またはセッションの中での `/reload-plugins`)で反映される。
+  取得先を GitHub に戻す場合は、プラグインが有効な状態で、引数なしの `shiibar-cc setup` を実行する
+- **`dev-install.sh` を使わずに作業ツリーの `plugin/` を試す**: GitHub から入れたプラグイン(brew の版など)は、version が変わるまで
+  キャッシュのコピーが使われ続ける(DESIGN.md §4.1)ので、次のコマンドで Claude Code を起動する。
 
   ```sh
   claude --plugin-dir <リポジトリのパス>/plugin
@@ -310,9 +314,10 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   (`SHIIBAR_CC_BIN_DIR` で上書き可)には bundle 内バイナリ(`shiibar-cc` / `shiibar-ccd` / `shiibar-cc-hook`)へのシンボリックリンクを配置する。
   最後にアプリを 1 回起動する(Login Item として自己登録。§4.5)。hooks は Claude Code
   プラグインとして配布するため(§4.1/§8.19)、`~/.claude/settings.json` はこのスクリプトが
-  一切触らない。プラグインの導入と更新は、同梱した `shiibar-cc` の `setup` を実行して行う
-  (`enabledPlugins` の値による 3 つの分岐は DESIGN.md §4.4)。`setup` が失敗しても、インストールは続行し、
-  警告と再実行のコマンドを表示する。手でプラグインを導入または更新する場合も、`shiibar-cc setup` を実行する
+  一切触らない。プラグインの導入と更新は、同梱した `shiibar-cc` の `setup --marketplace <リポジトリのパス>` を実行して行い、
+  プラグインはリポジトリの `plugin/` から読まれる(上記「hooks の検証」。`enabledPlugins` の値と登録済みの取得先による分岐は DESIGN.md §4.4)。
+  `setup` が失敗しても、インストールは続行し、警告と再実行のコマンドを表示する。手でプラグインを導入または更新する場合も、`shiibar-cc setup` を実行する
+  (引数なしでは、取得先が GitHub になる)
 - `scripts/dev-uninstall.sh`: 一段のみ(引数を取らない。DESIGN.md §8.20)。`.app`
   (Login Item 登録ごと)・`~/.local/bin/` のシンボリックリンク・state dir
   (`SHIIBAR_CC_STATE_DIR` の既定パス)・`defaults delete cc.shiibar.menubar`・

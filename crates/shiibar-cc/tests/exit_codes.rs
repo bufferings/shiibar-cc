@@ -562,10 +562,12 @@ fn resume_usage_lists_ghostty() {
 // script that only records its arguments ----
 
 /// A temp HOME and a PATH holding only a fake `claude` that appends its
-/// arguments to `claude.log` and exits with `exit_code`.
+/// arguments to `claude.log`, prints `listing` for `plugin marketplace list
+/// --json`, and exits with `exit_code`.
 fn fake_claude_env(
     root: &std::path::Path,
     exit_code: i32,
+    listing: &str,
 ) -> (std::path::PathBuf, std::path::PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let home = root.join("home");
@@ -573,9 +575,12 @@ fn fake_claude_env(
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::fs::create_dir_all(&bin).unwrap();
     let log = root.join("claude.log");
+    let listing_file = root.join("listing.json");
+    std::fs::write(&listing_file, listing).unwrap();
     let script = format!(
-        "#!/bin/sh\necho \"$*\" >> '{}'\nexit {exit_code}\n",
-        log.display()
+        "#!/bin/sh\necho \"$*\" >> '{}'\nif [ \"$*\" = 'plugin marketplace list --json' ]; then /bin/cat '{}'; fi\nexit {exit_code}\n",
+        log.display(),
+        listing_file.display()
     );
     std::fs::write(bin.join("claude"), script).unwrap();
     std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -586,9 +591,13 @@ fn run_setup_cli(
     state_dir: &std::path::Path,
     home: &std::path::Path,
     path: &std::path::Path,
+    args: &[&str],
+    cwd: &std::path::Path,
 ) -> support::CliOutcome {
     let output = Command::new(env!("CARGO_BIN_EXE_shiibar-cc"))
         .arg("setup")
+        .args(args)
+        .current_dir(cwd)
         .env("SHIIBAR_CC_STATE_DIR", state_dir)
         .env("HOME", home)
         .env("PATH", path)
@@ -601,42 +610,101 @@ fn run_setup_cli(
     }
 }
 
+const LISTED_GITHUB: &str =
+    r#"[{"name":"shiibar-cc","source":"github","repo":"bufferings/shiibar-cc"}]"#;
+
 #[test]
 fn setup_updates_an_enabled_plugin_without_a_daemon() {
     let dir = tempdir();
-    let (home, bin) = fake_claude_env(dir.path(), 0);
+    let (home, bin) = fake_claude_env(dir.path(), 0, LISTED_GITHUB);
     std::fs::write(
         home.join(".claude/settings.json"),
         r#"{"enabledPlugins":{"shiibar-cc@shiibar-cc":true}}"#,
     )
     .unwrap();
-    let out = run_setup_cli(&dir.path().join("state"), &home, &bin);
+    let out = run_setup_cli(&dir.path().join("state"), &home, &bin, &[], dir.path());
     assert_eq!(out.code, 0, "{}", out.stderr);
+    // The listing is read, not shown.
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
     let log = std::fs::read_to_string(dir.path().join("claude.log")).unwrap();
     assert_eq!(
         log,
-        "plugin marketplace update shiibar-cc\nplugin update shiibar-cc@shiibar-cc\n"
+        "plugin marketplace list --json\nplugin marketplace update shiibar-cc\nplugin update shiibar-cc@shiibar-cc\n"
     );
+}
+
+#[test]
+fn setup_with_a_relative_directory_registers_it_by_absolute_path() {
+    let dir = tempdir();
+    let (home, bin) = fake_claude_env(dir.path(), 0, LISTED_GITHUB);
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        r#"{"enabledPlugins":{"shiibar-cc@shiibar-cc":true}}"#,
+    )
+    .unwrap();
+    let checkout = dir.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    let out = run_setup_cli(
+        &dir.path().join("state"),
+        &home,
+        &bin,
+        &["--marketplace", "checkout"],
+        dir.path(),
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let log = std::fs::read_to_string(dir.path().join("claude.log")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 4, "{log}");
+    assert_eq!(lines[0], "plugin marketplace list --json");
+    assert_eq!(lines[1], "plugin marketplace remove shiibar-cc");
+    // The child's cwd may be reported through a symlinked temp dir, so
+    // compare canonicalized paths.
+    let added = lines[2]
+        .strip_prefix("plugin marketplace add ")
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(std::path::Path::new(added).is_absolute(), "{log}");
+    assert_eq!(
+        std::fs::canonicalize(added).unwrap(),
+        std::fs::canonicalize(&checkout).unwrap()
+    );
+    assert_eq!(lines[3], "plugin install shiibar-cc@shiibar-cc");
+}
+
+#[test]
+fn setup_rejects_unknown_arguments_and_a_missing_value() {
+    let dir = tempdir();
+    let (home, bin) = fake_claude_env(dir.path(), 0, LISTED_GITHUB);
+    for args in [&["--marketplace"][..], &["--force"]] {
+        let out = run_setup_cli(&dir.path().join("state"), &home, &bin, args, dir.path());
+        assert_eq!(out.code, 1, "{args:?}");
+        assert!(
+            out.stderr
+                .contains("usage: shiibar-cc setup [--marketplace <source>]"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
+    assert!(!dir.path().join("claude.log").exists());
 }
 
 #[test]
 fn setup_stops_at_the_first_failing_claude_command() {
     let dir = tempdir();
-    let (home, bin) = fake_claude_env(dir.path(), 1);
-    let out = run_setup_cli(&dir.path().join("state"), &home, &bin);
+    let (home, bin) = fake_claude_env(dir.path(), 1, "[]");
+    let out = run_setup_cli(&dir.path().join("state"), &home, &bin, &[], dir.path());
     assert_eq!(out.code, 1);
     let log = std::fs::read_to_string(dir.path().join("claude.log")).unwrap();
-    assert_eq!(log, "plugin marketplace add bufferings/shiibar-cc\n");
+    assert_eq!(log, "plugin marketplace list --json\n");
     assert!(out.stderr.contains("failed"), "{}", out.stderr);
 }
 
 #[test]
 fn setup_without_claude_exits_1_with_its_own_message_not_the_daemon_one() {
     let dir = tempdir();
-    let (home, _bin) = fake_claude_env(dir.path(), 0);
+    let (home, _bin) = fake_claude_env(dir.path(), 0, "[]");
     let empty = dir.path().join("empty-bin");
     std::fs::create_dir_all(&empty).unwrap();
-    let out = run_setup_cli(&dir.path().join("state"), &home, &empty);
+    let out = run_setup_cli(&dir.path().join("state"), &home, &empty, &[], dir.path());
     assert_eq!(out.code, 1);
     assert!(
         out.stderr

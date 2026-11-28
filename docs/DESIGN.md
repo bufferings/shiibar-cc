@@ -453,6 +453,12 @@ reconcile は Claude 自身の権威ある登録簿を正とするので、「�
     `setup` を自動実行する — §4.5。ソースビルドでは `scripts/dev-install.sh` が実行する)。`~/.claude/settings.json` は手編集しない(プラグインの
     hooks はユーザー設定と自動マージされ、導入の記録は Claude Code が `enabledPlugins` に書く)。
     撤去は `claude plugin uninstall shiibar-cc`
+  - **ソースビルドでは、プラグインを手元のリポジトリから読む**: `scripts/dev-install.sh` は、`setup` に、リポジトリの絶対パスを
+    マーケットプレイスの取得先として渡す(`setup --marketplace <リポジトリのパス>` — §4.4)。ディレクトリのマーケットプレイスのプラグインは、
+    キャッシュにコピーされず、そのディレクトリから読まれる(§7-5)ので、hooks は作業ツリーの `plugin/` のものになり、
+    `plugin/` の変更は、version を上げなくても、次のセッションの開始(または `/reload-plugins`)で反映される
+    (ブランチを切り替えた場合、`plugin/` はすぐに切り替わり、バイナリは `dev-install.sh` を再実行するまで変わらない)。
+    プラグインが有効な場合に、引数なしの `setup` を実行すると、取得先は GitHub に戻る
 
 ### 4.2 shiibar-ccd(`crates/shiibar-ccd`)
 
@@ -823,7 +829,7 @@ shiibar-cc conversations index [--json]           # 会話索引の更新(差分
 shiibar-cc conversations search [<query>] [--json] # 会話の検索(追いつき込み。クエリ無しは全件 = browse。conversations_search の要求)
 shiibar-cc conversations show <session-id> [--json] # 会話全文の取得(conversations_show の要求)
 shiibar-cc doctor [--json]    # 診断(下記。doctor の要求)
-shiibar-cc setup              # hooks プラグインの導入と更新(daemon に接続しない。下記)
+shiibar-cc setup [--marketplace <source>]  # hooks プラグインの導入と更新(daemon に接続しない。下記)
 ```
 
 - **CLI は daemon のクライアントである**: `setup` を除くどのサブコマンドも daemon に要求を送り、ターミナルの操作、会話の索引、doctor の検査を自分では実行しない
@@ -916,19 +922,33 @@ shiibar-cc setup              # hooks プラグインの導入と更新(daemon �
 - **setup**: hooks プラグイン(§4.1)を、Claude Code の CLI で導入または更新する。**daemon に接続しない唯一のサブコマンドである**
   (daemon とアプリが起動していなくても動作する。上記の、daemon に接続できない場合の規則の対象外)。
   brew cask の postflight(§4.5「配布」)と `scripts/dev-install.sh` がこのコマンドを実行する。自動の実行が失敗した場合と、brew 以外の方法でアプリを入れた場合は、利用者が実行する。
-  導入と更新の処理を 1 か所にするため、どの経路もこのコマンドを使う。引数は取らない(引数があれば、stderr に usage を出力して exit 1)
-  - `~/.claude/settings.json` を JSON として解釈し、`enabledPlugins` の `shiibar-cc@shiibar-cc` の値で、次の 3 つに分岐する:
-    1. 項目が無い(ファイルが無い場合を含む): `claude plugin marketplace add bufferings/shiibar-cc` → `claude plugin install shiibar-cc@shiibar-cc`
-    2. 値が `true`: `claude plugin marketplace update shiibar-cc` → `claude plugin update shiibar-cc@shiibar-cc`。
-       両方が、この順で必要である(`marketplace update` はマーケットプレイスのクローンを更新するだけで、`plugin update` は手元のクローンからしか入れない — §7-5・§8.28)。
-       アプリの更新と同時に hooks を更新し、利用者のマーケットプレイスの自動更新の設定に依存しないため
-    3. それ以外の値(`false` など): `claude` を実行しない(無効にしたプラグインを、有効に戻さず、更新しない)。
+  導入と更新の処理を 1 か所にするため、どの経路もこのコマンドを使う
+  - `--marketplace <source>`: マーケットプレイス `shiibar-cc` の取得先で、`claude plugin marketplace add` に渡す値である。
+    省略時は `bufferings/shiibar-cc`(GitHub)。値がディレクトリとして存在すればディレクトリ、そうでなければ GitHub の `owner/name` として扱う。
+    ディレクトリの相対パスは、実行時のカレントディレクトリで絶対パスにしてから使う。
+    利用者と cask の postflight は引数を付けずに実行し、`scripts/dev-install.sh` は手元のリポジトリの絶対パスを渡す(§4.1)。
+    未知の引数と、値の無い `--marketplace` は、stderr に usage を出力して exit 1
+  - `~/.claude/settings.json` を JSON として解釈し、`enabledPlugins` の `shiibar-cc@shiibar-cc` の値で、次の 3 つに分岐する。
+    1 と 2 では、最初に `claude plugin marketplace list --json` で、名前が `shiibar-cc` のマーケットプレイスの登録と取得先を読む(出力の形は §7-5):
+    1. 項目が無い(ファイルが無い場合を含む): `claude plugin marketplace add <source>` → `claude plugin install shiibar-cc@shiibar-cc`。
+       `shiibar-cc` が別の取得先で登録済みの場合は、先に `claude plugin marketplace remove shiibar-cc` を実行する
+    2. 値が `true`:
+       - 登録済みの取得先が指定の取得先と同じ: `claude plugin marketplace update shiibar-cc` → `claude plugin update shiibar-cc@shiibar-cc`。
+         両方が、この順で必要である(`marketplace update` はマーケットプレイスのクローンを更新するだけで、`plugin update` は手元のクローンからしか入れない — §7-5・§8.28)。
+         アプリの更新と同時に hooks を更新し、利用者のマーケットプレイスの自動更新の設定に依存しないため
+       - 違う、または登録が無い: `claude plugin marketplace remove shiibar-cc`(登録がある場合だけ)→ `claude plugin marketplace add <source>` →
+         `claude plugin install shiibar-cc@shiibar-cc`(`marketplace remove` は、そのマーケットプレイスから入れたプラグインもアンインストールする — §7-5)
+    3. それ以外の値(`false` など): `claude` を実行しない(無効にしたプラグインを、有効に戻さず、更新しない。取得先の違いも無視する)。
        標準出力に、無効にされていることと、有効にするコマンド `claude plugin enable shiibar-cc@shiibar-cc` を出力し、exit 0
+  - 取得先の比較: GitHub は `owner/name` と一覧の `repo` を比べる。ディレクトリは、両方のパスを正規化(シンボリックリンクを解決した絶対パス。
+    解決できなければ文字どおり)して一覧の `path` と比べる。一覧を JSON として解釈できない場合と、`source` が `github` と `directory` 以外の場合は、
+    別の取得先で登録済みとして扱う(`marketplace remove` から実行して、登録し直す)
+  - `marketplace list` の標準出力は利用者に見せない(標準エラー出力は見せる)。このコマンドの失敗は、ほかのコマンドの失敗と同じ扱いである(下記)
   - `settings.json` を読み取れない場合と、JSON として解釈できない場合は、`claude` を実行せずに exit 1(stderr に理由)
   - `claude` は、PATH で探し、無ければ `$HOME/.local/bin/claude` を使用する(Claude Code の CLI のインストーラーの配置先である。
     cask の postflight はログインシェルの外で実行されるので、PATH が、シェルの設定ファイルが加える場所を含まない)。
     見つからないことがエラーになるのは、実行するコマンドがある分岐(1 と 2)だけで、exit 1 で、stderr に Claude Code の CLI が見つからない旨を出力する
-  - 実行する `claude` のコマンドの標準出力と標準エラー出力は、そのまま利用者に見せる。
+  - 実行する `claude` のコマンド(`marketplace list` を除く)の標準出力と標準エラー出力は、そのまま利用者に見せる。
     コマンドが 0 以外で終了した場合(起動できない場合を含む)は、続くコマンドを実行せずに exit 1 で、stderr に失敗したコマンドを出力する
   - exit code は 0 成功(3 の分岐を含む)/ 1 上記のエラーである(共通系統のうち 2 と 3 は使わない)
 
@@ -2552,6 +2572,14 @@ M5 以降のマイルストーンはこの表には足さない — 各回の範
      マーケットプレイスのクローンを更新するだけでインストール済み plugin は変わらず、
      `claude plugin update <plugin>@<marketplace>` は手元のクローンからしか入れない →
      配達は `marketplace update` → `plugin update` の順で両方実行する(`shiibar-cc setup`。cask の postflight と `scripts/dev-install.sh` が実行する。§4.4・§8.28)
+   - ディレクトリのマーケットプレイス(Claude Code 2.1.332 で実行して確認。2026-11-29):
+     `claude plugin marketplace add <ディレクトリの絶対パス>` で手元のディレクトリを登録できる。このマーケットプレイスのプラグインは、
+     キャッシュにコピーされず、そのディレクトリから読まれ、ディレクトリの中の変更は次のセッションの開始(または `/reload-plugins`)で反映される。
+     `claude plugin marketplace update <name>` は成功する(ディレクトリを検証するだけである)。`claude plugin update` は「nothing to update」と出力して exit 0 で終わる。`scripts/dev-install.sh` がこれを使う(§4.1・§4.4)
+   - `claude plugin marketplace remove <name>` は、そのマーケットプレイスから入れたプラグインもアンインストールする(同上で確認)
+   - `claude plugin marketplace list --json` は、マーケットプレイスの配列を標準出力に出す(同上で確認)。各要素は `name`、`source`、
+     `installLocation` などを持ち、GitHub は `"source":"github","repo":"<owner>/<name>"`、ディレクトリは `"source":"directory","path":"<絶対パス>"` である。
+     `shiibar-cc setup` が、登録済みの取得先の比較に使う(§4.4)
    - **hardened runtime 下でも focus は動く(entitlement 不要と確定)**: 公証済みの v0.1.0(brew 版)の
      実機で、アプリ発の focus と CLI の TCC プローブがともに成功(2026-07-09)。Apple Events を送るのは
      子プロセスとして spawn した `/usr/bin/osascript` で、親が hardened runtime でも
