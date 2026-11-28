@@ -1,4 +1,4 @@
-//! Selector resolution shared by `wait` / `focus` / `remove` (DESIGN.md
+//! Selector resolution shared by `focus` / `remove` / `seen` (DESIGN.md
 //! §4.4): a target's exact string, or `.` meaning "the agent whose `cwd`
 //! equals the caller's current directory" (cwd *substring* matching is
 //! deliberately out of scope, §8.10).
@@ -33,9 +33,8 @@ impl Selector {
     }
 }
 
-/// Selector resolution failure (DESIGN.md §4.4 exit code table maps
-/// `NoMatch` to exit 2; this crate leaves the `Ambiguous` mapping to the
-/// caller — shiibar-cc treats it as exit 1, see the M2 completion report).
+/// Selector resolution failure. shiibar-cc maps `NoMatch` to exit 2 and
+/// `Ambiguous` to exit 1 (DESIGN.md §4.4 "selector").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectError {
     NoMatch,

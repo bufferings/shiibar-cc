@@ -2,6 +2,7 @@
 //! `list` response verbatim; the default text form is an aligned
 //! "status / label / elapsed time / target" table.
 
+use crate::daemon;
 use crate::exitcode;
 use shiibar_cc_client::label::format_cwd_label;
 use shiibar_cc_proto::{Agent, ListResponse, Request, Status};
@@ -24,11 +25,7 @@ pub fn run_list(socket_path: &Path, json: bool) -> ListReport {
                 stdout: line.trim_end().to_string(),
                 stderr: None,
             },
-            Err(e) => ListReport {
-                exit_code: exitcode::ERROR,
-                stdout: String::new(),
-                stderr: Some(format!("shiibar-cc list: {e}")),
-            },
+            Err(e) => failed(e),
         }
     } else {
         match shiibar_cc_client::connection::request::<ListResponse>(socket_path, &Request::List) {
@@ -37,12 +34,19 @@ pub fn run_list(socket_path: &Path, json: bool) -> ListReport {
                 stdout: format_table(&resp.agents, now_epoch_secs()),
                 stderr: None,
             },
-            Err(e) => ListReport {
-                exit_code: exitcode::ERROR,
-                stdout: String::new(),
-                stderr: Some(format!("shiibar-cc list: {e}")),
-            },
+            Err(e) => failed(e),
         }
+    }
+}
+
+/// A failed request (§4.4): the daemon-not-running line when the connection
+/// fails, otherwise `shiibar-cc list: <reason>`. Exit 1 either way.
+fn failed(error: shiibar_cc_client::ClientError) -> ListReport {
+    let failure = daemon::failure("shiibar-cc list", error);
+    ListReport {
+        exit_code: failure.exit_code,
+        stdout: String::new(),
+        stderr: Some(failure.message),
     }
 }
 

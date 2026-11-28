@@ -1,9 +1,9 @@
 //! shiibar-cc's command implementations, as a library: `main.rs` is a thin
 //! wrapper (arg parsing + the real socket path), so integration tests can
 //! call these directly with a temp socket path without spawning the
-//! compiled binary. The terminal operations, the conversations index and
-//! doctor run in the daemon; these commands send it requests (DESIGN.md
-//! §4.4).
+//! compiled binary. Every command only sends the daemon requests: the
+//! terminal operations, reconcile, the conversations index and doctor run
+//! in the daemon (DESIGN.md §4.4).
 
 pub mod conversations_cmd;
 pub mod daemon;
@@ -15,5 +15,4 @@ pub mod reconcile_cmd;
 pub mod remove_cmd;
 pub mod resume_cmd;
 pub mod seen_cmd;
-pub mod wait_cmd;
-pub mod watch_cmd;
+pub mod subscribe_cmd;

@@ -3,6 +3,7 @@
 //! status. The daemon gathers and applies; this command runs no `claude`,
 //! `ps` or `osascript` itself.
 
+use crate::daemon;
 use crate::exitcode;
 use shiibar_cc_proto::{ReconcileResponse, ReconcileStatus, Request};
 use std::path::Path;
@@ -16,9 +17,9 @@ use std::path::Path;
 ///   (`permission_denied` is not empty). The other terminals' results were
 ///   still applied by the daemon (§3.5).
 pub fn run_reconcile(socket_path: &Path) -> (i32, Option<String>) {
-    match shiibar_cc_client::connection::request::<ReconcileResponse>(socket_path, &Request::Reconcile) {
+    match daemon::request::<ReconcileResponse>(socket_path, &Request::Reconcile, "shiibar-cc reconcile") {
         Ok(resp) => outcome(&resp.reconcile),
-        Err(e) => (exitcode::ERROR, Some(format!("shiibar-cc reconcile: {e}"))),
+        Err(f) => (f.exit_code, Some(f.message)),
     }
 }
 
@@ -135,6 +136,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (code, err) = run_reconcile(&dir.path().join("no-socket"));
         assert_eq!(code, exitcode::ERROR);
-        assert!(err.is_some());
+        assert_eq!(err.as_deref(), Some(daemon::DAEMON_NOT_RUNNING));
     }
 }

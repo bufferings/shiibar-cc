@@ -1,11 +1,10 @@
-//! shiibar-cc: CLI for shiibar-ccd (list / wait / watch / focus / ...).
+//! shiibar-cc: CLI for shiibar-ccd (list / subscribe / focus / ...).
 //!
 //! Spec: docs/DESIGN.md §4.4. Thin by design: argument parsing and wiring
 //! the real socket path into `shiibar-cc`'s library functions, which do the
 //! actual work and are what the test suite drives.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -14,8 +13,7 @@ fn main() {
 
     let code = match cmd.as_deref() {
         Some("list") => cmd_list(&rest),
-        Some("wait") => cmd_wait(&rest),
-        Some("watch") => cmd_watch(&rest),
+        Some("subscribe") => cmd_subscribe(&rest),
         Some("focus") => cmd_focus(&rest),
         Some("focused") => cmd_focused(&rest),
         Some("reconcile") => cmd_reconcile(&rest),
@@ -34,7 +32,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "usage: shiibar-cc <list|wait|watch|focus|focused|reconcile|remove|seen|resume|conversations|doctor> ..."
+        "usage: shiibar-cc <list|subscribe|focus|focused|reconcile|remove|seen|resume|conversations|doctor> ..."
     );
     eprintln!("see docs/DESIGN.md §4.4 for each subcommand's arguments");
 }
@@ -55,55 +53,13 @@ fn cmd_list(args: &[String]) -> i32 {
     report.exit_code
 }
 
-fn cmd_wait(args: &[String]) -> i32 {
-    let mut selector = None;
-    let mut status_arg = None;
-    let mut timeout = None;
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--status" => status_arg = it.next().cloned(),
-            "--timeout" => {
-                timeout = it
-                    .next()
-                    .and_then(|s| s.parse::<u64>().ok())
-                    .map(Duration::from_secs)
-            }
-            other if selector.is_none() => selector = Some(other.to_string()),
-            other => {
-                eprintln!("shiibar-cc wait: unexpected argument '{other}'");
-                return 1;
-            }
-        }
-    }
-    let (Some(selector), Some(status_arg)) = (selector, status_arg) else {
-        eprintln!(
-            "usage: shiibar-cc wait <selector> --status idle|working|waiting [--timeout SEC]"
-        );
-        return 1;
-    };
-    let Some(want) = shiibar_cc::wait_cmd::parse_status(&status_arg) else {
-        eprintln!(
-            "shiibar-cc wait: unknown status '{status_arg}' (expected idle|working|waiting)"
-        );
-        return 1;
-    };
-
-    let (code, err) = shiibar_cc::wait_cmd::run_wait(
-        &shiibar_cc_client::resolve_socket_path(),
-        &selector,
-        current_dir_or_dot(),
-        want,
-        timeout,
-    );
+fn cmd_subscribe(_args: &[String]) -> i32 {
+    let (code, err) =
+        shiibar_cc::subscribe_cmd::run_subscribe(&shiibar_cc_client::resolve_socket_path(), std::io::stdout());
     if let Some(e) = err {
         eprintln!("{e}");
     }
     code
-}
-
-fn cmd_watch(_args: &[String]) -> i32 {
-    shiibar_cc::watch_cmd::run_watch(&shiibar_cc_client::resolve_socket_path(), std::io::stdout())
 }
 
 fn cmd_focus(args: &[String]) -> i32 {

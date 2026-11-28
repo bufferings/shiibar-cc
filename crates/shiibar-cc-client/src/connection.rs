@@ -1,7 +1,7 @@
 //! Socket connection helpers: state dir / socket path resolution (the same
 //! rule as the daemon and `shiibar-cc-hook`) and a blocking one-shot
 //! request/response round trip over the Unix socket, plus a `subscribe`
-//! stream reader with an optional per-call deadline (used by `wait`).
+//! stream reader with an optional per-call deadline.
 //!
 //! Every function that actually talks to the socket takes the socket path
 //! as an explicit parameter rather than reading `SHIIBAR_CC_STATE_DIR` itself.
@@ -17,9 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// Errors from talking to shiibar-ccd. Every variant maps to shiibar-cc exit
-/// code 1 ("connection / internal error, including daemon absent", DESIGN.md §4.4) unless a
-/// caller specifically reinterprets it (e.g. `wait`'s timeout, which is
-/// modeled as `Ok(WaitOutcome::TimedOut)`, not an error at all).
+/// code 1 ("connection / internal error, including daemon absent", DESIGN.md §4.4).
 #[derive(Debug)]
 pub enum ClientError {
     /// Couldn't even connect (daemon absent, stale/missing socket, ...).

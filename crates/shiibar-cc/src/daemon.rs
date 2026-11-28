@@ -1,7 +1,7 @@
-//! The requests `focus`, `focused`, `resume`, `doctor` and `conversations`
-//! send to the daemon, which runs the operation (DESIGN.md §4.4). Without
-//! a daemon these commands cannot do anything, so a failed connection is
-//! reported as the daemon not running.
+//! Sending one request to the daemon and turning a failure into the exit
+//! code and stderr every subcommand shares (DESIGN.md §4.4). Every command
+//! is a client of the daemon and cannot do anything without one, so a
+//! failed connection is reported as the daemon not running.
 
 use crate::exitcode;
 use serde::de::DeserializeOwned;

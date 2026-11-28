@@ -1,7 +1,8 @@
 //! Black-box exit-code contract tests (DESIGN.md §4.4), against the real
 //! compiled `shiibar-cc` and (where needed) a real `shiibar-ccd` subprocess:
-//! "daemon absent" => 1 for every subcommand; `wait`'s full 0/1/2/124
-//! spread; selector resolution (exact match / `.` / no match / ambiguous).
+//! "daemon absent" => 1 with the same message for every subcommand except
+//! doctor; `subscribe`'s line JSON; selector resolution (exact match / `.` /
+//! no match / ambiguous).
 //!
 //! The daemon runs the terminal operations. Its isolated `PATH` has no
 //! `osascript`, so `focus`'s 2/3 for a terminal target (no matching session
@@ -15,7 +16,7 @@ mod support;
 use serde_json::json;
 use shiibar_cc_proto::HookEvent;
 use std::process::{Command, Stdio};
-use support::{TestDaemon, iterm_hook_request, process_hook_request, shiibar_cc};
+use support::{SubscribeCli, TestDaemon, iterm_hook_request, process_hook_request, shiibar_cc};
 
 fn tempdir() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
@@ -23,52 +24,20 @@ fn tempdir() -> tempfile::TempDir {
 
 // ---- daemon absent => exit 1, for every subcommand ----
 
-#[test]
-fn list_exits_1_when_daemon_absent() {
-    let dir = tempdir();
-    let out = shiibar_cc(dir.path(), &["list"]);
-    assert_eq!(out.code, 1);
-    assert!(!out.stderr.is_empty());
-}
-
-#[test]
-fn watch_exits_1_when_daemon_absent() {
-    let dir = tempdir();
-    let out = shiibar_cc(dir.path(), &["watch"]);
-    assert_eq!(out.code, 1);
-}
-
-#[test]
-fn remove_exits_1_when_daemon_absent() {
-    let dir = tempdir();
-    let out = shiibar_cc(dir.path(), &["remove", "some-target"]);
-    assert_eq!(out.code, 1);
-}
-
-#[test]
-fn seen_exits_1_when_daemon_absent() {
-    let dir = tempdir();
-    let out = shiibar_cc(dir.path(), &["seen", "some-target"]);
-    assert_eq!(out.code, 1);
-}
-
-#[test]
-fn wait_exits_1_when_daemon_absent() {
-    let dir = tempdir();
-    let out = shiibar_cc(
-        dir.path(),
-        &["wait", "some-target", "--status", "waiting", "--timeout", "2"],
-    );
-    assert_eq!(out.code, 1);
-}
-
 const DAEMON_NOT_RUNNING: &str = shiibar_cc::daemon::DAEMON_NOT_RUNNING;
 
 #[test]
-fn the_daemon_operations_exit_1_with_the_daemon_message_when_daemon_absent() {
+fn every_subcommand_but_doctor_exits_1_with_the_daemon_message_when_daemon_absent() {
     let dir = tempdir();
-    let commands: [&[&str]; 6] = [
+    let commands: [&[&str]; 13] = [
+        &["list"],
+        &["list", "--json"],
+        &["subscribe"],
+        &["remove", "some-target"],
+        &["seen", "some-target"],
+        &["reconcile"],
         &["focus", "iterm2:UUID"],
+        &["focus", "."],
         &["focused"],
         &["resume", "--cwd", "/Users/example/p", "SESSION-1"],
         &["conversations", "search", "rust"],
@@ -79,6 +48,19 @@ fn the_daemon_operations_exit_1_with_the_daemon_message_when_daemon_absent() {
         let out = shiibar_cc(dir.path(), args);
         assert_eq!(out.code, 1, "{args:?}");
         assert_eq!(out.stderr.trim(), DAEMON_NOT_RUNNING, "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {}", out.stdout);
+    }
+}
+
+#[test]
+fn the_removed_subcommands_are_unknown() {
+    // Neither `watch` nor `wait` is a subcommand (DESIGN.md §4.4; `subscribe`
+    // has no alias): both print the usage, like any unknown subcommand.
+    let dir = tempdir();
+    for args in [&["watch"][..], &["wait", "some-target", "--status", "idle"][..]] {
+        let out = shiibar_cc(dir.path(), args);
+        assert_eq!(out.code, 1, "{args:?}");
+        assert!(out.stderr.starts_with("usage: shiibar-cc <list|subscribe|"), "{args:?}: {}", out.stderr);
     }
 }
 
@@ -121,65 +103,6 @@ fn doctor_exits_0_when_daemon_is_reachable() {
         .collect();
     assert_eq!(ids.first(), Some(&"daemon"));
     assert!(ids.contains(&"tcc_ghostty") && ids.contains(&"spaces"), "{ids:?}");
-}
-
-// ---- wait: 0 / 2 / 124 (1 is covered above) ----
-
-#[test]
-fn wait_exits_0_when_already_in_the_wanted_status() {
-    let dir = tempdir();
-    let daemon = TestDaemon::start(dir.path());
-    let mut payload = iterm_hook_request(HookEvent::Notification, "t-waiting", "/proj/a", 1);
-    payload.payload["notification_type"] = json!("permission_prompt");
-    payload.payload["message"] = json!("Bash: rm -rf /");
-    daemon.hook(payload);
-    std::thread::sleep(std::time::Duration::from_millis(100));
-
-    let out = shiibar_cc(
-        &daemon.state_dir,
-        &["wait", "iterm2:t-waiting", "--status", "waiting", "--timeout", "5"],
-    );
-    assert_eq!(out.code, 0, "stderr={}", out.stderr);
-}
-
-#[test]
-fn wait_exits_124_on_timeout() {
-    let dir = tempdir();
-    let daemon = TestDaemon::start(dir.path());
-    let out = shiibar_cc(
-        &daemon.state_dir,
-        &[
-            "wait",
-            "never-appears",
-            "--status",
-            "waiting",
-            "--timeout",
-            "1",
-        ],
-    );
-    assert_eq!(out.code, 124, "stderr={}", out.stderr);
-}
-
-#[test]
-fn wait_exits_2_when_the_target_is_removed_while_waiting() {
-    let dir = tempdir();
-    let daemon = TestDaemon::start(dir.path());
-    let mut payload = iterm_hook_request(HookEvent::SessionStart, "t-removed", "/proj/b", 1);
-    payload.payload["source"] = json!("startup");
-    daemon.hook(payload);
-    std::thread::sleep(std::time::Duration::from_millis(100));
-
-    let out = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            daemon.remove("iterm2:t-removed");
-        });
-        shiibar_cc(
-            &daemon.state_dir,
-            &["wait", "iterm2:t-removed", "--status", "waiting", "--timeout", "5"],
-        )
-    });
-    assert_eq!(out.code, 2, "stderr={}", out.stderr);
 }
 
 // ---- selector resolution: exact / `.` / no match / ambiguous ----
@@ -408,24 +331,12 @@ fn remove_works_on_a_process_target() {
 }
 
 #[test]
-fn wait_works_on_a_process_target() {
-    let dir = tempdir();
-    let daemon = TestDaemon::start(dir.path());
-    register_process_session(&daemon, 48213, "/proj/i");
-
-    let out = shiibar_cc(
-        &daemon.state_dir,
-        &["wait", "process:48213", "--status", "idle", "--timeout", "5"],
-    );
-    assert_eq!(out.code, 0, "stderr={}", out.stderr);
-}
-
-#[test]
-fn wait_on_the_old_target_ends_as_removed_when_the_entry_is_rekeyed() {
+fn a_rekeyed_entry_is_streamed_as_removed_and_answers_only_to_its_new_target() {
     // §3.6 "merging by pid": a complete reconcile that finds the session's
     // tty in a terminal scan rekeys the `process:` entry to the terminal
-    // target. For a `wait` on the old target that is an `agent_removed`, so
-    // it ends with exit 2 like any removal (§4.4).
+    // target. `subscribe` prints the `agent_removed` with reason `rekey` and
+    // `to`, then the new target's `status_changed` (§4.2); afterwards the
+    // old target matches nothing (§4.2 "the target after a rekey").
     //
     // The daemon gathers itself (§4.2), so its `claude`, `ps` and
     // `osascript` are stand-ins: `claude` fails (no round applies) until
@@ -443,26 +354,124 @@ fn wait_on_the_old_target_ends_as_removed_when_the_entry_is_rekeyed() {
     let daemon = TestDaemon::start_with_tools(dir.path(), &[("claude", &claude), ("ps", ps), ("osascript", osascript)]);
     register_process_session(&daemon, 48213, "/proj/j");
 
-    let out = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            std::fs::write(&listed, "").unwrap();
-            let resp: serde_json::Value = serde_json::from_str(daemon.reconcile().trim_end()).unwrap();
-            assert_eq!(resp["reconcile"]["complete"], true, "{resp}");
-        });
-        shiibar_cc(
-            &daemon.state_dir,
-            &["wait", "process:48213", "--status", "waiting", "--timeout", "5"],
-        )
-    });
-    assert_eq!(out.code, 2, "stderr={}", out.stderr);
+    let sub = SubscribeCli::start(&daemon.state_dir);
+    let snapshot = sub.next_line();
+    assert_eq!(snapshot["event"], "snapshot", "{snapshot}");
+    assert_eq!(snapshot["agents"][0]["target"], "process:48213", "{snapshot}");
 
-    // The entry lives on under the new target.
+    std::fs::write(&listed, "").unwrap();
+    let resp: serde_json::Value = serde_json::from_str(daemon.reconcile().trim_end()).unwrap();
+    assert_eq!(resp["reconcile"]["complete"], true, "{resp}");
+
+    let removed = sub.next_line();
+    assert_eq!(removed["event"], "agent_removed", "{removed}");
+    assert_eq!(removed["target"], "process:48213", "{removed}");
+    assert_eq!(removed["reason"], "rekey", "{removed}");
+    assert_eq!(removed["to"], "iterm2:REKEY-UUID", "{removed}");
+    let changed = sub.next_line();
+    assert_eq!(changed["event"], "status_changed", "{changed}");
+    assert_eq!(changed["agent"]["target"], "iterm2:REKEY-UUID", "{changed}");
+
+    // The entry lives on under the new target only.
     let list = shiibar_cc(&daemon.state_dir, &["list", "--json"]);
     let value: serde_json::Value = serde_json::from_str(list.stdout.trim()).unwrap();
     let agents = value["agents"].as_array().unwrap();
     assert_eq!(agents.len(), 1);
     assert_eq!(agents[0]["target"], "iterm2:REKEY-UUID");
+    let seen_old = shiibar_cc(&daemon.state_dir, &["seen", "process:48213"]);
+    assert_eq!(seen_old.code, 2, "stderr={}", seen_old.stderr);
+}
+
+// ---- subscribe (DESIGN.md §4.4) ----
+
+#[test]
+fn subscribe_prints_the_snapshot_then_each_event_as_one_json_line() {
+    let dir = tempdir();
+    let daemon = TestDaemon::start(dir.path());
+    let sub = SubscribeCli::start(&daemon.state_dir);
+
+    let snapshot = sub.next_line();
+    assert_eq!(snapshot["event"], "snapshot", "{snapshot}");
+    assert_eq!(snapshot["agents"], json!([]), "{snapshot}");
+
+    let mut payload = iterm_hook_request(HookEvent::SessionStart, "t-sub", "/proj/k", 1);
+    payload.payload["source"] = json!("startup");
+    daemon.hook(payload);
+    let changed = sub.next_line();
+    assert_eq!(changed["event"], "status_changed", "{changed}");
+    assert_eq!(changed["agent"]["target"], "iterm2:t-sub", "{changed}");
+    assert_eq!(changed["agent"]["status"], "idle", "{changed}");
+
+    daemon.remove("iterm2:t-sub");
+    let removed = sub.next_line();
+    assert_eq!(removed["event"], "agent_removed", "{removed}");
+    assert_eq!(removed["target"], "iterm2:t-sub", "{removed}");
+    assert_eq!(removed["reason"], "remove", "{removed}");
+}
+
+#[test]
+fn subscribe_exits_1_when_the_daemon_closes_the_connection() {
+    let dir = tempdir();
+    let mut daemon = TestDaemon::start(dir.path());
+    let sub = SubscribeCli::start(&daemon.state_dir);
+    assert_eq!(sub.next_line()["event"], "snapshot");
+
+    daemon.shutdown();
+    let (code, stderr) = sub.wait_exit();
+    assert_eq!(code, 1, "stderr={stderr}");
+    assert!(stderr.starts_with("shiibar-cc subscribe: "), "{stderr}");
+}
+
+// ---- focus `.` / focused (DESIGN.md §4.4) ----
+
+#[test]
+fn focus_dot_is_exit_2_when_no_agent_has_the_current_directory() {
+    let dir = tempdir();
+    let daemon = TestDaemon::start(dir.path());
+    let cwd = tempdir();
+    let output = Command::new(env!("CARGO_BIN_EXE_shiibar-cc"))
+        .args(["focus", "."])
+        .current_dir(cwd.path())
+        .env("SHIIBAR_CC_STATE_DIR", &daemon.state_dir)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "stderr={stderr}");
+    assert_eq!(stderr.trim(), "shiibar-cc focus: no agent matches the given selector");
+}
+
+#[test]
+fn focused_prints_the_target_with_exit_0() {
+    // The daemon's osascript stand-in: iTerm2 runs, is frontmost, and its
+    // front session is FRONT-UUID.
+    let dir = tempdir();
+    let osascript = "#!/bin/sh\nscript=$(/bin/cat)\ncase \"$script\" in\n  *'return \"RUNNING\"'*) printf 'RUNNING\\n' ;;\n  *) printf 'FOCUSED:FRONT-UUID\\n' ;;\nesac\n";
+    let daemon = TestDaemon::start_with_tools(dir.path(), &[("osascript", osascript)]);
+    let out = shiibar_cc(&daemon.state_dir, &["focused"]);
+    assert_eq!(out.code, 0, "stderr={}", out.stderr);
+    assert_eq!(out.stdout, "iterm2:FRONT-UUID\n");
+}
+
+#[test]
+fn focused_is_exit_2_without_output_when_no_supported_terminal_is_frontmost() {
+    // The daemon's osascript stand-in: iTerm2 and Ghostty are not running,
+    // and Terminal.app is not frontmost.
+    let dir = tempdir();
+    let osascript = "#!/bin/sh\nscript=$(/bin/cat)\ncase \"$script\" in\n  *'\"Terminal\"'*) printf 'NONE\\n' ;;\n  *) printf 'NOT_RUNNING\\n' ;;\nesac\n";
+    let daemon = TestDaemon::start_with_tools(dir.path(), &[("osascript", osascript)]);
+    let out = shiibar_cc(&daemon.state_dir, &["focused"]);
+    assert_eq!(out.code, 2, "stderr={}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+}
+
+#[test]
+fn focused_is_exit_1_when_the_daemon_cannot_run_the_terminal_query() {
+    // The daemon's isolated PATH has no osascript: an `{"ok":false}` answer.
+    let dir = tempdir();
+    let daemon = TestDaemon::start(dir.path());
+    let out = shiibar_cc(&daemon.state_dir, &["focused"]);
+    assert_eq!(out.code, 1, "stderr={}", out.stderr);
+    assert!(out.stderr.starts_with("shiibar-cc focused: "), "{}", out.stderr);
 }
 
 #[test]
@@ -475,13 +484,6 @@ fn reconcile_exits_1_when_the_daemons_gather_fails() {
     let out = shiibar_cc(&daemon.state_dir, &["reconcile"]);
     assert_eq!(out.code, 1, "stderr={}", out.stderr);
     assert!(out.stderr.contains("claude agents could not be run"), "{}", out.stderr);
-}
-
-#[test]
-fn reconcile_exits_1_when_daemon_absent() {
-    let dir = tempdir();
-    let out = shiibar_cc(dir.path(), &["reconcile"]);
-    assert_eq!(out.code, 1, "stderr={}", out.stderr);
 }
 
 // ---- resume --terminal ghostty (DESIGN.md §4.4), up to the checks that

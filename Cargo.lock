@@ -373,9 +373,6 @@ dependencies = [
  "serde",
  "serde_json",
  "shiibar-cc-proto",
- "shiibar-ccd",
- "tempfile",
- "tokio",
 ]
 
 [[package]]

@@ -10,7 +10,3 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
 
-[dev-dependencies]
-shiibar-ccd = { path = "../shiibar-ccd" }
-tokio = { workspace = true }
-tempfile = "3"

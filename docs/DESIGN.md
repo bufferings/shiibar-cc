@@ -12,8 +12,9 @@ Claude Code のエージェント状態(working / waiting / idle と、未確認
 対話でない方法で起動したセッション(`claude -p`)は、追跡せず、会話の一覧にも表示しない(§4.1・§4.6・§8.67)。
 同じ一覧で過去の会話を検索して読み、再開・分岐できる(§4.6)。
 状態、reconcile、ターミナルの操作(focus、Resume / Branch のウィンドウを開く操作)、会話の索引と検索、設定の検査(doctor)は、daemon(`shiibar-ccd`)が実行する。
-アプリは daemon に直接要求を送り、CLI を起動しない。CLI(`shiibar-cc`)は、利用者と AI のための daemon のクライアントである
-(`list` / `focus` / `conversations` / `doctor` / `wait` / `watch` など。§4.4)。利用者向けの表面はメニューバーと通知に集約する。
+アプリは daemon に直接要求を送り、CLI を起動しない。CLI(`shiibar-cc`)は、利用者と AI のための、daemon に要求を送るだけのクライアントである
+(`list` / `subscribe` / `focus` / `focused` / `reconcile` / `remove` / `seen` / `resume` / `conversations` / `doctor`。§4.4)。
+daemon が起動していない間は、どのサブコマンドも、アプリの起動を案内して終了する(doctor の例外は §4.4)。利用者向けの表面はメニューバーと通知に集約する。
 hook の報告は、hook 専用の実行ファイル `shiibar-cc-hook` が daemon に送る(§4.1)。
 
 ### 設計原則
@@ -49,7 +50,7 @@ shiibar-cc-hook ──(Unix socket, NDJSON。hook の報告)──► shiibar-cc
                   ┌──────(要求と応答、subscribe)───────┼────────────────────────┐
                   │                                      │                        │
             メニューバーアプリ                       shiibar-cc              (将来の subscriber)
-            (SwiftUI, menu bar)                list/focus/conversations/…
+            (SwiftUI, menu bar)          list/subscribe/focus/conversations/…
 ```
 
 アプリと CLI は、どちらも daemon に要求を送るクライアントである。アプリは CLI を起動しない。
@@ -583,7 +584,7 @@ Rust 製 daemon。tokio + Unix socket。
   `done` または `error` の行の後に接続を閉じる)
 - 不正な JSON・未知の `cmd` には `{"ok":false,"error":"…"}` を返して接続を閉じる
 - **処理順序**: daemon は接続の accept 順・受信順に直列で処理する。観測可能な順序は subscribe ストリームが定義する
-  (テストは watch の出力列を assert すればよい。sleep 同期は不要)。
+  (テストは subscribe の出力列を assert すればよい。sleep 同期は不要)。
   例外は、daemon の起動の直後の `subscribe` の snapshot と `list` の保留と、時間のかかる処理である。
   **時間のかかる処理(reconcile の gather、ターミナルの操作、索引の構築、検索、会話の取得、doctor の検査)は、別のスレッドで実行し、
   状態の変更(gather の結果の適用、focus の成功の後の seen)だけを、直列の流れで適用する**(下記「reconcile の実行」「時間のかかる要求の実行」)
@@ -597,7 +598,7 @@ Rust 製 daemon。tokio + Unix socket。
   `hook` の要求は `target` を持たない — target は daemon が判定する。§4.1)
 - **`pid` は、一覧と購読の応答には含めない**(エントリの `pid` は、daemon が統合に使用する値で、クライアントは使用しない)
 - **付け替えの後の target**: reason が `rekey` の `agent_removed` の後は、古い target を指定した `seen` と `remove` は、未登録の target への要求と同じ結果になる
-  (`ok` を返して、何も変更しない)。古い target を対象にした `wait` は、エントリが削除されたものとして終了する
+  (`ok` を返して、何も変更しない)
 - **アプリ、daemon、CLI、`shiibar-cc-hook` は、同じバージョンを一緒に配布する**(アプリのバンドルに同梱する)。アプリは、バージョンが異なる daemon に
   アタッチしない(起動中の daemon を終了させて、同梱の daemon を起動する — §4.5「daemon のライフサイクル管理」)ので、
   アプリを起動している間は、`rekey`、`to`、`pid`、reconcile の状態(snapshot の `reconcile`、`reconcile_status`、`reconcile` の応答)を知らない daemon との組み合わせにならない
@@ -671,8 +672,7 @@ Rust 製 daemon。tokio + Unix socket。
   Ghostty のバージョンの解釈(daemon の判定と、reconcile の gather と ghostty のターミナルモジュールが共有する)の純粋な関数も置く
   (メニューバーアプリは Swift なので共有しない。プロトコル = NDJSON 自体を安定境界とする)
 - `shiibar-cc-client`(`crates/shiibar-cc-client`): daemon の socket のクライアントだけを置く。socket の接続、要求と応答(ストリームの応答を含む)、
-  `subscribe` / `wait`、selector の解決、cwd のラベル。ターミナルと会話の知識は持たない
-  - `wait` は subscribe 1 本で実装する(最初に snapshot が来るので、別途 list を叩く必要はない)
+  `subscribe` のストリームの読み取り、selector の解決、cwd のラベル。ターミナルと会話の知識は持たない
 - **daemon のターミナルモジュール**(`crates/shiibar-ccd` の iterm2 / apple_terminal / ghostty)と、その振り分けの入口(`terminal` のモジュール)
   (モジュール名は target の prefix と同名 — ハイフンは Rust の識別子制約でアンダースコアになる)と、reconcile の gather(`gather` のモジュール)。
   daemon が、ターミナルの操作の要求(`focus` / `focused` / `open_resume_window` — §4.2)、doctor の TCC の検査、reconcile の gather で呼び出す
@@ -809,14 +809,13 @@ Rust 製 daemon。tokio + Unix socket。
 ### 4.4 shiibar-cc(`crates/shiibar-cc`)
 
 ```
-shiibar-cc list [--json]      # 非 --json は「状態 / ラベル / 経過時間 / target」の整列テキスト
-shiibar-cc wait <selector> --status waiting|idle|working [--timeout SEC]
-shiibar-cc watch              # subscribe のイベントを行 JSON で標準出力へ
+shiibar-cc list [--json]      # 非 --json は「状態 / ラベル / 経過時間 / target」の整列テキスト(list の要求 — §4.2)
+shiibar-cc subscribe          # subscribe のイベントを、受け取った順に、1 イベント 1 行の JSON で標準出力へ出力し続ける(subscribe の要求 — §4.2)
 shiibar-cc focus <selector>   # ジャンプ(daemon に focus の要求を送る。成功時は daemon が seen を適用する — §4.2)
 shiibar-cc focused            # 前面の対応ターミナル(iTerm2 / Terminal.app / Ghostty)の前面セッションの target を出力(なければ exit 2。focused の要求 — §4.2)
 shiibar-cc reconcile          # daemon に reconcile の要求を送り、daemon が実行した回の結果を待つ(gather は daemon が実行する。§3.5・§4.2「reconcile の実行」)
-shiibar-cc remove <selector>  # 幽霊エントリの手動削除(通常は reconcile が自動で消す)
-shiibar-cc seen <selector>    # unreviewed フラグを消す(daemon に seen を送る)
+shiibar-cc remove <selector>  # 幽霊エントリの手動削除(通常は reconcile が自動で消す。list で selector を解決してから remove の要求を送る)
+shiibar-cc seen <selector>    # unreviewed フラグを消す(list で selector を解決してから seen の要求を送る)
 shiibar-cc resume --cwd <dir> [--terminal iterm2|apple-terminal|ghostty] [--fork] <session-id>  # 新しいターミナルウィンドウを開き <dir> で claude --resume を実行(既定 iterm2。--fork は分岐。open_resume_window の要求 — §4.2)
 shiibar-cc conversations index [--json]           # 会話索引の更新(差分。初回は全構築。--json = 進捗の行 JSON。conversations_index の要求 — §4.2・§4.6)
 shiibar-cc conversations search [<query>] [--json] # 会話の検索(追いつき込み。クエリ無しは全件 = browse。conversations_search の要求)
@@ -826,8 +825,13 @@ shiibar-cc doctor [--json]    # 診断(下記。doctor の要求)
 
 - **CLI は daemon のクライアントである**: どのサブコマンドも daemon に要求を送り、ターミナルの操作、会話の索引、doctor の検査を自分では実行しない
   (`osascript`、`claude`、transcript、索引の DB に触れない)。アプリは CLI を起動しない(§4.5)。
-  **`focus` / `focused` / `resume` / `conversations` は、daemon に接続できない場合、exit 1 で、stderr に
-  `shiibar-cc: the daemon isn't running; open Shiibar CC first` を出す**(`doctor` の例外は下記)
+  **どのサブコマンドも、daemon に接続できない場合、exit 1 で、stderr に
+  `shiibar-cc: the daemon isn't running; open Shiibar CC first` を出力する**(`doctor` の例外は下記)。
+  接続した後のエラー(daemon の `{"ok":false}`、応答を受け取れない場合など)は exit 1 で、stderr には `shiibar-cc <サブコマンド>: ` と理由を出力する
+  (各サブコマンドの項目が別の文言を定める場合は、その文言を出力する。例: conversations の有効な検索語が無いクエリ)
+- **subscribe**: 標準出力に、daemon が push したイベント(最初の `snapshot` と、以降のイベント — §4.2)を、1 行ずつ出力し続ける。
+  終了するのは、daemon が接続を閉じたとき、または出力に書き込めなくなったとき(読み手がパイプを閉じた場合など)で、どちらも exit 1 である。
+  出力に書き込めなくなったときは、stderr に何も出力しない
 
 - **selector**: target の完全一致、または `.`(カレントディレクトリと cwd が一致するエージェント。
   UUID の手打ちを不要にする)。cwd 部分一致などの拡張は実運用のシグナル待ち(§8.10)。
@@ -837,18 +841,16 @@ shiibar-cc doctor [--json]    # 診断(下記。doctor の要求)
   (stderr `shiibar-cc focus: no matching terminal session (tab may be closed)`)/ `not_jumpable` は exit 2(stderr は `shiibar-cc focus: ` に続けて応答の `message` —
   `shiibar-cc focus: the session is running in a terminal Shiibar CC can't drive; there is no tab to jump to`。タブが見つからない場合の文言とは別である)/
   `permission_denied` は exit 3 / `{"ok":false}` は exit 1(stderr は `shiibar-cc focus: ` に続けて `error`)。
-  `seen` / `remove` / `wait` は、`process:` の target を、ほかの target と同じに扱う。
+  `seen` / `remove` は、`process:` の target を、ほかの target と同じに扱う。
   成功時の seen は daemon が適用する(CLI は seen を送らない — §4.2)
 - **focused**: 応答の `target` を出力して exit 0。`target` が null は exit 2、`permission_denied` が true は exit 3、`{"ok":false}` は exit 1
 - **exit code(全サブコマンド共通)**: 0 成功 / 1 接続・内部エラー(daemon 不在含む。stderr に理由) /
-  2 該当なし(wait では対象消滅。理由は stderr に出す) /
-  3 osascript 権限(TCC)エラー / 124 wait タイムアウト。
+  2 該当なし(理由は stderr に出す) /
+  3 osascript 権限(TCC)エラー。
   **reconcile の exit code** は、応答の reconcile の状態(§4.2)で決める: 0 完了(`complete` が false の回も 0 で、stderr に、その回の prune を省いた旨を出す)/
   1 daemon に接続できない、応答を受け取れない、または `error` が null でない(stderr に理由)/
   3 `permission_denied` が空でない(stderr に、拒否されたターミナルを出す。権限の拒否があった回も、ほかのターミナルの走査の結果は適用されている — §3.5)。
   CLI は gather を実行しない(`claude agents`、`ps`、`osascript` を実行しない)
-- **wait の selector 解決**: 開始時に 1 回解決し、以降はその target を追う(未登録なら出現を待つ)。
-  `--timeout` 省略時は無限に待つ
 - **resume は `open_resume_window` の要求を送る**(§4.2)。
   引数は cwd と session_id の明示指定、`--terminal`(省略時 `iterm2`)、`--fork` である — 会話の知識
   (transcript)は使用しない。**どのターミナルで開くかも
@@ -860,7 +862,7 @@ shiibar-cc doctor [--json]    # 診断(下記。doctor の要求)
   exit code は `--fork` なしと同じ。**cwd は絶対パス必須で、daemon が実行前に存在を確認する**(相対パス・
   不存在は AppleScript に触る前にエラー — transcript はフォルダより長生きするため)。
   exit code は 0 成功(`opened`)/ 1 内部エラー(`{"ok":false}`。stderr は `shiibar-cc resume: ` に続けて `error`)/ 3 TCC(`permission_denied`)
-  (共通系統のうち 2 と 124 は使わない)。
+  (共通系統のうち 2 は使わない)。
   起動中の Ghostty が 1.4.0 未満のときの `--terminal ghostty` は、exit 1 である(stderr には、ほかのエラーと同じ `shiibar-cc resume: ` の接頭辞に続けて、§4.3 の ghostty モジュールの文言を出す)
 - **conversations は、daemon の `conversations_index` / `conversations_search` / `conversations_show` の要求を送る**(索引の処理は daemon が実行する — §4.6)。
   `--json` の出力は、要求の応答と同じ内容である(下記)。exit code: `index` / `search` は 0 成功(検索 0 件も成功)/ 1 内部エラー
@@ -2865,7 +2867,7 @@ M5 以降のマイルストーンはこの表には足さない — 各回の範
 
 - TUI サイドバーは既存プラグイン(hiroppy/tmux-agent-sidebar 等)の領分で、tmux を落とした今は前提も消えた
 - iTerm2 Toolbelt は Python API ランタイム常駐と API 追従の保守コストに対し、得られる差分が「クリックなしの詳細一覧」のみ。メニューバー title のロールアップ常時表示で価値の大半を代替する
-- **再検討の条件**: 「ドロップダウンを開いて眺めるだけで閉じる」を 1 日に何度も繰り返している自覚が出たとき。その場合も `shiibar-cc watch` の行 JSON を加工する形で軽く作れる
+- **再検討の条件**: 「ドロップダウンを開いて眺めるだけで閉じる」を 1 日に何度も繰り返している自覚が出たとき。その場合も `shiibar-cc subscribe` の行 JSON を加工する形で軽く作れる
 
 ### 8.4 メニューバーに focus 以外の動詞を置かない
 
@@ -2898,7 +2900,7 @@ M5 以降のマイルストーンはこの表には足さない — 各回の範
 - アプリ起動で daemon 起動(既存がいればアタッチ)、アプリ終了で daemon も終了。「アプリを止めている間は監視も止まる」を意図的な仕様とする(唯一のユーザーが望んで止めているのだから、裏で動き続ける必要がない)
 - これにより launchd plist / KeepAlive / socket activation の管理が丸ごと消え、インストールは「.app 一式(daemon・CLI 同梱)」に寄る。アプリのクラッシュで残った orphan daemon は次回起動時のアタッチで回収される
 - 代償: アプリ(= daemon)不在中に発火した hook の report は失われる。state.json 復元により、失われるのは不在中の遷移のみ
-- **再検討の条件**: アプリを起動せず CLI(wait / watch)だけで常用したくなったとき。そのときは launchd plist または `shiibar-ccd start`(自己デーモン化)を足す
+- **再検討の条件**: アプリを起動せず CLI(subscribe)だけで常用したくなったとき。そのときは launchd plist または `shiibar-ccd start`(自己デーモン化)を足す
 
 ### 8.9 daemon/CLI の定数は設定ファイルにしない(アプリの UX 設定は別)
 
@@ -4692,7 +4694,7 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
   この決定では、会話の処理を別のスレッドで実行し、その失敗(panic を含む)を要求のエラーとして返して、状態の処理と daemon のプロセスを止めない形にする(M60)。
 - **この決定が変更する過去の決定**: §2 の target の解釈の例外 / 設計原則 2 の置き場所 / §8.5 の「focus は `shiibar-cc focus` の subprocess 呼び出しで足りる」/
   §8.34 の「daemon とプロトコルに変更を加えない」「索引と検索は CLI に置き、アプリは subprocess で呼ぶ」/ §8.6(hooks は `shiibar-cc report` 経由で送る。M59 で `shiibar-cc-hook` に置き換える)/
-  §8.8 の再検討の条件の「CLI(wait / watch)」(M61 の完了の時点で、決定の記録として `subscribe` に直す)/ §8.22(reconcile の定期実行をアプリが実行する。M58 で daemon に移す)。
+  §8.8 の再検討の条件の「CLI(wait / watch)」と §8.3 の再検討の条件の `shiibar-cc watch`(M61 の完了の時点で、`subscribe` に直した)/ §8.22(reconcile の定期実行をアプリが実行する。M58 で daemon に移す)。
 - **再検討の条件**: daemon が実行する処理(ターミナルの走査、索引の構築)が、daemon の応答を遅らせると判明したとき / 会話の処理の失敗が、daemon のプロセスを停止させると判明したとき(どちらも、処理を daemon の別のプロセスに分ける)。
 
 ## 9. 定数表
@@ -4745,7 +4747,6 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
 | 列の境界のドラッグ領域       | 幅 8pt(境界の線の中心から左右 4pt ずつ。カーソルは左右リサイズの形) | 固定 |
 | ページの切り替えのスライド   | 0.22 秒(ease-in-out) | 固定                     |
 | 経過時間の再取得             | 60 秒(ポップオーバーまたはウィンドウの表示中のみ) | 固定 |
-| wait の既定タイムアウト      | なし(無限待ち)       | `--timeout`              |
 | 会話ペインのミニマップ      | 幅 20pt・本文はミニマップ手前 8pt で折り返す(挙動は §4.6) | 固定 |
 | 選択で未確認を下ろすまでの時間 | 1 秒(利用者の操作で Running の行を選択した時点から計測する。§4.5「未確認を下ろす操作」) | 固定 |
 | 発言コピーの反応             | 1 秒(アイコンをチェックマークに替え、アイコンの左に `Copied` を表示する時間。§4.6「発言ごとのコピー」) | 固定 |

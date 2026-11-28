@@ -157,6 +157,12 @@ impl TestDaemon {
     pub fn reconcile(&self) -> String {
         self.request_line(&Request::Reconcile)
     }
+
+    /// Send `shutdown` (§4.2) and wait for the process to exit.
+    pub fn shutdown(&mut self) {
+        self.request_line(&Request::Shutdown);
+        let _ = self.child.wait();
+    }
 }
 
 impl Drop for TestDaemon {
@@ -232,5 +238,71 @@ pub fn shiibar_cc(state_dir: &Path, args: &[&str]) -> CliOutcome {
         code: output.status.code().unwrap_or(-1),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+/// A running `shiibar-cc subscribe`, its stdout read line by line on a
+/// thread so a test can wait for a line with a deadline instead of blocking
+/// forever on a stream that has no end of its own.
+pub struct SubscribeCli {
+    child: Child,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+impl SubscribeCli {
+    pub fn start(state_dir: &Path) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_shiibar-cc"))
+            .arg("subscribe")
+            .env("SHIIBAR_CC_STATE_DIR", state_dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn shiibar-cc subscribe");
+        let stdout = child.stdout.take().expect("piped stdout");
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { child, lines }
+    }
+
+    /// The next stdout line, parsed as JSON. Panics after 5 seconds without
+    /// one.
+    pub fn next_line(&self) -> serde_json::Value {
+        let line = self
+            .lines
+            .recv_timeout(Duration::from_secs(5))
+            .expect("shiibar-cc subscribe printed no line within 5 seconds");
+        serde_json::from_str(&line).unwrap_or_else(|e| panic!("not a JSON line ({e}): {line}"))
+    }
+
+    /// Wait (up to 5 seconds) for the process to exit; its exit code and
+    /// stderr.
+    pub fn wait_exit(mut self) -> (i32, String) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = self.child.try_wait().expect("poll shiibar-cc subscribe") {
+                let mut stderr = String::new();
+                if let Some(mut pipe) = self.child.stderr.take() {
+                    use std::io::Read as _;
+                    let _ = pipe.read_to_string(&mut stderr);
+                }
+                return (status.code().unwrap_or(-1), stderr);
+            }
+            assert!(Instant::now() < deadline, "shiibar-cc subscribe did not exit within 5 seconds");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for SubscribeCli {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
