@@ -1,33 +1,29 @@
-//! Fixtures replay test (M1 acceptance criterion): feed the hand-written
-//! hook JSON fixtures through the real `report` pipeline (the same
-//! `shiibar_cc_proto::extract::build_report` that `shiibar-cc report` calls)
-//! into a real in-process daemon, and assert the `subscribe` output
-//! sequence (snapshot -> change events) matches what DESIGN.md §3.4 says
-//! should happen. Ordering is synchronized purely by reading the subscribe
-//! stream — no sleeping.
+//! Fixtures replay test: feed the real captured hook JSON fixtures as
+//! `hook` requests (the hook JSON, the environment and the ancestor walk's
+//! pid and tty, as `shiibar-cc-hook` sends them — §4.2) into a real
+//! in-process daemon, and assert the `subscribe` output sequence
+//! (snapshot -> change events) matches what DESIGN.md §3.4 says should
+//! happen. Ordering is synchronized purely by reading the subscribe stream —
+//! no sleeping.
 //!
-//! The fixture JSON files themselves are unchanged (still `session_id`-only,
-//! no `$ITERM_SESSION_ID` inside the hook payload — that variable is never
-//! part of the hook JSON, it's a real env var `report.sh`/`shiibar-cc report`
-//! reads separately, §4.1). This harness supplies it the same way the real
-//! CLI does, exercising the same `wNtNpN:UUID` -> bare-UUID-target rule
-//! (§2/§4.1) `build_report` implements.
+//! `$ITERM_SESSION_ID` is never part of the hook JSON; it is an environment
+//! variable the hook sends separately in `env` (§4.1). This harness supplies
+//! it the same way, exercising the daemon's `wNtNpN:UUID` -> bare-UUID
+//! target rule (§2/§4.1).
 
 mod support;
 
-use shiibar_cc_proto::{extract::{build_report, ControllingProcess, HookEnv}, HookEvent, RemovalReason, Status, SubscribeEvent};
+use shiibar_cc_proto::{HookEnv, HookRequest, HookEvent, RemovalReason, Status, SubscribeEvent};
 use shiibar_ccd::clock::SystemClock;
 use std::sync::Arc;
-use support::{load_fixture, TestDaemon};
+use support::{hook_request, load_fixture, TestDaemon};
 
 const TARGET: &str = "iterm2:11111111-1111-1111-1111-111111111111";
 const ITERM_SESSION_ID: &str = "w0t0p0:11111111-1111-1111-1111-111111111111";
 
-const ITERM_ENV: HookEnv<'static> = HookEnv {
-    term_program: Some("iTerm.app"),
-    term_program_version: None,
-    iterm_session_id: Some(ITERM_SESSION_ID),
-};
+fn iterm_env() -> HookEnv {
+    support::iterm_env(ITERM_SESSION_ID)
+}
 
 /// The `claude` process the report's ancestor walk is assumed to have found.
 ///
@@ -36,9 +32,9 @@ const ITERM_ENV: HookEnv<'static> = HookEnv {
 /// One shared pid would make every report with a different `session_id`
 /// look like a nested session's report, which the daemon ignores (§3.6
 /// "nested sessions").
-fn hook_process(session_id: &str) -> ControllingProcess {
+fn hook_process(session_id: &str) -> (u32, &'static str) {
     let pid = 4000 + session_id.bytes().map(u32::from).sum::<u32>();
-    ControllingProcess { pid, tty: "/dev/ttys000".into() }
+    (pid, "/dev/ttys000")
 }
 
 #[tokio::test]
@@ -49,7 +45,7 @@ async fn fixtures_replay_matches_expected_subscribe_sequence() {
     let mut sub = daemon.subscribe().await;
     // Initial snapshot: nothing registered yet.
     match sub.next_event().await {
-        SubscribeEvent::Snapshot { agents } => assert!(agents.is_empty()),
+        SubscribeEvent::Snapshot { agents, .. } => assert!(agents.is_empty()),
         other => panic!("expected empty snapshot, got {other:?}"),
     }
 
@@ -169,7 +165,7 @@ async fn elicitation_and_prompt_input_exit_fixtures_replay() {
 
     let mut sub = daemon.subscribe().await;
     match sub.next_event().await {
-        SubscribeEvent::Snapshot { agents } => assert!(agents.is_empty()),
+        SubscribeEvent::Snapshot { agents, .. } => assert!(agents.is_empty()),
         other => panic!("expected empty snapshot, got {other:?}"),
     }
 
@@ -252,11 +248,12 @@ async fn elicitation_and_prompt_input_exit_fixtures_replay() {
     daemon.shutdown_and_join().await;
 }
 
+/// Send one fixture as `shiibar-cc-hook` would: without `tool_input` and
+/// `tool_response` (§4.1).
 async fn send(daemon: &TestDaemon, fixture: &str, event: HookEvent) {
-    let raw = load_fixture(fixture);
+    let mut raw = load_fixture(fixture);
+    HookRequest::omit_unused_payload_fields(&mut raw);
     let session_id = raw["session_id"].as_str().expect("fixture has a session_id");
-    let payload = build_report(event, &raw, &ITERM_ENV, Some(&hook_process(session_id)), 1_700_000_000)
-        .expect("fixture should extract cleanly")
-        .expect("fixture + ITERM_SESSION_ID should never be dropped");
-    daemon.report(payload).await;
+    let walk = hook_process(session_id);
+    daemon.hook(hook_request(event, raw, iterm_env(), Some(walk), 1_700_000_000)).await;
 }

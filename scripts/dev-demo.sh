@@ -41,21 +41,23 @@
 # or relaunching any app. `cleanup` still removes a leftover copy (refusing
 # while it runs) and the demo defaults domain. Use it to exercise the data
 # and daemon parts against a daemon started by hand on the demo state dir
-# (`SHIIBAR_CC_STATE_DIR=<root>/state shiibar-ccd --foreground`).
-# SHIIBAR_CC_DEMO_CLI overrides the shiibar-cc binary used for the reports
-# (default: the copy's bundled one, else the installed app's, else
-# shiibar-cc on PATH).
+# with the stub `claude` first on PATH
+# (`PATH=<root>/bin:$PATH SHIIBAR_CC_STATE_DIR=<root>/state shiibar-ccd --foreground`).
+# SHIIBAR_CC_DEMO_HOOK overrides the shiibar-cc-hook binary used for the
+# hook reports, and SHIIBAR_CC_DEMO_CLI the shiibar-cc binary used for
+# `seen` and `remove` (default for each: the copy's bundled one, else the
+# installed app's, else the one on PATH).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="${SHIIBAR_CC_APP_DIR:-$HOME/Applications}"
-APP_PATH="$APP_DIR/Shiibar CC.app"
 HELPER="$ROOT_DIR/scripts/lib/demo-helper.py"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 DEMO_ID="cc.shiibar.menubar.demo"
-# File name of the copy. CFBundleName and CFBundleDisplayName stay
-# "Shiibar CC", so the menu and the notification banners look like the
-# installed app's.
+# File name of the copy. Its CFBundleName and CFBundleDisplayName are set to
+# the release's name (DISPLAY_NAME), not the development install's
+# "Shiibar CC(Dev)", so the menu and the notification banners look like a
+# release's.
 DEMO_APP_NAME="Shiibar CC Demo.app"
 # $HOME is the home of the person running this script (the demo HOME is only
 # passed to the processes the demo starts).
@@ -83,6 +85,9 @@ source "$ROOT_DIR/scripts/lib/signing.sh"
 source "$ROOT_DIR/scripts/lib/bundle.sh"
 # shellcheck source=scripts/lib/app-lifecycle.sh
 source "$ROOT_DIR/scripts/lib/app-lifecycle.sh"
+
+# The copy's source: the development install (DEV_APP_NAME, bundle.sh).
+APP_PATH="$APP_DIR/$DEV_APP_NAME"
 
 die() {
   echo "dev-demo.sh: $*" >&2
@@ -121,21 +126,32 @@ require_root() {
   printf '%s\n' "$root"
 }
 
-# Sets CLI to the shiibar-cc binary for the reports. Called as a plain
-# statement (not in a command substitution) so a missing binary stops the
-# script.
-CLI=""
-resolve_cli() {
-  if [ -n "${SHIIBAR_CC_DEMO_CLI:-}" ]; then
-    CLI="$SHIIBAR_CC_DEMO_CLI"
-  elif [ -x "$DEMO_APP/Contents/Helpers/shiibar-cc" ]; then
-    CLI="$DEMO_APP/Contents/Helpers/shiibar-cc"
-  elif [ -x "$APP_PATH/Contents/Helpers/shiibar-cc" ]; then
-    CLI="$APP_PATH/Contents/Helpers/shiibar-cc"
+# Prints the path of the bundled helper <name>: the override when set, else
+# the copy's, else the installed app's, else the one on PATH (empty when
+# none is found).
+find_helper() { # find_helper <name> <override>
+  local name="$1" override="$2"
+  if [ -n "$override" ]; then
+    printf '%s\n' "$override"
+  elif [ -x "$DEMO_APP/Contents/Helpers/$name" ]; then
+    printf '%s\n' "$DEMO_APP/Contents/Helpers/$name"
+  elif [ -x "$APP_PATH/Contents/Helpers/$name" ]; then
+    printf '%s\n' "$APP_PATH/Contents/Helpers/$name"
   else
-    CLI="$(command -v shiibar-cc || true)"
+    command -v "$name" || true
   fi
+}
+
+# Sets CLI to the shiibar-cc binary (seen, remove) and HOOK to the
+# shiibar-cc-hook binary (the hook reports). Called as a plain statement
+# (not in a command substitution) so a missing binary stops the script.
+CLI=""
+HOOK=""
+resolve_cli() {
+  CLI="$(find_helper shiibar-cc "${SHIIBAR_CC_DEMO_CLI:-}")"
   [ -n "$CLI" ] || die "shiibar-cc not found (install the app or set SHIIBAR_CC_DEMO_CLI)"
+  HOOK="$(find_helper shiibar-cc-hook "${SHIIBAR_CC_DEMO_HOOK:-}")"
+  [ -n "$HOOK" ] || die "shiibar-cc-hook not found (install the app or set SHIIBAR_CC_DEMO_HOOK)"
 }
 
 # Runs shiibar-cc against the demo daemon only (after resolve_cli).
@@ -197,7 +213,7 @@ start_placeholder() { # start_placeholder <root> <name> <slot> <session_id> <end
   TERM_PROGRAM="iTerm.app" ITERM_SESSION_ID="$slot:$(iterm_uuid "$sid")" \
     HOME="$root/home" SHIIBAR_CC_STATE_DIR="$root/state" \
     python3 "$HELPER" placeholder --root "$root" --name "$name" \
-    --cli "$CLI" --session "$sid" --end "$end" \
+    --hook "$HOOK" --session "$sid" --end "$end" \
     </dev/null >>"$root/run/$name.log" 2>&1
   # (The placeholder outlives this script; without the redirects it would
   # hold this script's stdout open, and `dev-demo.sh stage | ...` would hang.)
@@ -214,18 +230,17 @@ reset_session() { # reset_session <root> <name> <session_id>
   kill_placeholders "$1" "$2"
 }
 
-# The stub `claude` the demo app finds first on PATH. `shiibar-cc reconcile`
-# runs `claude agents --json` through PATH; the real one lists no sessions
-# under the demo HOME, so every reconcile would be a complete round with an
-# empty live set and would remove the staged rows within about a minute.
-# The stub prints nothing, so the gather cannot parse a session list and
-# sends an incomplete round, which removes nothing. The CLI still exits 0 for
-# an incomplete round, so the app shows no warning.
+# The stub `claude` the demo daemon finds first on PATH. The daemon's
+# reconcile runs `claude agents --json` through PATH; the real one lists no
+# sessions under the demo HOME, so every reconcile would be a complete round
+# with an empty live set and would remove the staged rows within about a
+# minute. The stub fails, so every round's gather fails and changes no
+# entry. A failed gather raises no warning row in the app.
 write_claude_stub() { # write_claude_stub <root>
   mkdir -p "$1/bin"
   cat >"$1/bin/claude" <<'EOF'
 #!/bin/sh
-# dev-demo.sh stub: no session list, so every reconcile is incomplete.
+# dev-demo.sh stub: no session list, so every reconcile's gather fails.
 exit 1
 EOF
   chmod 755 "$1/bin/claude"
@@ -261,6 +276,8 @@ make_demo_app() {
   mkdir -p "$DEMO_APP_DIR"
   ditto "$APP_PATH" "$app"
   plutil -replace CFBundleIdentifier -string "$DEMO_ID" "$app/Contents/Info.plist"
+  plutil -replace CFBundleName -string "$DISPLAY_NAME" "$app/Contents/Info.plist"
+  plutil -replace CFBundleDisplayName -string "$DISPLAY_NAME" "$app/Contents/Info.plist"
   identity="$(find_signing_identity || true)"
   BUNDLE_ID="$DEMO_ID" sign_app_bundle "${identity:--}" "$app"
   codesign --verify --deep --strict "$app"
@@ -328,8 +345,8 @@ cmd_start() {
 
   if [ "$NO_APP" = "1" ]; then
     echo "SHIIBAR_CC_DEMO_NO_APP=1: not stopping or launching any app. Start a daemon with"
-    echo "  SHIIBAR_CC_STATE_DIR=$root/state shiibar-ccd --foreground"
-    echo "and put $root/bin first on PATH for any shiibar-cc reconcile."
+    echo "  PATH=$root/bin:\$PATH SHIIBAR_CC_STATE_DIR=$root/state shiibar-ccd --foreground"
+    echo "(its reconcile must find the stub claude first on PATH)."
     return 0
   fi
 

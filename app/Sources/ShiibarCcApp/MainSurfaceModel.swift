@@ -2,16 +2,16 @@
 // popover and the window share one state", §4.6, §8.49). It holds the single
 // `UnifiedListState` (Core), feeds it events (daemon updates, search
 // results, clock ticks, user input), executes the effects it returns, and
-// runs the subprocess pipelines around it: `conversations index --json` on
-// open, the debounced `conversations search`, `conversations show` for the
-// conversation pane and its reload (§4.6 "conversation pane reload"), the
-// row verbs (focus / resume / resume --fork), and Refresh (the search plus
-// `shiibar-cc reconcile` — §4.6).
+// runs the daemon request pipelines around it (§4.2): `conversations_index`
+// on open, the debounced `conversations_search`, `conversations_show` for
+// the conversation pane and its reload (§4.6 "conversation pane reload"),
+// the row verbs (`focus` / `open_resume_window`), `seen`, and Refresh (the
+// search plus a `reconcile` request — §4.6).
 // Both surfaces' views render from this object only; decisions live in Core.
 //
-// Every outward action is injectable (subprocess launchers, the row-verb
-// runner, UserDefaults, the clock) so tests drive it with spies and never
-// touch the real CLI, state dir, or defaults.
+// Every outward action is injectable (the daemon requester, the reconcile
+// request, UserDefaults, the clock) so tests drive it with spies and never
+// touch the real daemon, state dir, or defaults.
 
 import AppKit
 import Combine
@@ -44,31 +44,6 @@ enum SurfaceWarning: Equatable, Hashable {
         case .automationPermission: return "Automation permission needed (run \"shiibar-cc doctor\")"
         }
     }
-}
-
-/// The subprocess launchers the model uses (production: `ConversationsRunner`).
-struct ConversationsLaunchers {
-    typealias OneShot = (
-        _ arguments: [String],
-        _ helpersDirectory: URL?,
-        _ completion: @escaping @MainActor (CLIRunResult) -> Void
-    ) -> ConversationsProcess?
-    typealias Streaming = (
-        _ arguments: [String],
-        _ helpersDirectory: URL?,
-        _ onLine: @escaping @MainActor (String) -> Void,
-        _ completion: @escaping @MainActor (Int32) -> Void
-    ) -> ConversationsProcess?
-
-    var search: OneShot
-    var show: OneShot
-    var index: Streaming
-
-    static let live = ConversationsLaunchers(
-        search: ConversationsRunner.run,
-        show: ConversationsRunner.run,
-        index: ConversationsRunner.runStreaming
-    )
 }
 
 @MainActor
@@ -148,9 +123,10 @@ final class MainSurfaceModel: ObservableObject {
     private(set) lazy var webPane: WebPaneController = makeWebPane()
     private var webPaneCreated = false
     private let webPaneFactory: @MainActor () -> WebPaneController
-    /// One-line error for the message surface (§4.6: show exit 2 / exit 1).
+    /// One-line error for the message surface (§4.6: not in the index, or
+    /// a failed `conversations_show`).
     @Published private(set) var paneLoadError: String?
-    /// The message surface shows `No conversation to show`: show exited 2
+    /// The message surface shows `No conversation to show`: not in the index
     /// for a Running row's conversation (§4.6 "conversation pane"). A new
     /// selection of the row and the reload triggers run show again.
     @Published private(set) var paneShowsNoConversation = false
@@ -248,18 +224,24 @@ final class MainSurfaceModel: ObservableObject {
 
     // MARK: - Injected dependencies
 
-    var launchers: ConversationsLaunchers
-    /// Run `shiibar-cc` with these arguments (the row verbs, and `reconcile`
-    /// for Refresh); the completion receives the exit code on the main
-    /// actor.
-    var runCommand: (_ arguments: [String], _ completion: @escaping @MainActor (Int32) -> Void) -> Void
-    /// The `--terminal` value for Resume / Branch: the Settings `Terminal`
-    /// value (§4.6 "Resume and Branch"); the agent list plays no part.
+    /// Sends the conversation requests, the row verbs and `seen` (§4.2).
+    let requester: DaemonRequesting
+    /// Send `{"cmd":"reconcile"}` to the daemon for Refresh (§4.5 "running
+    /// reconcile") and hand the outcome to the completion on the main
+    /// actor. Set by AppState; until then (and in tests that do not set a
+    /// spy) the request never completes, like an unanswered one.
+    var requestReconcile: (_ completion: @escaping @MainActor (ReconcileRequestOutcome) -> Void) -> Void = { _ in }
+    /// The reconcile status Refresh's request was answered with: one more
+    /// observation of the daemon's latest status, as from the subscribe
+    /// stream (AppState: the warning row — §4.5).
+    var onReconcileStatus: (ReconcileStatus) -> Void = { _ in }
+    /// The `terminal` of Resume / Branch: the Settings `Terminal` value
+    /// (§4.6 "Resume and Branch"); the agent list plays no part.
     var resumeTerminal: () -> String
-    /// Exit 3 from a row verb or from Refresh's reconcile (§4.5: the shared
-    /// TCC warning row).
+    /// A row verb was denied the Automation permission (§4.5: the TCC
+    /// warning row, shown until the app quits). Refresh's denial reaches
+    /// the row through `onReconcileStatus` instead.
     var onPermissionDenied: () -> Void = {}
-    var helpersDirectory: URL?
     private let defaults: UserDefaults
     private let clock: () -> Date
     /// Run an action on the main actor after a delay (the second History
@@ -270,11 +252,11 @@ final class MainSurfaceModel: ObservableObject {
     /// flag"): runs the action after the §9 time. Separate from `schedule`
     /// so tests fire it on their own. Injected for tests.
     private let markReadSchedule: (_ seconds: Double, _ action: @escaping @MainActor () -> Void) -> Void
-    /// The `seen` subprocesses in flight, for the resend after a `rekey`.
+    /// The `seen` requests in flight, for the resend after a `rekey`.
     private var seenRequests = SeenRequestTracker()
     /// The system double-click interval (`NSEvent.doubleClickInterval`) and
     /// the system uptime clock the press times use (`NSEvent.timestamp`):
-    /// a single click's deselect of an accent row waits for the interval
+    /// a single click's deselect of an active selected row waits for the interval
     /// after its press (§4.5 "row double-click"). Injected for tests.
     private let doubleClickInterval: () -> TimeInterval
     private let uptime: () -> TimeInterval
@@ -293,13 +275,16 @@ final class MainSurfaceModel: ObservableObject {
     /// until the app quits (§4.5).
     private var scrollMemory: [String: Int64] = [:]
     private var debounceTask: Task<Void, Never>?
-    private var searchProcess: ConversationsProcess?
-    private var showProcess: ConversationsProcess?
-    private var indexProcess: ConversationsProcess?
-    /// The conversation pane's own `conversations index` (§4.6 "conversation
-    /// pane reload": a separate process from the index on open; neither
-    /// cancels the other).
-    private var paneIndexProcess: ConversationsProcess?
+    private var searchRequest: DaemonRequestHandle?
+    private var showRequest: DaemonRequestHandle?
+    private var indexRequest: DaemonRequestHandle?
+    /// The index on open delivered its `done` line (§4.2): the build
+    /// succeeded.
+    private var indexSucceeded = false
+    /// The conversation pane's own `conversations_index` (§4.6
+    /// "conversation pane reload": a separate request from the index on
+    /// open; neither cancels the other).
+    private var paneIndexRequest: DaemonRequestHandle?
     private var searchGeneration = 0
     private var indexGeneration = 0
     private var transientGeneration = 0
@@ -307,8 +292,8 @@ final class MainSurfaceModel: ObservableObject {
     /// The current Refresh's search result (true = success); nil until it
     /// lands.
     private var refreshSearchSucceeded: Bool?
-    /// The current Refresh's reconcile exit code; nil until it lands.
-    private var refreshReconcileExitCode: Int32?
+    /// The current Refresh's reconcile result; nil until it lands.
+    private var refreshReconcile: ReconcileRequestOutcome?
     private var refreshGeneration = 0
 
     /// One load of the conversation pane in flight (§4.6 "conversation
@@ -345,7 +330,7 @@ final class MainSurfaceModel: ObservableObject {
     }
 
     private var paneLoad: PaneLoad?
-    /// Matches subprocess completions to the pane load that started them; a
+    /// Matches request completions to the pane load that started them; a
     /// newer load (a switched conversation included) drops older results.
     private var paneLoadGeneration = 0
     /// A reload trigger arrived while a pane load was in flight: one rerun
@@ -362,9 +347,8 @@ final class MainSurfaceModel: ObservableObject {
         home: String?,
         defaults: UserDefaults,
         textSize: TextSizeStore,
-        launchers: ConversationsLaunchers = .live,
-        runCommand: @escaping (_ arguments: [String], _ completion: @escaping @MainActor (Int32) -> Void) -> Void,
-        resumeTerminal: @escaping () -> String = { ResumeTerminal.iterm2.cliValue },
+        requester: DaemonRequesting,
+        resumeTerminal: @escaping () -> String = { ResumeTerminal.iterm2.requestValue },
         clock: @escaping () -> Date = Date.init,
         schedule: @escaping (_ seconds: Double, _ action: @escaping @MainActor () -> Void) -> Void = MainSurfaceModel.scheduleOnMain,
         markReadSchedule: @escaping (_ seconds: Double, _ action: @escaping @MainActor () -> Void) -> Void = MainSurfaceModel.scheduleOnMain,
@@ -375,8 +359,7 @@ final class MainSurfaceModel: ObservableObject {
         self.defaults = defaults
         self.textSize = textSize
         self.listColumnWidth = ListColumnWidthStore(defaults: defaults)
-        self.launchers = launchers
-        self.runCommand = runCommand
+        self.requester = requester
         self.resumeTerminal = resumeTerminal
         self.clock = clock
         self.schedule = schedule
@@ -387,9 +370,7 @@ final class MainSurfaceModel: ObservableObject {
         let now = Int64(clock().timeIntervalSince1970)
         self.list = UnifiedListState(
             home: home, now: now,
-            stars: StarredSessions.load(from: defaults),
-            collapsedSections: CollapsedSections.load(from: defaults),
-            archived: ArchivedSessions.load(from: defaults))
+            collapsedSections: CollapsedSections.load(from: defaults))
         // A missing key reads as false == `WindowKeepOnTop.defaultEnabled`.
         self.keepOnTop = defaults.object(forKey: MainSurfaceDefaultsKeys.windowKeepOnTop) as? Bool
             ?? WindowKeepOnTop.defaultEnabled
@@ -715,7 +696,7 @@ final class MainSurfaceModel: ObservableObject {
     }
 
     /// The surface's window became key or stopped being key (§4.5 "row
-    /// selection": the selection is gray while the surface is not key).
+    /// selection": the selection is inactive while the surface is not key).
     /// Reports from a surface that is not on screen are ignored.
     func surfaceKeyChanged(surface: MainSurface, isKey: Bool) {
         guard visibleSurface == surface, list.isSurfaceKey != isKey else { return }
@@ -761,17 +742,47 @@ final class MainSurfaceModel: ObservableObject {
         send(.openedByHotKey)
     }
 
+    /// `Open in window` opened the window or `Open in popover` opened the
+    /// popover (§4.5 "popover" / "window", §8.73): with a selection on the
+    /// list page the list takes focus instead of the search field (Core
+    /// decides — `UnifiedListEvent.openedBySurfaceSwitch`).
+    func openedBySurfaceSwitch() {
+        send(.openedBySurfaceSwitch)
+    }
+
     // MARK: - Unreviewed flag (§4.5 "operations that lower the unreviewed flag")
 
-    /// Run `shiibar-cc seen <target>` (the lasting selection, and `Mark all
-    /// as read`). When the daemon moves the target to another one while it
+    /// Send `seen` for the target (the lasting selection, and `Mark all as
+    /// read`). When the daemon moves the target to another one while it
     /// runs (`targetRekeyed`), `seen` goes once more to the new target after
-    /// it ends, if that entry is unreviewed then.
+    /// it ends, if that entry is unreviewed then. No feedback UI: the
+    /// unreviewed dot disappearing via the subscribe stream IS the feedback
+    /// (§4.5); a failure is logged by the requester.
     func markRead(target: String) {
         let id = seenRequests.started(target: target)
-        runCommand(CLIRunner.seenArguments(target: target)) { [weak self] _ in
+        requester.send(.seen(target: target)) { [weak self] _ in
             guard let self, let resend = self.seenRequests.finished(id: id, agents: self.list.agents) else { return }
-            self.runCommand(CLIRunner.seenArguments(target: resend)) { _ in }
+            self.requester.send(.seen(target: resend)) { _ in }
+        }
+    }
+
+    /// The daemon's lists (the `subscribe` snapshot, `marks_changed` —
+    /// §4.2): they replace the shown ones.
+    func marksDelivered(_ marks: MarkLists) {
+        send(.marksDelivered(starred: marks.starred, archived: marks.archived))
+    }
+
+    /// Send a star or archive change the list already shows (§4.2). A
+    /// refusal (`{"ok":false}`) or no answer puts the daemon's lists back on
+    /// screen.
+    private func sendMark(_ change: MarkChange) {
+        requester.send(.mark(change)) { [weak self] reply in
+            guard let self else { return }
+            if case .reply(let line) = reply, AckResponse.isAck(line) { return }
+            self.requester.send(.marks, decode: MarksResponse.decode) { [weak self] result in
+                guard let self, case .success(let lists) = result else { return }
+                self.send(.marksDelivered(starred: lists.starred, archived: lists.archived))
+            }
         }
     }
 
@@ -794,14 +805,14 @@ final class MainSurfaceModel: ObservableObject {
     // MARK: - Refresh
 
     /// Refresh (§4.6), from the header row's Refresh button and from ⌘R:
-    /// re-run the search with the same query (History) and run `shiibar-cc
-    /// reconcile` (Running), then wait for both. A Refresh while one is in
-    /// flight does nothing.
+    /// re-run the search with the same query (History) and send the daemon
+    /// a `reconcile` request (Running), then wait for both. A Refresh while
+    /// one is in flight does nothing.
     func refresh() {
         guard !isRefreshing else { return }
         isRefreshing = true
         refreshSearchSucceeded = nil
-        refreshReconcileExitCode = nil
+        refreshReconcile = nil
         refreshGeneration += 1
         let generation = refreshGeneration
         setTransient(.refreshing, autoClear: false)
@@ -812,9 +823,13 @@ final class MainSurfaceModel: ObservableObject {
         // at once still counts for it.
         requestPaneReload(.refresh)
         performSearch()
-        runCommand(CLIRunner.reconcileArguments) { [weak self] exitCode in
-            guard let self, generation == self.refreshGeneration, self.isRefreshing else { return }
-            self.refreshReconcileExitCode = exitCode
+        requestReconcile { [weak self] outcome in
+            guard let self else { return }
+            if case .answered(let status) = outcome {
+                self.onReconcileStatus(status)
+            }
+            guard generation == self.refreshGeneration, self.isRefreshing else { return }
+            self.refreshReconcile = outcome
             self.settleRefreshIfFinished()
         }
     }
@@ -892,12 +907,10 @@ final class MainSurfaceModel: ObservableObject {
                     guard let self, generation == self.delayedRefetchGeneration else { return }
                     self.performSearch()
                 }
-            case .persistStars(let stars):
-                StarredSessions.save(stars, to: defaults)
+            case .sendMark(let change):
+                sendMark(change)
             case .persistCollapsedSections(let sections):
                 CollapsedSections.save(sections, to: defaults)
-            case .persistArchive(let sessionIDs):
-                ArchivedSessions.save(sessionIDs, to: defaults)
             case .showRowMenu(let key):
                 presentRowMenu(for: key)
             case .scrollListToTop:
@@ -1013,20 +1026,29 @@ final class MainSurfaceModel: ObservableObject {
 
     // MARK: - Index on open (§4.6)
 
+    /// The `label`s of the two index streams (§4.6: the index on open and
+    /// the conversation pane's own index).
+    static let openIndexLabel = "index on open"
+    static let paneIndexLabel = "conversation pane index"
+
     private func runIndexThenSearch() {
-        indexProcess?.cancel()
+        indexRequest?.cancel()
         indexGeneration += 1
+        indexSucceeded = false
         let generation = indexGeneration
-        indexProcess = launchers.index(
-            ["conversations", "index", "--json"],
-            helpersDirectory,
-            { [weak self] line in
+        indexRequest = requester.stream(
+            .conversationsIndex,
+            label: Self.openIndexLabel,
+            onLine: { [weak self] line in
                 guard let self, generation == self.indexGeneration else { return }
                 self.handleIndexLine(line)
             },
-            { [weak self] code in
+            completion: { [weak self] end in
                 guard let self, generation == self.indexGeneration else { return }
-                self.handleIndexFinished(code)
+                if end == .closed, !self.indexSucceeded {
+                    surfaceLog.error("index stream ended without a done line")
+                }
+                self.handleIndexFinished(succeeded: end == .closed && self.indexSucceeded)
             }
         )
     }
@@ -1047,6 +1069,7 @@ final class MainSurfaceModel: ObservableObject {
             noteIndexProgress(done: done, total: total)
         case .done:
             indexProgress = nil
+            indexSucceeded = true
         case .error(let message):
             surfaceLog.error("index error: \(message, privacy: .public)")
         }
@@ -1059,12 +1082,15 @@ final class MainSurfaceModel: ObservableObject {
         indexProgress = IndexProgress(done: done, total: total)
     }
 
-    private func handleIndexFinished(_ code: Int32) {
+    /// `succeeded`: the stream delivered `done` and closed (§4.2); an
+    /// `error` line, a stream that ended without `done`, and no answer are
+    /// failures.
+    private func handleIndexFinished(succeeded: Bool) {
         indexProgress = nil
         if list.isFullBuild {
             send(.fullBuildChanged(false))
         }
-        guard code == 0 else {
+        guard succeeded else {
             // §4.6: show the error; the previous History stays (none if
             // there was none). Recovery comes with the next trigger.
             messageError = .indexFailed
@@ -1106,43 +1132,44 @@ final class MainSurfaceModel: ObservableObject {
         }
     }
 
-    /// Run `conversations search [<query>] --json` for the current query;
-    /// a query without a valid term browses (§4.6). Cancels any in-flight
+    /// Send `conversations_search` for the current query; a query without a
+    /// valid term browses (an empty query — §4.6). Cancels any in-flight
     /// search (several triggers coalesce into the newest run).
     private func performSearch() {
-        // NFC before dispatch (§4.6 / §8.38(12)); the CLI normalizes too.
+        // NFC before dispatch (§4.6 / §8.38(12)); the daemon normalizes too.
         let raw = query.precomposedStringWithCanonicalMapping
         let issue = ConversationsQuery.shouldIssueSearch(raw)
-        searchProcess?.cancel()
+        searchRequest?.cancel()
         searchGeneration += 1
         let generation = searchGeneration
         surfaceLog.notice(
             "search gen \(generation) dispatch chars=\(raw.count) terms=\(ConversationsQuery.validTerms(raw).count) browse=\(!issue)"
         )
-        var arguments = ["conversations", "search"]
-        if issue { arguments.append(raw) }
-        arguments.append("--json")
-        searchProcess = launchers.search(arguments, helpersDirectory) { [weak self] result in
+        searchRequest = requester.send(
+            .conversationsSearch(query: issue ? raw : ""), decode: ConversationSearchResult.decode
+        ) { [weak self] result in
             guard let self else { return }
             guard generation == self.searchGeneration else {
                 surfaceLog.notice("search gen \(generation) result dropped as stale (current gen \(self.searchGeneration))")
                 return
             }
-            surfaceLog.notice("search gen \(generation) result exit=\(result.exitCode) bytes=\(result.stdout.utf8.count)")
-            self.handleSearchResult(result, filtered: issue)
+            self.handleSearchResult(result, generation: generation, filtered: issue)
         }
     }
 
     /// Drops the result of every search started so far: the running one is
     /// cancelled and its generation is no longer current.
     private func invalidateInFlightSearches() {
-        searchProcess?.cancel()
-        searchProcess = nil
+        searchRequest?.cancel()
+        searchRequest = nil
         searchGeneration += 1
     }
 
-    private func handleSearchResult(_ result: CLIRunResult, filtered: Bool) {
-        guard result.exitCode == 0, let decoded = ConversationSearchResult.decode(result.stdout) else {
+    private func handleSearchResult(
+        _ result: Result<ConversationSearchResult, DaemonRequestFailure>, generation: Int, filtered: Bool
+    ) {
+        guard case .success(let decoded) = result else {
+            surfaceLog.notice("search gen \(generation) failed")
             // §4.6: keep the previous result, show the error.
             messageError = .searchFailed
             send(.historyFetchFailed)
@@ -1172,11 +1199,11 @@ final class MainSurfaceModel: ObservableObject {
     private func settleRefreshIfFinished() {
         guard isRefreshing,
               let searchSucceeded = refreshSearchSucceeded,
-              let reconcileExitCode = refreshReconcileExitCode else { return }
-        let outcome = RefreshOutcome.decide(searchSucceeded: searchSucceeded, reconcileExitCode: reconcileExitCode)
-        if outcome.raisesAutomationWarning {
-            onPermissionDenied()
-        }
+              let reconcile = refreshReconcile else { return }
+        // A denial (`raisesAutomationWarning`) needs nothing more here: the
+        // warning row follows the reconcile status, which reached AppState
+        // through `onReconcileStatus` and the subscribe stream.
+        let outcome = RefreshOutcome.decide(searchSucceeded: searchSucceeded, reconcile: reconcile)
         isRefreshing = false
         if let transient = outcome.transient {
             setTransient(transient, autoClear: true)
@@ -1244,10 +1271,10 @@ final class MainSurfaceModel: ObservableObject {
     private func startPaneLoad(_ load: PaneLoad) {
         // §4.6: a pending follow-up does not run once another load starts.
         cancelPaneFollowUp()
-        paneIndexProcess?.cancel()
-        paneIndexProcess = nil
-        showProcess?.cancel()
-        showProcess = nil
+        paneIndexRequest?.cancel()
+        paneIndexRequest = nil
+        showRequest?.cancel()
+        showRequest = nil
         paneLoadGeneration += 1
         paneLoad = load
         switch load.phase {
@@ -1257,18 +1284,18 @@ final class MainSurfaceModel: ObservableObject {
         }
     }
 
-    /// The pane's `conversations index` (catch-up only). Its progress, full
+    /// The pane's `conversations_index` (catch-up only). Its progress, full
     /// build state, and failure are not shown and change no list state;
-    /// show runs after it whatever its exit code (§4.6).
+    /// show runs after it however it ended (§4.6).
     private func runPaneIndex() {
         let generation = paneLoadGeneration
-        paneIndexProcess = launchers.index(
-            ConversationPaneReload.indexArguments,
-            helpersDirectory,
-            { _ in },
-            { [weak self] _ in
+        paneIndexRequest = requester.stream(
+            ConversationPaneReload.indexRequest,
+            label: Self.paneIndexLabel,
+            onLine: { _ in },
+            completion: { [weak self] _ in
                 guard let self, generation == self.paneLoadGeneration else { return }
-                self.paneIndexProcess = nil
+                self.paneIndexRequest = nil
                 self.runPaneShow()
             }
         )
@@ -1294,14 +1321,20 @@ final class MainSurfaceModel: ObservableObject {
         load.phase = .showing
         paneLoad = load
         let generation = paneLoadGeneration
-        showProcess = launchers.show(["conversations", "show", load.sessionID, "--json"], helpersDirectory) { [weak self] result in
+        showRequest = requester.send(
+            .conversationsShow(sessionID: load.sessionID),
+            decode: { line -> ConversationShowResponse? in
+                let response = ConversationShowResponse.decode(line)
+                return response == .failed ? nil : response
+            }
+        ) { [weak self] result in
             guard let self, generation == self.paneLoadGeneration else { return }
-            self.showProcess = nil
-            self.paneLoadFinished(result)
+            self.showRequest = nil
+            self.paneLoadFinished((try? result.get()) ?? .failed)
         }
     }
 
-    private func paneLoadFinished(_ result: CLIRunResult) {
+    private func paneLoadFinished(_ result: ConversationShowResponse) {
         guard let load = paneLoad else { return }
         paneLoad = nil
         // A conversation that left the pane meanwhile: the result is dropped.
@@ -1345,12 +1378,12 @@ final class MainSurfaceModel: ObservableObject {
         paneFollowUpGeneration += 1
     }
 
-    private func handleShowResult(_ result: CLIRunResult, sessionID: String) {
+    private func handleShowResult(_ result: ConversationShowResponse, sessionID: String) {
         var isRunningRow = false
         if case .running = list.selection?.key { isRunningRow = true }
-        switch ConversationShowOutcome.classify(exitCode: result.exitCode, isRunningRow: isRunningRow) {
+        switch ConversationShowOutcome.classify(response: result, isRunningRow: isRunningRow) {
         case .messages:
-            guard let loaded = ConversationDetail.decode(result.stdout) else {
+            guard case .conversation(let loaded) = result else {
                 paneLoadError = Self.loadFailedText
                 return
             }
@@ -1389,8 +1422,8 @@ final class MainSurfaceModel: ObservableObject {
     /// what the pane shows (the conversation, `No conversation to show`, or
     /// the error line) and shows no new error: a reload also runs without
     /// any user action.
-    private func handleReloadResult(_ result: CLIRunResult, sessionID: String) {
-        guard result.exitCode == 0, let loaded = ConversationDetail.decode(result.stdout) else { return }
+    private func handleReloadResult(_ result: ConversationShowResponse, sessionID: String) {
+        guard case .conversation(let loaded) = result else { return }
         guard let shown = detail, paneLoadError == nil, !paneShowsNoConversation else {
             showFromStart(loaded, sessionID: sessionID)
             return
@@ -1429,7 +1462,7 @@ final class MainSurfaceModel: ObservableObject {
     }
 
     /// The end marker's elapsed time (§4.6): from show's `updated_at`, else
-    /// (a CLI without the field) from the search result's.
+    /// (a response without the field) from the search result's.
     private func elapsedText(for loaded: ConversationDetail, sessionID: String) -> String? {
         let updatedAt = loaded.updatedAt ?? list.history?.first { $0.sessionID == sessionID }?.updatedAt
         return updatedAt.map { ElapsedTime.format(seconds: nowSeconds() - $0) }
@@ -1475,14 +1508,21 @@ final class MainSurfaceModel: ObservableObject {
     // MARK: - Row verbs (§4.5 "action buttons", §4.6 "Resume and Branch" / "Jump")
 
     private func invoke(_ invocation: RowInvocation) {
-        let arguments = invocation.cliArguments(terminal: resumeTerminal())
-        runCommand(arguments) { [weak self] exitCode in
-            self?.handleInvocationFinished(invocation, exitCode: exitCode)
+        let decode: (String) -> RowVerbResult?
+        switch invocation {
+        case .jump:
+            decode = { line in FocusResult.decode(line).map { RowVerbResult(focus: $0) } }
+        case .resume, .branch:
+            decode = { line in ResumeWindowResult.decode(line).map { RowVerbResult(resume: $0) } }
+        }
+        requester.send(invocation.daemonRequest(terminal: resumeTerminal()), decode: decode) { [weak self] result in
+            // A failed or unreadable answer is logged by the requester.
+            self?.handleInvocationFinished(invocation, result: (try? result.get()) ?? .failed)
         }
     }
 
-    private func handleInvocationFinished(_ invocation: RowInvocation, exitCode: Int32) {
-        let outcome = RowInvocationOutcome.classify(invocation, exitCode: exitCode)
+    private func handleInvocationFinished(_ invocation: RowInvocation, result: RowVerbResult) {
+        let outcome = RowInvocationOutcome.classify(invocation, result: result)
         switch outcome {
         case .succeeded(let refetch):
             if refetch {

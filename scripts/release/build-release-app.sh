@@ -18,8 +18,8 @@ APP_PATH="$OUT_DIR/Shiibar CC.app"
 
 mkdir -p "$OUT_DIR"
 
-echo "==> Building shiibar-ccd / shiibar-cc (release)..."
-(cd "$ROOT" && cargo build --release --locked -p shiibar-ccd -p shiibar-cc)
+echo "==> Building shiibar-ccd / shiibar-cc / shiibar-cc-hook (release)..."
+(cd "$ROOT" && cargo build --release --locked -p shiibar-ccd -p shiibar-cc -p shiibar-cc-hook)
 
 echo "==> Building the menu bar app (release)..."
 (cd "$ROOT/app" && swift build -c release)
@@ -31,6 +31,7 @@ assemble_app_bundle \
   "$APP_BIN_DIR/ShiibarCcApp" \
   "$ROOT/target/release/shiibar-ccd" \
   "$ROOT/target/release/shiibar-cc" \
+  "$ROOT/target/release/shiibar-cc-hook" \
   "$VERSION" \
   "$VERSION"
 

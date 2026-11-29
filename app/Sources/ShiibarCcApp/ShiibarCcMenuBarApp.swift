@@ -2,8 +2,8 @@
 // is an own `NSStatusItem` opening an `NSPopover`, plus the single window
 // opened from it (`MainSurfaceController`, AppKit). SwiftUI scenes host only
 // the Settings window and the app menu commands. Daemon
-// lifecycle, reconcile, and the first-launch-only Login Item
-// auto-registration are kicked off from `applicationDidFinishLaunching`.
+// lifecycle and the first-launch-only Login Item auto-registration are
+// kicked off from `applicationDidFinishLaunching`.
 
 import AppKit
 import os
@@ -187,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // §4.5's "don't swallow failures" rule: this is a
                 // best-effort convenience registration, not user-initiated,
                 // so no alert UI — just log it (same pattern as
-                // CLIRunner's subprocess failures).
+                // DaemonRequester's failures).
                 loginItemLog.error(
                     "first-launch auto-register failed: \(String(describing: error), privacy: .public)"
                 )
@@ -202,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// os_log sink for Login Item auto-registration diagnostics. Same
-/// subsystem/category convention as `CLIRunner`'s `subprocessLog`.
+/// subsystem/category convention as `DaemonRequester`'s `requestLog`.
 ///   log show --last 1h --predicate 'subsystem == "cc.shiibar.menubar" AND category == "login-item"'
 private let loginItemLog = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "cc.shiibar.menubar",

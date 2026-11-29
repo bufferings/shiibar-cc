@@ -51,7 +51,7 @@
   <h2>デザイン原則</h2>
   <ul>
     <li><strong>色は、右肩の点の 2 色だけ</strong>: <strong>オレンジ = waiting のセッションがいる</strong>(あなたの操作を待って止まっている)、
-      <strong>アクセントカラー = 未確認(unreviewed)のセッションがいる</strong>(waiting がいないとき)。
+      <strong>青 = 未確認(unreviewed)のセッションがいる</strong>(waiting がいないとき)。
       窓とグリフには色を使用しない。status は<strong>記号と濃度</strong>でも表す — <code>!</code>(waiting・太)/
       <code>✻</code> と 3 つの点(working)/ <code>✻</code> だけ(idle・全体 0.8)。色の意味は DESIGN.md §3.1</li>
     <li><strong>Claude が居る窓</strong>: トレイ = フルハイトの角丸窓 + 左上スロットの <strong>1 グリフ</strong>
@@ -70,7 +70,7 @@
     <tr><td>全員 idle</td><td>静止した ✻・全体 0.8</td><td>プロンプトが返っている = 手空き(窓は静か)</td></tr>
     <tr><td>エージェントなし</td><td>静止した ✻・全体 0.45</td><td>レイアウト不変のまま沈黙(スロットの位置は動かさない)</td></tr>
     <tr><td>waiting が 1 台以上</td><td>右肩に<strong>オレンジの点</strong>(上記に重畳)</td><td>操作を待っているエージェントがいる(確認済みかどうかに関係しない。waiting がいなくなるまで残る)</td></tr>
-    <tr><td>waiting が無く、unreviewed が 1 台以上</td><td>右肩に<strong>アクセントカラーの点</strong>(上記に重畳)</td><td>未確認(unreviewed)のエージェントがいる(通知は一過性、点は確認するまで残る)</td></tr>
+    <tr><td>waiting が無く、unreviewed が 1 台以上</td><td>右肩に<strong>青の点</strong>(上記に重畳)</td><td>未確認(unreviewed)のエージェントがいる(通知は一過性、点は確認するまで残る)</td></tr>
   </table>
   <ul>
     <li>ロールアップ優先度: <strong>waiting &gt; working &gt; idle</strong>。トレイは全セッションの状態の代表 1 表示</li>
@@ -86,29 +86,29 @@
     <li><strong>窓の形は、画像の左右の中央に配置する</strong>: 画像の幅は 22.4pt で、窓の左右に同じ幅(3.2pt)の余白がある。
       右の余白は、窓の右肩からはみ出す点の領域である。左にも同じ幅の余白があるので、点の有無に関係なく、窓の形は画像の中央にあり、
       点の表示と消去で画像の幅は変化しない(隣のアイコンの位置が移動しない)</li>
-    <li><strong>点の色</strong>: オレンジは <code>systemOrange</code>、アクセントカラーは <code>controlAccentColor</code> で、
-      どちらも、メニューバーのボタンの外観(明るいか暗いか)で解決した色を使用する。アクセントカラーの設定を変更したときは、
-      点の色も変化する(システムの色の変更の通知で、画像を描画し直す)。下の図の色は、既定のアクセントカラー(青)の例である</li>
+    <li><strong>点の色</strong>: オレンジは <code>systemOrange</code>、青は <code>systemBlue</code>(利用者のアクセントカラーに従わない — DESIGN.md §3.1)で、
+      どちらも、メニューバーのボタンの外観(明るいか暗いか)で解決した色を使用する。システムの色が変化したときは、
+      点の色も変化する(システムの色の変更の通知で、画像を描画し直す)。下の図の青は、明るいバーで <code>#0088FF</code>、暗いバーで <code>#0091FF</code> である(macOS 27.2.1 で <code>systemBlue</code> を sRGB に変換した値。2026-11-29 に確認)</li>
     <li>減光は 2 段階: <strong>idle = 全体 0.8 / エージェントなし = 0.45</strong>(値は実機調整。
       idle と切断の見分けはこの濃度差のみ)。
       <strong>daemon 切断中はトレイ全体をエージェントなしと同じ減光にする</strong>(古いロールアップを正常と誤認させない。DESIGN.md §4.5)。
       切断中も、最後に受け取った一覧で点の種類を判定し、同じ減光で表示する</li>
   </ul>
   <div class="mock">
-    <div class="mock-label">左から: 待ち・未読(オレンジの点)/ 待ち・確認済み(同じ表示)/ 実行中・完了未読あり(アクセントカラーの点)/ 実行中のみ / 全員待機(0.8) / エージェントなし・切断(0.45)</div>
+    <div class="mock-label">左から: 待ち・未読(オレンジの点)/ 待ち・確認済み(同じ表示)/ 実行中・完了未読あり(青の点)/ 実行中のみ / 全員待機(0.8) / エージェントなし・切断(0.45)</div>
     <div class="mbar">
       <span class="mitem tray"><span class="tsvg"><svg viewBox="0 0 22.4 18"><rect x="3.2" y="1" width="16" height="16.2" rx="3.5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4"/><text x="8.8" y="11" font-size="10.45" font-weight="800" text-anchor="middle" fill="currentColor" stroke="none">!</text><circle cx="18" cy="4.1" r="3.6" fill="#ff9500"/><circle cx="18" cy="4.1" r="3.6" fill="none" stroke="rgba(255,255,255,.85)" stroke-width=".9"/></svg></span></span>
       <span class="mitem tray" style="margin-left:8px"><span class="tsvg"><svg viewBox="0 0 22.4 18"><rect x="3.2" y="1" width="16" height="16.2" rx="3.5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4"/><text x="8.8" y="11" font-size="10.45" font-weight="800" text-anchor="middle" fill="currentColor" stroke="none">!</text><circle cx="18" cy="4.1" r="3.6" fill="#ff9500"/><circle cx="18" cy="4.1" r="3.6" fill="none" stroke="rgba(255,255,255,.85)" stroke-width=".9"/></svg></span></span>
-      <span class="mitem tray" style="margin-left:8px"><span class="tsvg"><svg viewBox="0 0 22.4 18"><rect x="3.2" y="1" width="16" height="16.2" rx="3.5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4"/><text x="8.8" y="11" font-size="9.5" text-anchor="middle" fill="currentColor" stroke="none">&#x273B;&#xFE0E;</text><circle cx="7.4" cy="14" r="0.9" fill="currentColor"/><circle cx="11.2" cy="14" r="0.9" fill="currentColor"/><circle cx="15" cy="14" r="0.9" fill="currentColor"/><circle cx="18" cy="4.1" r="3.6" fill="#0a84ff"/><circle cx="18" cy="4.1" r="3.6" fill="none" stroke="rgba(255,255,255,.85)" stroke-width=".9"/></svg></span></span>
+      <span class="mitem tray" style="margin-left:8px"><span class="tsvg"><svg viewBox="0 0 22.4 18"><rect x="3.2" y="1" width="16" height="16.2" rx="3.5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4"/><text x="8.8" y="11" font-size="9.5" text-anchor="middle" fill="currentColor" stroke="none">&#x273B;&#xFE0E;</text><circle cx="7.4" cy="14" r="0.9" fill="currentColor"/><circle cx="11.2" cy="14" r="0.9" fill="currentColor"/><circle cx="15" cy="14" r="0.9" fill="currentColor"/><circle cx="18" cy="4.1" r="3.6" fill="#0088ff"/><circle cx="18" cy="4.1" r="3.6" fill="none" stroke="rgba(255,255,255,.85)" stroke-width=".9"/></svg></span></span>
       <span class="mitem tray" style="margin-left:8px"><span class="tsvg"><svg viewBox="0 0 22.4 18"><rect x="3.2" y="1" width="16" height="16.2" rx="3.5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4"/><text x="8.8" y="11" font-size="9.5" text-anchor="middle" fill="currentColor" stroke="none">&#x273B;&#xFE0E;</text><circle cx="7.4" cy="14" r="0.9" fill="currentColor"/><circle cx="11.2" cy="14" r="0.9" fill="currentColor"/><circle cx="15" cy="14" r="0.9" fill="currentColor"/></svg></span></span>
       <span class="mitem tray" style="margin-left:8px"><span class="tsvg"><svg viewBox="0 0 22.4 18" style="opacity:0.8"><rect x="3.2" y="1" width="16" height="16.2" rx="3.5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4"/><text x="8.8" y="11" font-size="9.5" text-anchor="middle" fill="currentColor" stroke="none">&#x273B;&#xFE0E;</text></svg></span></span>
       <span class="mitem tray" style="margin-left:8px"><span class="tsvg"><svg viewBox="0 0 22.4 18" style="opacity:0.45"><rect x="3.2" y="1" width="16" height="16.2" rx="3.5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4"/><text x="8.8" y="11" font-size="9.5" text-anchor="middle" fill="currentColor" stroke="none">&#x273B;&#xFE0E;</text></svg></span></span>
       <span class="mitem dim">📶</span><span class="mitem dim">🔋</span><span class="mitem" style="font-variant-numeric:tabular-nums">7月5日(日) 0:15</span>
     </div>
-    <div class="mock-label">暗色メニューバー(壁紙の色を拾った例)での見え方 — テンプレートの自動反転で白いグリフになる。点には明色フチ。左から: 待ち(オレンジの点)/ 実行中・完了未読あり(アクセントカラーの点)/ 実行中のみ / 全員待機</div>
+    <div class="mock-label">暗色メニューバー(壁紙の色を拾った例)での見え方 — テンプレートの自動反転で白いグリフになる。点には明色フチ。左から: 待ち(オレンジの点)/ 実行中・完了未読あり(青の点)/ 実行中のみ / 全員待機</div>
     <div class="mbar" style="background:#5c2018;color:#f4f0ee">
       <span class="mitem tray"><span class="tsvg"><svg viewBox="0 0 22.4 18"><rect x="3.2" y="1" width="16" height="16.2" rx="3.5" fill="none" stroke="#f4f0ee" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4"/><text x="8.8" y="11" font-size="10.45" font-weight="800" text-anchor="middle" fill="#f4f0ee" stroke="none">!</text><circle cx="18" cy="4.1" r="3.6" fill="#ff9f0a"/><circle cx="18" cy="4.1" r="3.6" fill="none" stroke="rgba(255,255,255,.85)" stroke-width=".9"/></svg></span></span>
-      <span class="mitem tray" style="margin-left:8px"><span class="tsvg"><svg viewBox="0 0 22.4 18"><rect x="3.2" y="1" width="16" height="16.2" rx="3.5" fill="none" stroke="#f4f0ee" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4"/><text x="8.8" y="11" font-size="9.5" text-anchor="middle" fill="#f4f0ee" stroke="none">&#x273B;&#xFE0E;</text><circle cx="7.4" cy="14" r="0.9" fill="#f4f0ee"/><circle cx="11.2" cy="14" r="0.9" fill="#f4f0ee"/><circle cx="15" cy="14" r="0.9" fill="#f4f0ee"/><circle cx="18" cy="4.1" r="3.6" fill="#0a84ff"/><circle cx="18" cy="4.1" r="3.6" fill="none" stroke="rgba(255,255,255,.85)" stroke-width=".9"/></svg></span></span>
+      <span class="mitem tray" style="margin-left:8px"><span class="tsvg"><svg viewBox="0 0 22.4 18"><rect x="3.2" y="1" width="16" height="16.2" rx="3.5" fill="none" stroke="#f4f0ee" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4"/><text x="8.8" y="11" font-size="9.5" text-anchor="middle" fill="#f4f0ee" stroke="none">&#x273B;&#xFE0E;</text><circle cx="7.4" cy="14" r="0.9" fill="#f4f0ee"/><circle cx="11.2" cy="14" r="0.9" fill="#f4f0ee"/><circle cx="15" cy="14" r="0.9" fill="#f4f0ee"/><circle cx="18" cy="4.1" r="3.6" fill="#0091ff"/><circle cx="18" cy="4.1" r="3.6" fill="none" stroke="rgba(255,255,255,.85)" stroke-width=".9"/></svg></span></span>
       <span class="mitem tray" style="margin-left:8px"><span class="tsvg"><svg viewBox="0 0 22.4 18"><rect x="3.2" y="1" width="16" height="16.2" rx="3.5" fill="none" stroke="#f4f0ee" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4"/><text x="8.8" y="11" font-size="9.5" text-anchor="middle" fill="#f4f0ee" stroke="none">&#x273B;&#xFE0E;</text><circle cx="7.4" cy="14" r="0.9" fill="#f4f0ee"/><circle cx="11.2" cy="14" r="0.9" fill="#f4f0ee"/><circle cx="15" cy="14" r="0.9" fill="#f4f0ee"/></svg></span></span>
       <span class="mitem tray" style="margin-left:8px"><span class="tsvg"><svg viewBox="0 0 22.4 18" style="opacity:0.8"><rect x="3.2" y="1" width="16" height="16.2" rx="3.5" fill="none" stroke="#f4f0ee" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4"/><text x="8.8" y="11" font-size="9.5" text-anchor="middle" fill="#f4f0ee" stroke="none">&#x273B;&#xFE0E;</text></svg></span></span>
       <span class="mitem" style="font-variant-numeric:tabular-nums;color:#f4f0ee">0:15</span>
@@ -125,8 +125,7 @@
     <li>線の太さ・間隔・光学調整はすべて<strong>実機(Retina レンダリング)で最終決定</strong>。実機確認項目:
       ✻ と枠の間隔が融合して見えないか / ✻ の花弁が小サイズで潰れないか
       (潰れる場合は 9.5pt → 10.5pt まで戻してよい) / working の 3 つの点が小サイズで判別できるか /
-      点のハローが各種メニューバー色で機能するか / オレンジの点とアクセントカラーの点を、明るいバーと暗いバーの両方で判別できるか
-      (アクセントカラーの設定を変更した場合を含む)</li>
+      点のハローが各種メニューバー色で機能するか / オレンジの点と青の点を、明るいバーと暗いバーの両方で判別できるか</li>
     <li>トレイのロールアップは「waiting 2 台」と「1 台」を区別しない(意図的な割り切り。内訳は、アイコンのクリックで開く一覧(ポップオーバーまたはウィンドウ)が示す — window-design.html)</li>
   </ul>
 </div>

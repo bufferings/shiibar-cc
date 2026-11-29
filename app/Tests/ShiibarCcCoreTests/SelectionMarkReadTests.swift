@@ -31,7 +31,7 @@ final class SelectionMarkReadTests: XCTestCase {
                  before: running, after: otherRunning, expected: .start),
             Case(name: "user selects a History row", trigger: .userSelection, before: running, after: history,
                  expected: .cancel),
-            Case(name: "accent click deselects", trigger: .deselectClick, before: running, after: running,
+            Case(name: "active click deselects", trigger: .deselectClick, before: running, after: running,
                  expected: .cancel),
             Case(name: "surface closed", trigger: .surfaceClosed, before: running, after: running,
                  expected: .cancel),
@@ -235,7 +235,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
         return state.handle(.markReadDue(id: id))
     }
 
-    private func grayClick(_ state: inout UnifiedListState, _ key: UnifiedRowKey) {
+    private func inactiveClick(_ state: inout UnifiedListState, _ key: UnifiedRowKey) {
         state.handle(.pointerDown(surfaceKey: false, searchFieldFocused: false))
         state.handle(.rowClicked(key))
     }
@@ -314,7 +314,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
         XCTAssertEqual(passing.handle(.markReadDue(id: passedTimer ?? -1)), [], "the passed row stays unreviewed")
         XCTAssertEqual(fire(&passing), [.markRead(target: "process:4242")])
 
-        // Accent click on the selected row: deselects, nothing marked.
+        // Active click on the selected row: deselects, nothing marked.
         var deselected = populated()
         deselected.handle(.rowClicked(undrivable))
         let timer = deselected.markReadTimerID
@@ -389,14 +389,14 @@ final class UnifiedListMarkReadTests: XCTestCase {
     // MARK: - Starting over on the selected row
 
     func testOperationsOnTheSelectedRowStartOver() {
-        // A gray selected row's click.
-        var gray = populated()
-        gray.handle(.rowClicked(undrivable))
-        XCTAssertEqual(fire(&gray), [.markRead(target: "process:4242")])
-        grayClick(&gray, undrivable)
-        XCTAssertNotNil(gray.markReadTimerID)
-        XCTAssertEqual(gray.selection?.key, undrivable)
-        XCTAssertEqual(fire(&gray), [.markRead(target: "process:4242")])
+        // An inactive selected row's click.
+        var inactive = populated()
+        inactive.handle(.rowClicked(undrivable))
+        XCTAssertEqual(fire(&inactive), [.markRead(target: "process:4242")])
+        inactiveClick(&inactive, undrivable)
+        XCTAssertNotNil(inactive.markReadTimerID)
+        XCTAssertEqual(inactive.selection?.key, undrivable)
+        XCTAssertEqual(fire(&inactive), [.markRead(target: "process:4242")])
 
         // A double-click on the selected row.
         var double = populated()
@@ -439,7 +439,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
     }
 
     /// Enter showing the conversation, or a notification click for the
-    /// row, within the double-click interval after the accent click: the
+    /// row, within the double-click interval after the active click: the
     /// pending deselect is cancelled, so the row stays selected, the pane
     /// stays, and the timer that operation started runs to the end.
     func testSelectingTheRowAgainCancelsAPendingDeselect() {
@@ -454,7 +454,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
             state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1, pressedAt: 1))
             state.handle(.rowClicked(undrivable))
             guard let pending = state.pendingDeselect else { return XCTFail("\(name): the deselect waits") }
-            XCTAssertNil(state.markReadTimerID, "\(name): the accent click stopped the timer")
+            XCTAssertNil(state.markReadTimerID, "\(name): the active click stopped the timer")
             _ = operate(&state)
             XCTAssertNil(state.pendingDeselect, name)
             let timer = state.markReadTimerID
@@ -564,7 +564,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
         XCTAssertEqual(detail.selection?.key, undrivable)
         XCTAssertFalse(effects.contains(.clearSearchText))
 
-        // Already selected (accent): stays selected; the timer starts over.
+        // Already selected (active): stays selected; the timer starts over.
         var selected = populated()
         selected.handle(.rowClicked(undrivable))
         let timer = selected.markReadTimerID

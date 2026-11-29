@@ -120,8 +120,8 @@ final class ConversationPaneReloadTests: XCTestCase {
         XCTAssertEqual(ConversationPaneReload.followUpSeconds, 2)
     }
 
-    func testThePaneIndexRunsWithoutTheProgressStream() {
-        XCTAssertEqual(ConversationPaneReload.indexArguments, ["conversations", "index"])
+    func testThePaneIndexIsTheSameCatchUpAsTheIndexOnOpen() {
+        XCTAssertEqual(ConversationPaneReload.indexRequest, .conversationsIndex)
     }
 
     // MARK: - Applying the result: same / appended / replaced

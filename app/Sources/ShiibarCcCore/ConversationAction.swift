@@ -2,8 +2,8 @@
 // conversation (DESIGN.md §4.6 / §8.48 / M41 T1). The bottom panel is a
 // single verb with two faces: past conversations get Resume (reopen in a new
 // window), running ones get Jump (go to the terminal tab that's driving it).
-// The decision is pure and lives here so a test can pin it; the CLI call, the
-// focus/exit-code IO, and the SwiftUI rendering live in the app target — the
+// The decision is pure and lives here so a test can pin it; the daemon
+// request, its I/O, and the SwiftUI rendering live in the app target — the
 // same split as `ResumeTerminal`.
 //
 // The four outcomes (§4.6/§8.48):
@@ -102,24 +102,23 @@ extension ConversationAction {
     }
 }
 
-// MARK: - CLI arguments of a row verb (DESIGN.md §4.5 "Jump", §4.6 "Resume
-// and Branch")
+// MARK: - The daemon request of a row verb (DESIGN.md §4.5 "Jump", §4.6
+// "Resume and Branch")
 
 extension RowInvocation {
-    /// The `shiibar-cc` arguments for this verb. `terminal` is the
-    /// `--terminal` value of the Settings `Terminal` row (§4.6 "Resume and
-    /// Branch"); Jump ignores it.
-    ///   - Jump:   `focus <target>`
-    ///   - Resume: `resume --cwd <cwd> --terminal <t> <session_id>`
-    ///   - Branch: `resume --cwd <cwd> --terminal <t> --fork <session_id>`
-    public func cliArguments(terminal: String) -> [String] {
+    /// The daemon request for this verb. `terminal` is the Settings
+    /// `Terminal` value (§4.6 "Resume and Branch"); Jump ignores it.
+    ///   - Jump:   `focus` with the target
+    ///   - Resume: `open_resume_window` with `fork` false
+    ///   - Branch: `open_resume_window` with `fork` true
+    public func daemonRequest(terminal: String) -> DaemonRequest {
         switch self {
         case .jump(let target):
-            return ["focus", target]
+            return .focus(target: target)
         case .resume(let sessionID, let cwd):
-            return ["resume", "--cwd", cwd, "--terminal", terminal, sessionID]
+            return .openResumeWindow(cwd: cwd, sessionID: sessionID, terminal: terminal, fork: false)
         case .branch(let sessionID, let cwd):
-            return ["resume", "--cwd", cwd, "--terminal", terminal, "--fork", sessionID]
+            return .openResumeWindow(cwd: cwd, sessionID: sessionID, terminal: terminal, fork: true)
         }
     }
 }

@@ -6,7 +6,7 @@
 //! fallback so an unrecognized value doesn't fail the whole line.
 
 pub mod codec;
-pub mod extract;
+pub mod session;
 
 use serde::{Deserialize, Serialize};
 
@@ -70,9 +70,8 @@ pub struct Agent {
     pub last_seen: i64,
 }
 
-/// Hook event kind, as normalized by `shiibar-cc report` (§4.1) and sent to
-/// shiibar-ccd over the wire (§4.2). This is a closed set for M1: the seven
-/// events wired up in `plugin/hooks/hooks.json`.
+/// Hook event kind, the `event` of a `hook` request (§4.2): the seven events
+/// wired up in `plugin/hooks/hooks.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HookEvent {
     SessionStart,
@@ -117,70 +116,98 @@ pub enum NotificationType {
     Unknown,
 }
 
-/// A report from `shiibar-cc report`, normalized (§4.1) and already
-/// enriched with `target` / `ts`. This is the `{"cmd":"report",...}` payload.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ReportPayload {
-    pub event: HookEvent,
-    /// The session's prefixed target (§2/§4.1). Always present, except on a
-    /// `SessionEnd` whose hook found no process with a controlling terminal:
-    /// closing a terminal window detaches the `claude` process from its
-    /// terminal before its SessionEnd hook runs, so no target can be
-    /// derived. Such a report is omitted from the JSON entirely (never
-    /// `null`), and the daemon matches it by `session_id` alone. A report of
-    /// any other event without a target is invalid (`validate`).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub target: Option<String>,
-    pub session_id: String,
-    pub cwd: String,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub transcript_path: Option<String>,
-    pub ts: i64,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub source: Option<SessionStartSource>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub notification_type: Option<NotificationType>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub message: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub prompt: Option<String>,
-    /// Opaque for M1: real shape is still unverified (DESIGN.md §7-2c). Only
-    /// emptiness is used by the state machine.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub background_tasks: Option<Vec<serde_json::Value>>,
-    /// Stop's `last_assistant_message` (§4.1/§9), already truncated to 200
-    /// chars by the extraction. Only ever populated on a `Stop` report.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub last_assistant_message: Option<String>,
-    /// pid of the `claude` process running this session: the first ancestor
-    /// of the hook process with a controlling terminal (§4.1). Optional on
-    /// the wire; a report without it means "pid unknown" (§4.2/§3.6).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub pid: Option<u32>,
+/// The values a hook can only collect inside its session (§4.1), as
+/// `shiibar-cc-hook` reads them: the four environment variables the daemon
+/// decides on. Each is present on the wire only when the variable is set to
+/// a non-empty value (an unset and an empty variable lead to the same
+/// decision — §4.1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookEnv {
+    #[serde(rename = "TERM_PROGRAM", skip_serializing_if = "Option::is_none", default)]
+    pub term_program: Option<String>,
+    /// Only consulted for Ghostty (§4.1).
+    #[serde(rename = "TERM_PROGRAM_VERSION", skip_serializing_if = "Option::is_none", default)]
+    pub term_program_version: Option<String>,
+    /// Shape `wNtNpN:UUID` (§7-1).
+    #[serde(rename = "ITERM_SESSION_ID", skip_serializing_if = "Option::is_none", default)]
+    pub iterm_session_id: Option<String>,
+    /// `sdk-cli` marks a non-interactive session (§8.67).
+    #[serde(rename = "CLAUDE_CODE_ENTRYPOINT", skip_serializing_if = "Option::is_none", default)]
+    pub claude_code_entrypoint: Option<String>,
 }
 
-/// Why `ReportPayload::validate` rejected a report.
-pub const TARGETLESS_REPORT_ERROR: &str = "report without target is only valid for SessionEnd";
+impl HookEnv {
+    /// The names of the variables a `HookEnv` carries, in wire order.
+    pub const VARIABLES: [&'static str; 4] = [
+        "TERM_PROGRAM",
+        "TERM_PROGRAM_VERSION",
+        "ITERM_SESSION_ID",
+        "CLAUDE_CODE_ENTRYPOINT",
+    ];
 
-impl ReportPayload {
-    /// Checks the one rule deserialization does not: only a `SessionEnd`
-    /// report may omit `target` (a closed terminal window leaves the process
-    /// without a controlling terminal when SessionEnd runs, so no target can
-    /// be derived; every other event is dropped by the hook in that case).
-    pub fn validate(&self) -> Result<(), &'static str> {
-        if self.target.is_none() && self.event != HookEvent::SessionEnd {
-            return Err(TARGETLESS_REPORT_ERROR);
+    /// Build from a variable lookup, keeping only set, non-empty values.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        let read = |name: &str| lookup(name).filter(|v| !v.is_empty());
+        Self {
+            term_program: read("TERM_PROGRAM"),
+            term_program_version: read("TERM_PROGRAM_VERSION"),
+            iterm_session_id: read("ITERM_SESSION_ID"),
+            claude_code_entrypoint: read("CLAUDE_CODE_ENTRYPOINT"),
         }
-        Ok(())
     }
 }
 
-/// One live session as gathered by the client from `claude agents --json` +
-/// `iterm_targets` (§3.5), sent as part of a `reconcile` request. `status`
-/// is already translated to shiibar's 3-value vocabulary by the client
-/// (busy/shell -> working, waiting -> waiting, idle -> idle, §3.5) — the
-/// daemon never sees the `claude agents` vocabulary.
+/// A hook's report (`{"cmd":"hook",...}`, §4.2), sent by `shiibar-cc-hook`.
+/// It carries only what the hook can collect inside its session; the daemon
+/// decides everything else (whether to do anything, the target, the
+/// extracted and truncated fields — §4.1). No response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HookRequest {
+    /// The hook event name (the hook's argument).
+    pub event: HookEvent,
+    /// The hook JSON from stdin, minus `tool_input` and `tool_response`
+    /// (§4.1: the daemon does not use them, and they can be large).
+    pub payload: serde_json::Value,
+    #[serde(default)]
+    pub env: HookEnv,
+    /// The ancestor walk's result (§4.1): the pid and tty of the first
+    /// ancestor with a controlling terminal. Both are omitted when the walk
+    /// found none, or did not run (a non-interactive session).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub tty: Option<String>,
+    /// When the hook ran (epoch seconds, the hook's clock). Display-only
+    /// (§3.6).
+    pub ts: i64,
+}
+
+impl HookRequest {
+    /// Top-level hook JSON fields the hook removes before sending (§4.1):
+    /// PostToolUse and similar events carry a tool's whole input and output
+    /// in them, the daemon does not use them, and a large payload could miss
+    /// the hook's 1-second send limit — losing a PostToolUse that would
+    /// release `waiting`.
+    pub const OMITTED_PAYLOAD_FIELDS: [&'static str; 2] = ["tool_input", "tool_response"];
+
+    /// Remove `OMITTED_PAYLOAD_FIELDS` from a hook JSON object (anything
+    /// else is left as it is).
+    pub fn omit_unused_payload_fields(payload: &mut serde_json::Value) {
+        if let Some(object) = payload.as_object_mut() {
+            for field in Self::OMITTED_PAYLOAD_FIELDS {
+                object.remove(field);
+            }
+        }
+    }
+}
+
+/// One live session of a reconcile round (§3.5/§4.2 "running reconcile"):
+/// produced by the gather in `shiibar-cc-client` and applied by the daemon
+/// in the same process. Not a wire type: the `reconcile` request carries no
+/// sessions. `status` is already translated to shiibar's 3-value
+/// vocabulary (busy/shell -> working, waiting -> waiting, idle -> idle,
+/// §3.5) — the application never sees the `claude agents` vocabulary.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ReconcileSession {
     pub target: String,
     pub session_id: String,
@@ -188,42 +215,356 @@ pub struct ReconcileSession {
     pub status: Status,
     /// `waitingFor` from `claude agents`, only meaningful when `status` is
     /// `waiting` (§3.5/§3.6).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub waiting_for: Option<String>,
-    /// pid from the `claude agents` list (§3.5/§4.2). Optional on the wire;
-    /// a session without it is matched by target only (§3.6 "merging by
-    /// pid").
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    /// pid from the `claude agents` list (§3.5). A session without it is
+    /// matched by target only (§3.6 "merging by pid").
     pub pid: Option<u32>,
-    /// Update-only session (§3.5/§4.2): sent for a session that matched no
-    /// terminal scan in a round where some scan was failed or incomplete.
-    /// The daemon only updates an already-registered entry (same target, or
-    /// else same pid) with it, and never creates an entry or rekeys one
-    /// from it. Absent on the wire means `false`.
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    /// Update-only session (§3.5): a session that matched no terminal scan
+    /// in a round where some scan was failed or incomplete. The daemon only
+    /// updates an already-registered entry (same target, or else same pid)
+    /// with it, and never creates an entry or rekeys one from it.
     pub update_only: bool,
+}
+
+/// The reconcile status (§4.2 "running reconcile"): the result of the last
+/// completed round, held by the daemon (never persisted) and sent in the
+/// `reconcile` response, the `subscribe` snapshot and the
+/// `reconcile_status` event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReconcileStatus {
+    /// Whether every terminal scan the round attempted was complete; false
+    /// for a round whose gather failed.
+    pub complete: bool,
+    /// Target prefixes (`iterm2` / `apple-terminal` / `ghostty`) of the
+    /// terminals whose scan hit an Automation (TCC) denial, in the order of
+    /// the dispatch rule (§4.3). Empty without a denial.
+    #[serde(default)]
+    pub permission_denied: Vec<String>,
+    /// Why the gather failed (`claude agents` could not run, or its output
+    /// could not be read — §3.5); `null` for every other round. Always on
+    /// the wire, as `null` when absent.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// When the round finished (epoch seconds, daemon clock).
+    pub finished_at: i64,
+}
+
+impl ReconcileStatus {
+    /// Whether two statuses differ in what `reconcile_status` reports: a
+    /// change in `finished_at` alone is not one (§4.2).
+    pub fn differs_in_outcome_from(&self, other: &ReconcileStatus) -> bool {
+        self.complete != other.complete
+            || self.permission_denied != other.permission_denied
+            || self.error != other.error
+    }
 }
 
 /// Requests a client may send, tagged by `cmd` (§4.2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
-    Report(ReportPayload),
+    Hook(HookRequest),
     List,
     Subscribe,
     Remove { target: String },
     Seen { target: String },
     Info,
     Shutdown,
-    /// `claude agents` reconciliation (§3.5). `complete` is whether the
-    /// client's iTerm2 scan was complete (§7-1: iTerm2 AppleScript scanning
-    /// can intermittently fail on split panes) — `false` tells the daemon to
-    /// skip pruning this round, since a partial scan can't be trusted to
-    /// mean "this session is really gone".
-    Reconcile {
-        complete: bool,
-        sessions: Vec<ReconcileSession>,
+    /// Run one reconcile round (§3.5/§4.2): the daemon gathers and applies,
+    /// then answers with a `ReconcileResponse` for the first round that
+    /// started after this request arrived.
+    Reconcile,
+    /// Jump to the target's terminal tab (§4.2). On success the daemon
+    /// applies `seen` for the target before answering (`FocusResponse`).
+    Focus { target: String },
+    /// The frontmost supported terminal's session target (`FocusedResponse`).
+    Focused,
+    /// Open a new terminal window running `claude --resume <session_id>` in
+    /// `cwd` (`--fork-session` appended when `fork`) — the app's Resume and
+    /// Branch (§4.2, §4.6). Answered with `ResumeResponse`.
+    OpenResumeWindow {
+        cwd: String,
+        session_id: String,
+        terminal: TerminalKind,
+        #[serde(default)]
+        fork: bool,
     },
+    /// Run the setup checks (§4.4 doctor) inside the daemon (`DoctorResponse`).
+    Doctor,
+    /// Catch up the conversations index, then search it (§4.6). An empty or
+    /// blank `query` lists every conversation (`ConversationsSearchResponse`).
+    ConversationsSearch {
+        #[serde(default)]
+        query: String,
+    },
+    /// One conversation's utterances from the index (§4.6), without a
+    /// catch-up (`ConversationsShowResponse`).
+    ConversationsShow { session_id: String },
+    /// Catch up the conversations index. Answered with a stream of
+    /// `IndexEvent` lines that ends with `done` or `error` (§4.2).
+    ConversationsIndex,
+    /// The starred and archived lists (§4.2, §4.6), answered with
+    /// `MarksResponse`.
+    Marks,
+    /// Star a conversation, or move a starred one (§4.2). A missing
+    /// `position` is `bottom`. Answered with `AckResponse`, or an
+    /// `ErrorResponse` whose `error` is one of the `MARK_*` reasons.
+    Star {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<StarPosition>,
+    },
+    /// Remove a star (§4.2). Always ok.
+    Unstar { session_id: String },
+    /// Archive a conversation, removing its star (§4.2).
+    Archive { session_id: String },
+    /// Remove a conversation from the archived list (§4.2). Always ok.
+    Unarchive { session_id: String },
+}
+
+/// Where `star` places the conversation in the starred list (§4.2):
+/// `"top"`, `"bottom"` or `{"before":"<session_id>"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StarPosition {
+    Edge(StarEdge),
+    Before { before: String },
+}
+
+/// The two ends of the starred list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StarEdge {
+    Top,
+    Bottom,
+}
+
+/// `error` of a mark request for a session id not in the conversations
+/// index (or a `before` session id that is not starred) (§4.2).
+pub const MARK_NOT_FOUND: &str = "not_found";
+/// `error` of `star` for an archived conversation (§4.2).
+pub const MARK_ARCHIVED: &str = "archived";
+/// `error` of `archive` for a live conversation (§4.2).
+pub const MARK_LIVE: &str = "live";
+
+/// The starred list (in the user's order) and the archived list (newest
+/// archive first) (§4.2, §4.6).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marks {
+    #[serde(default)]
+    pub starred: Vec<String>,
+    #[serde(default)]
+    pub archived: Vec<String>,
+}
+
+/// Response to `marks` (§4.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarksResponse {
+    pub ok: bool,
+    #[serde(flatten)]
+    pub marks: Marks,
+}
+
+/// The terminal `open_resume_window` opens in (§4.2): the target prefixes
+/// without the trailing `:`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TerminalKind {
+    #[serde(rename = "iterm2")]
+    Iterm2,
+    #[serde(rename = "apple-terminal")]
+    AppleTerminal,
+    #[serde(rename = "ghostty")]
+    Ghostty,
+}
+
+impl TerminalKind {
+    /// Parse the wire value (`iterm2` / `apple-terminal` / `ghostty`).
+    /// Anything else is rejected by the caller.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "iterm2" => Some(TerminalKind::Iterm2),
+            "apple-terminal" => Some(TerminalKind::AppleTerminal),
+            "ghostty" => Some(TerminalKind::Ghostty),
+            _ => None,
+        }
+    }
+}
+
+/// The outcome of a `focus` request (§4.2). `Unknown` is the forward-compat
+/// fallback for a client; the daemon never sends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusOutcome {
+    /// The tab was brought to the front, and `seen` was applied.
+    Focused,
+    /// No terminal session matches the target (the tab may be closed, the
+    /// terminal is not running, or the target's prefix is unknown or empty).
+    NotFound,
+    /// A `process:` target: a terminal Shiibar CC can't drive, so there is no
+    /// tab to jump to. No osascript runs.
+    NotJumpable,
+    /// The Automation (TCC) permission for the terminal is denied.
+    PermissionDenied,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Response to `focus` (§4.2). `message` is the user-facing text for
+/// `not_jumpable` and `permission_denied`, `null` otherwise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FocusResponse {
+    pub ok: bool,
+    pub focus: FocusOutcome,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// Response to `focused` (§4.2). An Automation (TCC) denial is an `ok`
+/// result with `permission_denied` true and no target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FocusedResponse {
+    pub ok: bool,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub permission_denied: bool,
+}
+
+/// The outcome of an `open_resume_window` request (§4.2). `Unknown` is the
+/// forward-compat fallback for a client; the daemon never sends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResumeOutcome {
+    Opened,
+    PermissionDenied,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Response to `open_resume_window` (§4.2). `message` is the user-facing
+/// text for `permission_denied`, `null` otherwise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeResponse {
+    pub ok: bool,
+    pub resume: ResumeOutcome,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// One doctor check's result (§4.4). `info` is a check that was skipped
+/// because there is nothing to check (a terminal that is not running), not a
+/// problem. `Unknown` is the forward-compat fallback for a client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    Ok,
+    Info,
+    Warn,
+    Fail,
+    #[serde(other)]
+    Unknown,
+}
+
+/// One doctor check (§4.4). `hint` is a short pointer to the remedy, `null`
+/// when there is nothing actionable to add.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoctorCheck {
+    pub id: String,
+    pub status: CheckStatus,
+    pub summary: String,
+    #[serde(default)]
+    pub hint: Option<String>,
+}
+
+impl DoctorCheck {
+    /// The human-facing line of `shiibar-cc doctor`: `[tag] summary (hint)`,
+    /// or `[tag] summary` without a hint. An unknown status shows as `[warn]`
+    /// (surfaced, neither hidden as ok nor overstated as a failure).
+    pub fn human_line(&self) -> String {
+        let tag = match self.status {
+            CheckStatus::Ok => "[ok]  ",
+            CheckStatus::Info => "[info]",
+            CheckStatus::Warn | CheckStatus::Unknown => "[warn]",
+            CheckStatus::Fail => "[fail]",
+        };
+        match &self.hint {
+            Some(h) => format!("{tag} {} ({h})", self.summary),
+            None => format!("{tag} {}", self.summary),
+        }
+    }
+}
+
+/// Response to `doctor` (§4.2, §4.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoctorResponse {
+    pub ok: bool,
+    pub checks: Vec<DoctorCheck>,
+}
+
+/// One conversation in a search result (§4.4, §4.6). `last_prompt` is the
+/// head of the last human utterance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationSummary {
+    pub session_id: String,
+    pub cwd: Option<String>,
+    pub title: Option<String>,
+    pub updated_at: i64,
+    pub live: bool,
+    pub last_prompt: Option<String>,
+}
+
+/// The `error` of a `conversations_search` whose non-blank query has no
+/// valid term (§4.4: never a silent empty result). A fixed text, so a client
+/// can tell the user's input apart from a failed search.
+pub const QUERY_TOO_SHORT_ERROR: &str = "query too short (minimum 2 characters)";
+
+/// Response to `conversations_search` (§4.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationsSearchResponse {
+    pub ok: bool,
+    pub conversations: Vec<ConversationSummary>,
+}
+
+/// One utterance of a conversation (§4.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationMessage {
+    pub seq: i64,
+    pub role: String,
+    pub text: String,
+}
+
+/// A conversation's utterances (§4.4). `updated_at` equals the search
+/// result's `updated_at` for the same conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationDetail {
+    pub session_id: String,
+    pub cwd: Option<String>,
+    pub title: Option<String>,
+    pub updated_at: i64,
+    pub messages: Vec<ConversationMessage>,
+}
+
+/// Response to `conversations_show` (§4.2): `conversation` is `null` when
+/// the session id is not in the index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationsShowResponse {
+    pub ok: bool,
+    pub conversation: Option<ConversationDetail>,
+}
+
+/// One line of the `conversations_index` stream (§4.2, §4.4). `start` can
+/// appear more than once and the counters are not monotonic (the waiting
+/// request relays the running build's progress); the stream ends with
+/// `done` or `error`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum IndexEvent {
+    /// `full_build`: a full build (first build, schema version rebuild,
+    /// corruption recovery) rather than an incremental catch-up.
+    Start { total: u64, full_build: bool },
+    Progress { done: u64, total: u64 },
+    Done { indexed: u64, removed: u64 },
+    Error { message: String },
 }
 
 /// Generic `{"ok":false,"error":"..."}` response, used for malformed JSON
@@ -278,6 +619,21 @@ pub struct InfoResponse {
     pub last_report_at: Option<i64>,
 }
 
+/// Response to `{"cmd":"reconcile"}` (§4.2). `ok` stays true for a round
+/// whose gather failed: the request was handled, and `reconcile.error`
+/// carries the failure.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReconcileResponse {
+    pub ok: bool,
+    pub reconcile: ReconcileStatus,
+}
+
+impl ReconcileResponse {
+    pub fn new(reconcile: ReconcileStatus) -> Self {
+        Self { ok: true, reconcile }
+    }
+}
+
 /// Why an entry was deleted (§3.6, §4.2): which of the four deletion paths
 /// produced this `agent_removed`. The menu bar app uses this to decide
 /// whether to sweep delivered notifications for the target (§4.5) — it
@@ -316,7 +672,17 @@ pub enum RemovalReason {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum SubscribeEvent {
-    Snapshot { agents: Vec<Agent> },
+    /// `reconcile` is the reconcile status, `null` until a round has
+    /// completed (§4.2). Missing on the wire reads as `null`.
+    Snapshot {
+        agents: Vec<Agent>,
+        #[serde(default)]
+        reconcile: Option<ReconcileStatus>,
+        /// The starred and archived lists (§4.2). Missing on the wire
+        /// reads as both lists empty.
+        #[serde(default)]
+        marks: Marks,
+    },
     StatusChanged { agent: Agent },
     AgentRemoved {
         target: String,
@@ -325,6 +691,16 @@ pub enum SubscribeEvent {
         /// The new target; present only when `reason` is `rekey` (§4.2).
         #[serde(skip_serializing_if = "Option::is_none", default)]
         to: Option<String>,
+    },
+    /// A round completed and its `complete` / `permission_denied` /
+    /// `error` differ from the previous completed round's (§4.2).
+    ReconcileStatus { reconcile: ReconcileStatus },
+    /// The starred or archived list changed; both lists in full (§4.2).
+    MarksChanged {
+        #[serde(default)]
+        starred: Vec<String>,
+        #[serde(default)]
+        archived: Vec<String>,
     },
     #[serde(other)]
     Unknown,
@@ -335,26 +711,102 @@ mod tests {
     use super::*;
 
     #[test]
-    fn request_report_round_trips_and_matches_wire_example() {
-        let line = r#"{"cmd":"report","event":"Notification","notification_type":"permission_prompt","message":"Bash: cargo test","target":"w0t0p0:D2DA6A1F","session_id":"s1","cwd":"/path","transcript_path":"t","ts":1751600000}"#;
+    fn hook_request_round_trips_and_matches_wire_example() {
+        // §4.2 wire example: env carries only the set variables, and the
+        // payload is the hook JSON as the hook read it.
+        let line = r#"{"cmd":"hook","event":"Stop","payload":{"cwd":"/path","hook_event_name":"Stop","session_id":"s1"},"env":{"TERM_PROGRAM":"iTerm.app","ITERM_SESSION_ID":"w0t0p0:D2DA6A1F"},"pid":48213,"tty":"/dev/ttys006","ts":1751600000}"#;
         let req: Request = serde_json::from_str(line).unwrap();
-        match req {
-            Request::Report(p) => {
-                assert_eq!(p.event, HookEvent::Notification);
-                assert_eq!(p.notification_type, Some(NotificationType::PermissionPrompt));
-                assert_eq!(p.message.as_deref(), Some("Bash: cargo test"));
-                assert_eq!(p.target.as_deref(), Some("w0t0p0:D2DA6A1F"));
+        let expected = Request::Hook(HookRequest {
+            event: HookEvent::Stop,
+            payload: serde_json::json!({"session_id": "s1", "cwd": "/path", "hook_event_name": "Stop"}),
+            env: HookEnv {
+                term_program: Some("iTerm.app".into()),
+                term_program_version: None,
+                iterm_session_id: Some("w0t0p0:D2DA6A1F".into()),
+                claude_code_entrypoint: None,
+            },
+            pid: Some(48213),
+            tty: Some("/dev/ttys006".into()),
+            ts: 1751600000,
+        });
+        assert_eq!(req, expected);
+        assert_eq!(serde_json::to_string(&expected).unwrap(), line);
+    }
+
+    #[test]
+    fn hook_request_without_a_walk_result_omits_pid_and_tty() {
+        let req = Request::Hook(HookRequest {
+            event: HookEvent::SessionEnd,
+            payload: serde_json::json!({"session_id": "s1"}),
+            env: HookEnv::default(),
+            pid: None,
+            tty: None,
+            ts: 7,
+        });
+        let s = serde_json::to_string(&req).unwrap();
+        assert_eq!(s, r#"{"cmd":"hook","event":"SessionEnd","payload":{"session_id":"s1"},"env":{},"ts":7}"#);
+        assert_eq!(serde_json::from_str::<Request>(&s).unwrap(), req);
+    }
+
+    #[test]
+    fn hook_request_without_env_reads_as_empty_env() {
+        let line = r#"{"cmd":"hook","event":"Stop","payload":{},"ts":1}"#;
+        let Request::Hook(h) = serde_json::from_str(line).unwrap() else { panic!("expected hook") };
+        assert_eq!(h.env, HookEnv::default());
+        assert_eq!((h.pid, h.tty), (None, None));
+    }
+
+    #[test]
+    fn hook_env_from_lookup_keeps_only_set_non_empty_values() {
+        let env = HookEnv::from_lookup(|name| match name {
+            "TERM_PROGRAM" => Some("ghostty".into()),
+            "TERM_PROGRAM_VERSION" => Some("1.4.0".into()),
+            "ITERM_SESSION_ID" => Some(String::new()),
+            _ => None,
+        });
+        assert_eq!(
+            env,
+            HookEnv {
+                term_program: Some("ghostty".into()),
+                term_program_version: Some("1.4.0".into()),
+                iterm_session_id: None,
+                claude_code_entrypoint: None,
             }
-            other => panic!("expected Report, got {other:?}"),
-        }
+        );
+        assert_eq!(
+            serde_json::to_string(&env).unwrap(),
+            r#"{"TERM_PROGRAM":"ghostty","TERM_PROGRAM_VERSION":"1.4.0"}"#
+        );
+    }
+
+    #[test]
+    fn omit_unused_payload_fields_removes_only_tool_input_and_tool_response() {
+        let mut payload = serde_json::json!({
+            "session_id": "s1",
+            "tool_name": "Bash",
+            "tool_input": {"command": "ls"},
+            "tool_response": {"stdout": "a\nb"}
+        });
+        HookRequest::omit_unused_payload_fields(&mut payload);
+        assert_eq!(payload, serde_json::json!({"session_id": "s1", "tool_name": "Bash"}));
+
+        let mut not_an_object = serde_json::json!([1, 2]);
+        HookRequest::omit_unused_payload_fields(&mut not_an_object);
+        assert_eq!(not_an_object, serde_json::json!([1, 2]));
+    }
+
+    #[test]
+    fn report_is_no_longer_a_request() {
+        // §4.2: `report` was replaced by `hook`; the daemon answers it like
+        // any unknown command.
+        let line = r#"{"cmd":"report","event":"Stop","target":"t","session_id":"s","cwd":"/c","ts":1}"#;
+        assert!(serde_json::from_str::<Request>(line).is_err());
     }
 
     #[test]
     fn unknown_notification_type_falls_back_to_unknown() {
-        let line = r#"{"cmd":"report","event":"Notification","target":"t","session_id":"s","cwd":"/c","ts":1,"notification_type":"some_future_type"}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Report(p) = req else { panic!("expected report") };
-        assert_eq!(p.notification_type, Some(NotificationType::Unknown));
+        let t: NotificationType = serde_json::from_str(r#""some_future_type""#).unwrap();
+        assert_eq!(t, NotificationType::Unknown);
     }
 
     #[test]
@@ -551,154 +1003,98 @@ mod tests {
     }
 
     #[test]
-    fn report_payload_carries_last_assistant_message_on_stop() {
-        let line = r#"{"cmd":"report","event":"Stop","target":"t","session_id":"s","cwd":"/c","ts":1,"background_tasks":[],"last_assistant_message":"Done. All 54 tests pass."}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Report(p) = req else { panic!("expected Report") };
-        assert_eq!(p.last_assistant_message.as_deref(), Some("Done. All 54 tests pass."));
+    fn reconcile_request_is_the_bare_command() {
+        // §4.2: the request carries no sessions; the daemon gathers itself.
+        let req: Request = serde_json::from_str(r#"{"cmd":"reconcile"}"#).unwrap();
+        assert_eq!(req, Request::Reconcile);
+        assert_eq!(serde_json::to_string(&Request::Reconcile).unwrap(), r#"{"cmd":"reconcile"}"#);
     }
 
     #[test]
-    fn report_payload_without_last_assistant_message_field_still_deserializes() {
-        // Backward compat: an older `shiibar-cc report` build never sent
-        // this field at all.
-        let line = r#"{"cmd":"report","event":"Stop","target":"t","session_id":"s","cwd":"/c","ts":1}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Report(p) = req else { panic!("expected Report") };
-        assert_eq!(p.last_assistant_message, None);
-    }
-
-    #[test]
-    fn report_payload_round_trips_the_pid() {
-        // §4.2: every report carries the claude process's pid.
-        let line = r#"{"cmd":"report","event":"Stop","target":"process:48213","session_id":"s","cwd":"/c","ts":1,"pid":48213}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Report(p) = &req else { panic!("expected Report") };
-        assert_eq!(p.pid, Some(48213));
-        let s = serde_json::to_string(&req).unwrap();
-        assert!(s.contains(r#""pid":48213"#), "got {s}");
-        let back: Request = serde_json::from_str(&s).unwrap();
-        assert_eq!(back, req);
-    }
-
-    #[test]
-    fn report_payload_without_pid_deserializes_as_unknown_and_omits_it_on_the_wire() {
-        // §4.2: `pid` is optional; a report without it means "pid unknown".
-        let line = r#"{"cmd":"report","event":"Stop","target":"t","session_id":"s","cwd":"/c","ts":1}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Report(p) = &req else { panic!("expected Report") };
-        assert_eq!(p.pid, None);
-        let s = serde_json::to_string(&req).unwrap();
-        assert!(!s.contains("pid"), "got {s}");
-    }
-
-    #[test]
-    fn report_with_a_target_serializes_exactly_as_before() {
-        // Making `target` optional must not change the wire form of a report
-        // that has one: same key order, same fields, no `null`s.
-        let req = Request::Report(ReportPayload {
-            event: HookEvent::Stop,
-            target: Some("iterm2:D2DA6A1F".into()),
-            session_id: "s1".into(),
-            cwd: "/path".into(),
-            transcript_path: Some("t".into()),
-            ts: 1751600000,
-            source: None,
-            notification_type: None,
-            message: None,
-            prompt: None,
-            background_tasks: Some(vec![]),
-            last_assistant_message: Some("Done.".into()),
-            pid: Some(48213),
+    fn reconcile_response_matches_wire_example() {
+        // §4.2: `error` is always present, as null when the gather succeeded.
+        let resp = ReconcileResponse::new(ReconcileStatus {
+            complete: true,
+            permission_denied: vec![],
+            error: None,
+            finished_at: 1751600300,
         });
         assert_eq!(
-            serde_json::to_string(&req).unwrap(),
-            r#"{"cmd":"report","event":"Stop","target":"iterm2:D2DA6A1F","session_id":"s1","cwd":"/path","transcript_path":"t","ts":1751600000,"background_tasks":[],"last_assistant_message":"Done.","pid":48213}"#
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"ok":true,"reconcile":{"complete":true,"permission_denied":[],"error":null,"finished_at":1751600300}}"#
         );
-    }
-
-    /// A SessionEnd whose hook found no controlling terminal (the terminal
-    /// window was closed): no target, no pid.
-    fn targetless_session_end() -> Request {
-        Request::Report(ReportPayload {
-            event: HookEvent::SessionEnd,
-            target: None,
-            session_id: "s1".into(),
-            cwd: "/path".into(),
-            transcript_path: Some("t".into()),
-            ts: 1751600000,
-            source: None,
-            notification_type: None,
-            message: None,
-            prompt: None,
-            background_tasks: None,
-            last_assistant_message: None,
-            pid: None,
-        })
+        let line = r#"{"ok":true,"reconcile":{"complete":false,"permission_denied":["iterm2","ghostty"],"error":null,"finished_at":7}}"#;
+        let back: ReconcileResponse = serde_json::from_str(line).unwrap();
+        assert_eq!(back.reconcile.permission_denied, vec!["iterm2", "ghostty"]);
+        assert!(!back.reconcile.complete);
     }
 
     #[test]
-    fn targetless_session_end_omits_target_and_pid_and_round_trips() {
-        let req = targetless_session_end();
-        let s = serde_json::to_string(&req).unwrap();
+    fn snapshot_carries_the_reconcile_status_as_null_until_a_round_completed() {
+        let snapshot = SubscribeEvent::Snapshot { agents: vec![], reconcile: None, marks: Marks::default() };
         assert_eq!(
-            s,
-            r#"{"cmd":"report","event":"SessionEnd","session_id":"s1","cwd":"/path","transcript_path":"t","ts":1751600000}"#
+            serde_json::to_string(&snapshot).unwrap(),
+            r#"{"event":"snapshot","agents":[],"reconcile":null,"marks":{"starred":[],"archived":[]}}"#
         );
-        let back: Request = serde_json::from_str(&s).unwrap();
-        assert_eq!(back, req);
+        // Missing on the wire reads as null too.
+        let old: SubscribeEvent = serde_json::from_str(r#"{"event":"snapshot","agents":[]}"#).unwrap();
+        assert_eq!(old, snapshot);
     }
 
     #[test]
-    fn explicit_null_target_reads_as_absent() {
-        let line = r#"{"cmd":"report","event":"SessionEnd","target":null,"session_id":"s1","cwd":"/c","ts":1}"#;
-        let Request::Report(p) = serde_json::from_str(line).unwrap() else { panic!("expected Report") };
-        assert_eq!(p.target, None);
-    }
-
-    #[test]
-    fn validate_accepts_a_targetless_session_end_and_any_report_with_a_target() {
-        let Request::Report(p) = targetless_session_end() else { unreachable!() };
-        assert_eq!(p.validate(), Ok(()));
-        for event in ALL_EVENTS {
-            let with_target = ReportPayload { event, target: Some("process:1".into()), ..p.clone() };
-            assert_eq!(with_target.validate(), Ok(()), "{event:?}");
+    fn mark_requests_match_the_wire_examples() {
+        let cases: [(&str, Request); 7] = [
+            (r#"{"cmd":"marks"}"#, Request::Marks),
+            (
+                r#"{"cmd":"star","session_id":"s1","position":"top"}"#,
+                Request::Star { session_id: "s1".into(), position: Some(StarPosition::Edge(StarEdge::Top)) },
+            ),
+            (
+                r#"{"cmd":"star","session_id":"s1","position":{"before":"s2"}}"#,
+                Request::Star { session_id: "s1".into(), position: Some(StarPosition::Before { before: "s2".into() }) },
+            ),
+            (r#"{"cmd":"star","session_id":"s1"}"#, Request::Star { session_id: "s1".into(), position: None }),
+            (r#"{"cmd":"unstar","session_id":"s1"}"#, Request::Unstar { session_id: "s1".into() }),
+            (r#"{"cmd":"archive","session_id":"s1"}"#, Request::Archive { session_id: "s1".into() }),
+            (r#"{"cmd":"unarchive","session_id":"s1"}"#, Request::Unarchive { session_id: "s1".into() }),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), expected, "{line}");
+            assert_eq!(serde_json::to_string(&expected).unwrap(), line);
         }
     }
 
     #[test]
-    fn validate_rejects_a_targetless_report_of_every_event_but_session_end() {
-        let Request::Report(p) = targetless_session_end() else { unreachable!() };
-        for event in ALL_EVENTS.into_iter().filter(|e| *e != HookEvent::SessionEnd) {
-            let r = ReportPayload { event, ..p.clone() };
-            assert_eq!(r.validate(), Err(TARGETLESS_REPORT_ERROR), "{event:?}");
-        }
+    fn marks_responses_and_events_match_the_wire_examples() {
+        let resp = MarksResponse { ok: true, marks: Marks { starred: vec!["a".into()], archived: vec!["b".into()] } };
+        let line = r#"{"ok":true,"starred":["a"],"archived":["b"]}"#;
+        assert_eq!(serde_json::to_string(&resp).unwrap(), line);
+        assert_eq!(serde_json::from_str::<MarksResponse>(line).unwrap(), resp);
+        let event = SubscribeEvent::MarksChanged { starred: vec!["a".into()], archived: vec![] };
+        let line = r#"{"event":"marks_changed","starred":["a"],"archived":[]}"#;
+        assert_eq!(serde_json::to_string(&event).unwrap(), line);
+        assert_eq!(serde_json::from_str::<SubscribeEvent>(line).unwrap(), event);
     }
 
-    const ALL_EVENTS: [HookEvent; 7] = [
-        HookEvent::SessionStart,
-        HookEvent::UserPromptSubmit,
-        HookEvent::PostToolUse,
-        HookEvent::PostToolUseFailure,
-        HookEvent::Notification,
-        HookEvent::Stop,
-        HookEvent::SessionEnd,
-    ];
+    #[test]
+    fn reconcile_status_event_round_trips() {
+        let line = r#"{"event":"reconcile_status","reconcile":{"complete":false,"permission_denied":[],"error":"claude agents could not be run: not found","finished_at":9}}"#;
+        let event: SubscribeEvent = serde_json::from_str(line).unwrap();
+        let SubscribeEvent::ReconcileStatus { reconcile } = &event else {
+            panic!("expected reconcile_status, got {event:?}")
+        };
+        assert_eq!(reconcile.error.as_deref(), Some("claude agents could not be run: not found"));
+        assert_eq!(serde_json::to_string(&event).unwrap(), line);
+    }
 
     #[test]
-    fn reconcile_request_round_trips_and_matches_wire_example() {
-        let line = r#"{"cmd":"reconcile","complete":true,"sessions":[{"target":"D2DA6A1F","session_id":"s1","cwd":"/path","status":"waiting","waiting_for":"permission prompt"}]}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        match req {
-            Request::Reconcile { complete, sessions } => {
-                assert!(complete);
-                assert_eq!(sessions.len(), 1);
-                assert_eq!(sessions[0].target, "D2DA6A1F");
-                assert_eq!(sessions[0].status, Status::Waiting);
-                assert_eq!(sessions[0].waiting_for.as_deref(), Some("permission prompt"));
-            }
-            other => panic!("expected Reconcile, got {other:?}"),
-        }
+    fn reconcile_status_outcome_ignores_finished_at() {
+        let a = ReconcileStatus { complete: true, permission_denied: vec![], error: None, finished_at: 1 };
+        let later = ReconcileStatus { finished_at: 2, ..a.clone() };
+        assert!(!later.differs_in_outcome_from(&a));
+        assert!(ReconcileStatus { complete: false, ..a.clone() }.differs_in_outcome_from(&a));
+        assert!(ReconcileStatus { permission_denied: vec!["iterm2".into()], ..a.clone() }.differs_in_outcome_from(&a));
+        assert!(ReconcileStatus { error: Some("e".into()), ..a.clone() }.differs_in_outcome_from(&a));
     }
 
     #[test]
@@ -733,33 +1129,122 @@ mod tests {
         assert!(!s.contains(r#""to""#), "got {s}");
     }
 
+    // ---- terminal operations and conversations (§4.2) ----
+
     #[test]
-    fn reconcile_session_round_trips_pid_and_update_only() {
-        // §4.2: reconcile sessions carry the `claude agents` pid and the
-        // update-only marker.
-        let line = r#"{"cmd":"reconcile","complete":false,"sessions":[{"target":"process:48213","session_id":"s1","cwd":"/path","status":"idle","pid":48213,"update_only":true}]}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Reconcile { complete, sessions } = &req else { panic!("expected Reconcile") };
-        assert!(!complete);
-        assert_eq!(sessions[0].pid, Some(48213));
-        assert!(sessions[0].update_only);
-        let s = serde_json::to_string(&req).unwrap();
-        assert!(s.contains(r#""pid":48213"#), "got {s}");
-        assert!(s.contains(r#""update_only":true"#), "got {s}");
-        let back: Request = serde_json::from_str(&s).unwrap();
-        assert_eq!(back, req);
+    fn focus_request_and_response_match_the_wire_examples() {
+        let req: Request = serde_json::from_str(r#"{"cmd":"focus","target":"iterm2:UUID-1"}"#).unwrap();
+        assert_eq!(req, Request::Focus { target: "iterm2:UUID-1".into() });
+        let resp = FocusResponse { ok: true, focus: FocusOutcome::Focused, message: None };
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"ok":true,"focus":"focused","message":null}"#
+        );
+        let parsed: FocusResponse =
+            serde_json::from_str(r#"{"ok":true,"focus":"not_jumpable","message":"m"}"#).unwrap();
+        assert_eq!(parsed.focus, FocusOutcome::NotJumpable);
+        let future: FocusResponse = serde_json::from_str(r#"{"ok":true,"focus":"teleported"}"#).unwrap();
+        assert_eq!(future.focus, FocusOutcome::Unknown);
     }
 
     #[test]
-    fn reconcile_session_without_pid_or_update_only_reads_as_unknown_pid_and_not_update_only() {
-        // §4.2: both fields are optional; a missing `update_only` is false.
-        let line = r#"{"cmd":"reconcile","complete":true,"sessions":[{"target":"iterm2:A","session_id":"s1","cwd":"/path","status":"idle"}]}"#;
-        let req: Request = serde_json::from_str(line).unwrap();
-        let Request::Reconcile { sessions, .. } = &req else { panic!("expected Reconcile") };
-        assert_eq!(sessions[0].pid, None);
-        assert!(!sessions[0].update_only);
-        let s = serde_json::to_string(&req).unwrap();
-        assert!(!s.contains("pid"), "got {s}");
-        assert!(!s.contains("update_only"), "got {s}");
+    fn focused_response_always_carries_target_and_permission_denied() {
+        assert_eq!(serde_json::to_string(&Request::Focused).unwrap(), r#"{"cmd":"focused"}"#);
+        let resp = FocusedResponse { ok: true, target: None, permission_denied: true };
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"ok":true,"target":null,"permission_denied":true}"#
+        );
+    }
+
+    #[test]
+    fn open_resume_window_request_matches_the_wire_example_and_fork_defaults_to_false() {
+        let req: Request = serde_json::from_str(
+            r#"{"cmd":"open_resume_window","cwd":"/Users/example/p","session_id":"S","terminal":"apple-terminal","fork":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            req,
+            Request::OpenResumeWindow {
+                cwd: "/Users/example/p".into(),
+                session_id: "S".into(),
+                terminal: TerminalKind::AppleTerminal,
+                fork: true,
+            }
+        );
+        let without_fork: Request = serde_json::from_str(
+            r#"{"cmd":"open_resume_window","cwd":"/p","session_id":"S","terminal":"ghostty"}"#,
+        )
+        .unwrap();
+        assert!(matches!(without_fork, Request::OpenResumeWindow { fork: false, .. }));
+        assert!(
+            serde_json::from_str::<Request>(
+                r#"{"cmd":"open_resume_window","cwd":"/p","session_id":"S","terminal":"tmux"}"#
+            )
+            .is_err()
+        );
+        let resp = ResumeResponse { ok: true, resume: ResumeOutcome::Opened, message: None };
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"ok":true,"resume":"opened","message":null}"#
+        );
+    }
+
+    #[test]
+    fn terminal_kind_parses_the_three_wire_values() {
+        assert_eq!(TerminalKind::parse("iterm2"), Some(TerminalKind::Iterm2));
+        assert_eq!(TerminalKind::parse("apple-terminal"), Some(TerminalKind::AppleTerminal));
+        assert_eq!(TerminalKind::parse("ghostty"), Some(TerminalKind::Ghostty));
+        assert_eq!(TerminalKind::parse("tmux"), None);
+    }
+
+    #[test]
+    fn doctor_response_carries_info_as_its_own_status() {
+        let resp = DoctorResponse {
+            ok: true,
+            checks: vec![DoctorCheck {
+                id: "tcc_ghostty".into(),
+                status: CheckStatus::Info,
+                summary: "Ghostty is not running; Automation permission not checked".into(),
+                hint: None,
+            }],
+        };
+        assert_eq!(
+            serde_json::to_string(&resp).unwrap(),
+            r#"{"ok":true,"checks":[{"id":"tcc_ghostty","status":"info","summary":"Ghostty is not running; Automation permission not checked","hint":null}]}"#
+        );
+    }
+
+    #[test]
+    fn conversations_requests_match_the_wire_examples() {
+        let search: Request = serde_json::from_str(r#"{"cmd":"conversations_search","query":"rust"}"#).unwrap();
+        assert_eq!(search, Request::ConversationsSearch { query: "rust".into() });
+        let browse: Request = serde_json::from_str(r#"{"cmd":"conversations_search"}"#).unwrap();
+        assert_eq!(browse, Request::ConversationsSearch { query: String::new() });
+        let show: Request = serde_json::from_str(r#"{"cmd":"conversations_show","session_id":"S"}"#).unwrap();
+        assert_eq!(show, Request::ConversationsShow { session_id: "S".into() });
+        assert_eq!(
+            serde_json::to_string(&Request::ConversationsIndex).unwrap(),
+            r#"{"cmd":"conversations_index"}"#
+        );
+    }
+
+    #[test]
+    fn show_response_without_a_conversation_is_null() {
+        let resp = ConversationsShowResponse { ok: true, conversation: None };
+        assert_eq!(serde_json::to_string(&resp).unwrap(), r#"{"ok":true,"conversation":null}"#);
+    }
+
+    #[test]
+    fn index_events_keep_the_index_json_line_shapes() {
+        let lines = [
+            (IndexEvent::Start { total: 3, full_build: true }, r#"{"event":"start","total":3,"full_build":true}"#),
+            (IndexEvent::Progress { done: 1, total: 3 }, r#"{"event":"progress","done":1,"total":3}"#),
+            (IndexEvent::Done { indexed: 3, removed: 0 }, r#"{"event":"done","indexed":3,"removed":0}"#),
+            (IndexEvent::Error { message: "m".into() }, r#"{"event":"error","message":"m"}"#),
+        ];
+        for (event, wire) in lines {
+            assert_eq!(serde_json::to_string(&event).unwrap(), wire);
+        }
     }
 }

@@ -12,7 +12,7 @@ import XCTest
 /// ordered in at an offscreen position without activating the app or
 /// becoming key: a focus request reaches the search field only in a
 /// visible window, so a hidden window would not show a focus move. Every
-/// outward action is a spy — no subprocess, state dir, or
+/// outward action is a spy — no daemon request, state dir, or
 /// `UserDefaults.standard`.
 @MainActor
 final class ColumnSwitchFocusTests: XCTestCase {
@@ -25,9 +25,9 @@ final class ColumnSwitchFocusTests: XCTestCase {
     private var defaults = InMemoryDefaults()
     private var window: NSWindow?
     private var focusObservation: NSKeyValueObservation?
-    private var searches: [@MainActor (CLIRunResult) -> Void] = []
-    private var indexCompletions: [@MainActor (Int32) -> Void] = []
-    private var shows: [@MainActor (CLIRunResult) -> Void] = []
+    private var requester = StubDaemonRequester()
+    private var searches: [StubDaemonRequester.Sent] { requester.searches }
+    private var shows: [StubDaemonRequester.Sent] { requester.shows }
 
     private let height: CGFloat = 640
     private var oneColumnWidth: CGFloat { CGFloat(MainWindowMetrics.initialWidth) }
@@ -37,8 +37,7 @@ final class ColumnSwitchFocusTests: XCTestCase {
         super.setUp()
         _ = NSApplication.shared
         defaults = InMemoryDefaults()
-        searches = []
-        indexCompletions = []
+        requester = StubDaemonRequester()
     }
 
     override func tearDown() {
@@ -62,26 +61,11 @@ final class ColumnSwitchFocusTests: XCTestCase {
     }
 
     private func makeModel() -> MainSurfaceModel {
-        let launchers = ConversationsLaunchers(
-            search: { [weak self] _, _, completion in
-                self?.searches.append(completion)
-                return ConversationsProcess(process: Process())
-            },
-            show: { [weak self] _, _, completion in
-                self?.shows.append(completion)
-                return ConversationsProcess(process: Process())
-            },
-            index: { [weak self] _, _, _, completion in
-                self?.indexCompletions.append(completion)
-                return ConversationsProcess(process: Process())
-            }
-        )
-        return MainSurfaceModel(
+        MainSurfaceModel(
             home: "/Users/example",
             defaults: defaults,
             textSize: TextSizeStore(defaults: defaults),
-            launchers: launchers,
-            runCommand: { _, _ in },
+            requester: requester,
             schedule: { _, _ in },
             markReadSchedule: { _, _ in }
         )
@@ -130,12 +114,11 @@ final class ColumnSwitchFocusTests: XCTestCase {
         pump(until: { MainSurfaceController.isSearchFieldFocused(in: window) })
         XCTAssertLessThan(window.frame.maxX, -30000, "the window must stay offscreen")
         XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window), "the surface opens with the search field focused")
-        try XCTUnwrap(indexCompletions.last)(0)
+        try XCTUnwrap(requester.openIndexes.last).finish(succeeded: true)
         let json = conversations.enumerated().map { index, id in
             #"{"session_id":"\#(id)","cwd":"/Users/example/demo","title":"t","updated_at":\#(100 - index),"live":false,"last_prompt":null}"#
         }
-        try XCTUnwrap(searches.last)(CLIRunResult(
-            exitCode: 0, stdout: #"{"conversations":[\#(json.joined(separator: ","))]}"#, stderr: ""))
+        try XCTUnwrap(searches.last).reply(#"{"ok":true,"conversations":[\#(json.joined(separator: ","))]}"#)
         pump()
         return (model, window)
     }
@@ -441,16 +424,12 @@ final class ColumnSwitchFocusTests: XCTestCase {
             let searchesBefore = searches.count
             model.query = "needle"
             pump(until: { self.searches.count > searchesBefore })
-            try XCTUnwrap(searches.last)(CLIRunResult(
-                exitCode: 0,
-                stdout: #"{"conversations":[{"session_id":"s1","cwd":"/Users/example/demo","title":"t","updated_at":100,"live":false,"last_prompt":null}]}"#,
-                stderr: ""))
+            try XCTUnwrap(searches.last).reply(
+                #"{"ok":true,"conversations":[{"session_id":"s1","cwd":"/Users/example/demo","title":"t","updated_at":100,"live":false,"last_prompt":null}]}"#)
             model.rowClicked(.conversation(sessionID: "s1"))
             pump(until: { !self.shows.isEmpty })
-            try XCTUnwrap(shows.last)(CLIRunResult(
-                exitCode: 0,
-                stdout: #"{"session_id":"s1","cwd":"/Users/example/demo","title":"t","messages":[{"seq":0,"role":"user","text":"a needle here"},{"seq":1,"role":"assistant","text":"needle and needle"}]}"#,
-                stderr: ""))
+            try XCTUnwrap(shows.last).reply(StubReply.show(
+                #"{"session_id":"s1","cwd":"/Users/example/demo","title":"t","messages":[{"seq":0,"role":"user","text":"a needle here"},{"seq":1,"role":"assistant","text":"needle and needle"}]}"#))
             pump(until: { !model.hits.isEmpty })
             XCTAssertNotNil(model.hitCounterText, "the counter is shown")
 

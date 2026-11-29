@@ -5,26 +5,22 @@
 
 mod support;
 
-use shiibar_cc_proto::{
-    extract::{build_report, ControllingProcess, HookEnv}, AckResponse, HookEvent, ListResponse, RemovalReason, Request, SubscribeEvent,
+use shiibar_cc_proto::{HookEnv, 
+    AckResponse, HookEvent, ListResponse, RemovalReason, Request, SubscribeEvent,
 };
 use shiibar_ccd::clock::SystemClock;
 use std::sync::Arc;
-use support::{load_fixture, TestDaemon};
+use support::{hook_request, load_fixture, TestDaemon};
 
 const TARGET: &str = "iterm2:11111111-1111-1111-1111-111111111111";
 const ITERM_SESSION_ID: &str = "w0t0p0:11111111-1111-1111-1111-111111111111";
 
-const ITERM_ENV: HookEnv<'static> = HookEnv {
-    term_program: Some("iTerm.app"),
-    term_program_version: None,
-    iterm_session_id: Some(ITERM_SESSION_ID),
-};
-
-/// The `claude` process the report's ancestor walk is assumed to have found.
-fn hook_process() -> ControllingProcess {
-    ControllingProcess { pid: 4242, tty: "/dev/ttys000".into() }
+fn iterm_env() -> HookEnv {
+    support::iterm_env(ITERM_SESSION_ID)
 }
+
+/// The `claude` process the hook's ancestor walk is assumed to have found.
+const HOOK_PROCESS: (u32, &str) = (4242, "/dev/ttys000");
 
 #[tokio::test]
 async fn manual_remove_deletes_the_entry_and_broadcasts_reason_remove() {
@@ -35,10 +31,7 @@ async fn manual_remove_deletes_the_entry_and_broadcasts_reason_remove() {
 
     // Register an entry via a real hook report.
     let raw = load_fixture("session_start_startup.json");
-    let payload = build_report(HookEvent::SessionStart, &raw, &ITERM_ENV, Some(&hook_process()), 1)
-        .unwrap()
-        .unwrap();
-    daemon.report(payload).await;
+    daemon.hook(hook_request(HookEvent::SessionStart, raw, iterm_env(), Some(HOOK_PROCESS), 1)).await;
     assert!(matches!(sub.next_event().await, SubscribeEvent::StatusChanged { .. }));
 
     let _ack: AckResponse = daemon

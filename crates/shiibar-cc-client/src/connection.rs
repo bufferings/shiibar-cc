@@ -1,7 +1,7 @@
-//! Socket connection helpers: state dir / socket path resolution (mirrors
-//! the M1 rule used by `shiibar-cc report`) and a blocking one-shot
+//! Socket connection helpers: state dir / socket path resolution (the same
+//! rule as the daemon and `shiibar-cc-hook`) and a blocking one-shot
 //! request/response round trip over the Unix socket, plus a `subscribe`
-//! stream reader with an optional per-call deadline (used by `wait`).
+//! stream reader with an optional per-call deadline.
 //!
 //! Every function that actually talks to the socket takes the socket path
 //! as an explicit parameter rather than reading `SHIIBAR_CC_STATE_DIR` itself.
@@ -17,17 +17,17 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// Errors from talking to shiibar-ccd. Every variant maps to shiibar-cc exit
-/// code 1 ("connection / internal error, including daemon absent", DESIGN.md §4.4) unless a
-/// caller specifically reinterprets it (e.g. `wait`'s timeout, which is
-/// modeled as `Ok(WaitOutcome::TimedOut)`, not an error at all).
+/// code 1 ("connection / internal error, including daemon absent", DESIGN.md §4.4).
 #[derive(Debug)]
 pub enum ClientError {
     /// Couldn't even connect (daemon absent, stale/missing socket, ...).
     Connect(std::io::Error),
     /// Connected, but a later I/O operation failed.
     Io(std::io::Error),
-    /// The daemon returned `{"ok":false,"error":...}`, or a line that
-    /// doesn't decode as the type the caller expected.
+    /// The daemon answered `{"ok":false,"error":...}`; holds the `error`.
+    Daemon(String),
+    /// A line that doesn't decode as the type the caller expected, or no
+    /// answer at all.
     Protocol(String),
 }
 
@@ -36,6 +36,7 @@ impl std::fmt::Display for ClientError {
         match self {
             ClientError::Connect(e) => write!(f, "cannot connect to shiibar-ccd: {e}"),
             ClientError::Io(e) => write!(f, "connection to shiibar-ccd failed: {e}"),
+            ClientError::Daemon(s) => write!(f, "shiibar-ccd returned an error: {s}"),
             ClientError::Protocol(s) => write!(f, "{s}"),
         }
     }
@@ -44,7 +45,7 @@ impl std::fmt::Display for ClientError {
 impl std::error::Error for ClientError {}
 
 /// Resolve the state directory root: `SHIIBAR_CC_STATE_DIR` if set, else
-/// `~/.local/state/shiibar-cc` (same rule as M1's `shiibar-cc report` and
+/// `~/.local/state/shiibar-cc` (same rule as `shiibar-cc-hook` and
 /// shiibar-ccd's `StateDir::from_env`, DESIGN.md §2/§9).
 pub fn resolve_state_dir() -> PathBuf {
     match std::env::var_os("SHIIBAR_CC_STATE_DIR") {
@@ -67,8 +68,8 @@ pub fn connect(socket_path: &Path) -> Result<UnixStream, ClientError> {
     UnixStream::connect(socket_path).map_err(ClientError::Connect)
 }
 
-/// One request, one response line, decoded as `T`. Not for `report`
-/// (fire-and-forget, no response) or `subscribe` (streaming) — see
+/// One request, one response line, decoded as `T`. Not for `hook`
+/// (no response) or `subscribe` (streaming) — see
 /// `Subscription` for the latter.
 pub fn request<T: DeserializeOwned>(socket_path: &Path, req: &Request) -> Result<T, ClientError> {
     let line = request_raw(socket_path, req)?;
@@ -79,9 +80,7 @@ pub fn request<T: DeserializeOwned>(socket_path: &Path, req: &Request) -> Result
             .get("error")
             .and_then(|v| v.as_str())
             .unwrap_or("unknown error");
-        return Err(ClientError::Protocol(format!(
-            "shiibar-ccd returned an error: {msg}"
-        )));
+        return Err(ClientError::Daemon(msg.to_string()));
     }
     serde_json::from_value(value)
         .map_err(|e| ClientError::Protocol(format!("invalid response from shiibar-ccd: {e}")))
@@ -105,10 +104,29 @@ pub fn request_raw(socket_path: &Path, req: &Request) -> Result<String, ClientEr
     Ok(resp_line)
 }
 
+/// Send one request and read its answer as a stream of lines (the
+/// `conversations_index` stream, DESIGN.md §4.2): the iterator yields each
+/// line verbatim (without the newline) until the daemon closes the
+/// connection.
+pub fn request_lines(
+    socket_path: &Path,
+    req: &Request,
+) -> Result<impl Iterator<Item = Result<String, ClientError>>, ClientError> {
+    let mut stream = connect(socket_path)?;
+    let line = codec::encode_line(req).map_err(|e| ClientError::Protocol(e.to_string()))?;
+    stream.write_all(line.as_bytes()).map_err(ClientError::Io)?;
+    Ok(BufReader::new(stream).lines().map(|line| line.map_err(ClientError::Io)))
+}
+
 /// A held `subscribe` connection (DESIGN.md §4.2/§4.3): the first event is
 /// always a snapshot, and callers pull further events one at a time.
 pub struct Subscription {
     reader: BufReader<UnixStream>,
+    /// Whether a read timeout is set on the socket. A read without a
+    /// deadline clears it only when set: on macOS, setting a socket option
+    /// on a connection the daemon has already closed fails with `EINVAL`,
+    /// which would hide the lines still buffered before the close.
+    timeout_set: bool,
 }
 
 impl Subscription {
@@ -119,20 +137,35 @@ impl Subscription {
         stream.write_all(line.as_bytes()).map_err(ClientError::Io)?;
         Ok(Self {
             reader: BufReader::new(stream),
+            timeout_set: false,
         })
     }
 
     /// Read the next event. `deadline` of `None` blocks indefinitely;
     /// `Some(instant)` returns `Ok(None)` ("timed out") once it passes
     /// without a full line arriving.
-    ///
-    /// Assumes shiibar-ccd writes each NDJSON line in one `write_all` call
-    /// (true today, and small enough that a local Unix socket delivers it
-    /// as one chunk in practice) — so a read timeout never fires mid-line.
     pub fn next_event(
         &mut self,
         deadline: Option<Instant>,
     ) -> Result<Option<SubscribeEvent>, ClientError> {
+        match self.next_line(deadline)? {
+            Some(line) => {
+                let event = codec::decode_line(&line)
+                    .map_err(|e| ClientError::Protocol(format!("invalid subscribe event: {e}")))?;
+                Ok(Some(event))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Read the next event line verbatim, as the daemon sent it, newline
+    /// included (used by `subscribe --json`, which forwards the wire lines
+    /// as-is, DESIGN.md §4.4). Same `deadline` rule as `next_event`.
+    ///
+    /// Assumes shiibar-ccd writes each NDJSON line in one `write_all` call
+    /// (true today, and small enough that a local Unix socket delivers it
+    /// as one chunk in practice) — so a read timeout never fires mid-line.
+    pub fn next_line(&mut self, deadline: Option<Instant>) -> Result<Option<String>, ClientError> {
         match deadline {
             Some(dl) => {
                 let remaining = dl.saturating_duration_since(Instant::now());
@@ -143,13 +176,16 @@ impl Subscription {
                     .get_ref()
                     .set_read_timeout(Some(remaining))
                     .map_err(ClientError::Io)?;
+                self.timeout_set = true;
             }
-            None => {
+            None if self.timeout_set => {
                 self.reader
                     .get_ref()
                     .set_read_timeout(None)
                     .map_err(ClientError::Io)?;
+                self.timeout_set = false;
             }
+            None => {}
         }
 
         let mut line = String::new();
@@ -157,11 +193,7 @@ impl Subscription {
             Ok(0) => Err(ClientError::Protocol(
                 "shiibar-ccd closed the subscribe connection".into(),
             )),
-            Ok(_) => {
-                let event = codec::decode_line(&line)
-                    .map_err(|e| ClientError::Protocol(format!("invalid subscribe event: {e}")))?;
-                Ok(Some(event))
-            }
+            Ok(_) => Ok(Some(line)),
             Err(e)
                 if matches!(
                     e.kind(),

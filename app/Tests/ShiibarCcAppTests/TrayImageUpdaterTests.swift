@@ -15,7 +15,7 @@ final class TrayImageUpdaterTests: XCTestCase {
     private let purple = ResolvedRGBA(red: 0.6, green: 0.2, blue: 0.8, alpha: 1)
 
     private var state = TrayIconState(glyph: .idle, dim: Rollup.idleDim, dot: nil)
-    private var accent: ResolvedRGBA!
+    private var unreviewedColor: ResolvedRGBA!
     private var images: [NSImage] = []
     private var rendered: [(TrayIconState, Bool, ResolvedRGBA?)] = []
     private var resolvedValues: [ResolvedRGBA?] = []
@@ -24,7 +24,7 @@ final class TrayImageUpdaterTests: XCTestCase {
     override func setUp() {
         super.setUp()
         state = TrayIconState(glyph: .idle, dim: Rollup.idleDim, dot: nil)
-        accent = blue
+        unreviewedColor = blue
         images = []
         rendered = []
         resolvedValues = []
@@ -39,7 +39,7 @@ final class TrayImageUpdaterTests: XCTestCase {
             resolve: { [unowned self] dot, _ in
                 let value: ResolvedRGBA? = switch dot {
                 case .waiting: self.orange
-                case .unreviewed: self.accent
+                case .unreviewed: self.unreviewedColor
                 case nil: nil
                 }
                 self.resolvedValues.append(value)
@@ -82,8 +82,8 @@ final class TrayImageUpdaterTests: XCTestCase {
         XCTAssertEqual(images.count, 3)
     }
 
-    /// The system colors changing (the accent color setting) re-resolves
-    /// the dot: a different color is set again, the same color is not.
+    /// The system colors changing re-resolves the dot: a different color is
+    /// set again, the same color is not.
     func testSystemColorsChangeSetsTheImageAgainOnlyWhenTheColorChanged() {
         let updater = makeUpdater()
         state = TrayIconState(glyph: .idle, dim: Rollup.idleDim, dot: .unreviewed)
@@ -91,9 +91,9 @@ final class TrayImageUpdaterTests: XCTestCase {
         XCTAssertEqual(images.count, 1)
         center.post(name: NSColor.systemColorsDidChangeNotification, object: nil)
         XCTAssertEqual(images.count, 1, "same color")
-        accent = purple
+        unreviewedColor = purple
         center.post(name: NSColor.systemColorsDidChangeNotification, object: nil)
-        XCTAssertEqual(images.count, 2, "the accent color changed")
+        XCTAssertEqual(images.count, 2, "the resolved color changed")
         withExtendedLifetime(updater) {}
     }
 

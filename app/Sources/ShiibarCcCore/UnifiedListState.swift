@@ -32,7 +32,8 @@ public struct RowSelection: Equatable, Sendable {
 
 /// The mouse press that a row click belongs to (`.pointerDown`).
 public struct PointerPress: Equatable, Sendable {
-    /// The selection was shown active (accent) as the button went down.
+    /// The selection was active (the keys acted on the list) as the button
+    /// went down.
     public let selectionActive: Bool
     /// The system's click count of the press (`NSEvent.clickCount`): 2 for
     /// the second press of a double-click.
@@ -52,7 +53,7 @@ public struct PointerPress: Equatable, Sendable {
     }
 }
 
-/// A click on a selected row shown in accent that deselects it once it is
+/// A click on the active selected row that deselects it once it is
 /// certain no double-click follows (§4.5 "row double-click").
 public struct PendingDeselect: Equatable, Sendable {
     /// Matches `.deferredDeselectDue(id:)` to the schedule that set it.
@@ -106,8 +107,8 @@ public enum UnifiedListEvent: Equatable, Sendable {
     case clockTicked(now: Int64)
     /// A click on a row outside its star (§4.5 "row click"): selects the row, in one column and in two, and moves focus
     /// to the list. A click on the selected row deselects it only when the
-    /// selection was shown active (accent) as the mouse button went down
-    /// (`.pointerDown`); a click on a gray selected row keeps it and only
+    /// selection was active as the mouse button went down
+    /// (`.pointerDown`); a click on an inactive selected row keeps it and only
     /// moves focus. Never opens the detail page.
     ///
     /// The press's click count tells the clicks of a double-click apart
@@ -116,7 +117,7 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// Resume) like Enter with list focus — or Branch like ⌘Enter when ⌘ is
     /// held at that second press; further clicks of the same sequence do
     /// not run either again. Because a double-click never deselects,
-    /// the deselect of a single click on an accent row waits until no
+    /// the deselect of a single click on an active selected row waits until no
     /// second click can follow (`.scheduleDeferredDeselect`). Without a
     /// press (no `.pointerDown`) no second click can follow, so it
     /// deselects at once.
@@ -158,6 +159,13 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// field takes focus instead. On the one-column detail page the page
     /// stays and the conversation pane takes focus.
     case openedByHotKey
+    /// `Open in window` opened the window or `Open in popover` opened the
+    /// popover (§4.5 "popover" / "window", §8.73): with a selection on the
+    /// list page (two columns count as the list page) the list takes focus,
+    /// so the bottom panel's buttons stay shown and Enter runs the primary
+    /// one; with no selection the search field does. On the one-column
+    /// detail page the conversation pane does. The selection never changes.
+    case openedBySurfaceSwitch
     /// The search field gained (true) or lost (false) keyboard focus on the
     /// visible surface.
     case searchFieldFocusChanged(Bool)
@@ -169,7 +177,7 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// search field had focus at that moment. AppKit can make the window key
     /// or move the first responder before a row's click action runs, so
     /// the row click that follows decides from this snapshot (§4.5 "row
-    /// click": only a row shown in accent deselects).
+    /// click": only an active selected row deselects).
     ///
     /// `clickCount` is the system's click count of the press, `pressedAt`
     /// its own time (`NSEvent.timestamp`) and `commandKey` whether ⌘ was
@@ -239,6 +247,10 @@ public enum UnifiedListEvent: Equatable, Sendable {
     case archiveRequested(sessionID: String)
     /// `Unarchive` chosen in an Archive view row's menu.
     case unarchiveRequested(sessionID: String)
+    /// The daemon's starred and archived lists (§4.2: the `subscribe`
+    /// snapshot, `marks_changed`, or a `marks` answer after a refused
+    /// change). They replace the shown lists.
+    case marksDelivered(starred: [String], archived: [String])
     /// The ⌄ menu's `Archived` (§4.5 "⌄ menu"): shows the Archive view, or
     /// returns to the normal list while the Archive view is shown.
     case archivedMenuItemChosen
@@ -299,12 +311,11 @@ public enum UnifiedListEffect: Equatable, Sendable {
     /// refetch after a Running row disappeared; §9 delay). A newer schedule
     /// may replace a pending one.
     case refetchHistoryLater(afterSeconds: Double)
-    /// Persist the stars' ordered list (`StarredSessions.save`).
-    case persistStars([String])
+    /// Send this change to the daemon (§4.2). The state already shows it;
+    /// on a refusal, answer with the daemon's lists (`.marksDelivered`).
+    case sendMark(MarkChange)
     /// Persist the set of closed headings (`CollapsedSections.save`).
     case persistCollapsedSections(Set<ListHeading>)
-    /// Persist the archived conversations (`ArchivedSessions.save`).
-    case persistArchive([String])
     /// Open the menu of this row's more button at the button (§4.6
     /// "Archive"); its items are the row's `menuItems`.
     case showRowMenu(UnifiedRowKey)
@@ -317,7 +328,7 @@ public enum UnifiedListEffect: Equatable, Sendable {
     /// Make the visible surface the key window without moving the keyboard
     /// focus (a click on a section heading — §4.5 "collapsing sections").
     case makeSurfaceKey
-    /// Run a row verb; feed the exit code to `RowInvocationOutcome.classify`.
+    /// Run a row verb; feed its result to `RowInvocationOutcome.classify`.
     case invoke(RowInvocation)
     /// Answer with `.deferredDeselectDue(id:)` once the system double-click
     /// interval has passed since the press (`pressedAt`, system uptime;
@@ -328,14 +339,14 @@ public enum UnifiedListEffect: Equatable, Sendable {
     /// the reason a row cannot be dragged stays this long).
     case scheduleDragRefusalDismiss(id: Int, afterSeconds: Double)
     case closePopover
-    /// Run `shiibar-cc seen <target>`: the selected row's selection lasted
+    /// Send `seen` for the target: the selected row's selection lasted
     /// the §9 time and the row is unreviewed (§4.5 "operations that lower
     /// the unreviewed flag").
     case markRead(target: String)
     /// Empty the search field (a notification click — §4.5 "notification
     /// click"). The state already counts the search as ended.
     case clearSearchText
-    /// Run Refresh (§4.6: the search and `shiibar-cc reconcile`), the same
+    /// Run Refresh (§4.6: the search and the daemon's reconcile), the same
     /// as the header row's Refresh button.
     case refresh
     case nextMatch
@@ -492,24 +503,24 @@ public struct ConversationPaneModel: Equatable, Sendable {
     public static let nextTooltip = "Next conversation"
 }
 
-/// What the conversation pane shows after `conversations show` (§4.6
-/// "conversation pane"): the messages; the centered `No conversation to
-/// show` line for a Running row's conversation the index does not have yet
-/// (no message sent — §4.6 "index contents", §8.64); or a one-line error
-/// (exit 2 on a History or Archive view row, any other failure).
+/// What the conversation pane shows after a `conversations_show` request
+/// (§4.6 "conversation pane"): the messages; the centered `No conversation
+/// to show` line for a Running row's conversation the index does not have
+/// yet (no message sent — §4.6 "index contents", §8.64); or a one-line error
+/// (not in the index on a History or Archive view row, any other failure).
 public enum ConversationShowOutcome: Equatable, Sendable {
     case messages
     case noConversation
-    /// Exit 2: not in the index.
+    /// Not in the index.
     case unavailable
     case failed
 
     /// `isRunningRow`: the selected row is a Running row.
-    public static func classify(exitCode: Int32, isRunningRow: Bool) -> ConversationShowOutcome {
-        switch exitCode {
-        case 0: return .messages
-        case 2: return isRunningRow ? .noConversation : .unavailable
-        default: return .failed
+    public static func classify(response: ConversationShowResponse, isRunningRow: Bool) -> ConversationShowOutcome {
+        switch response {
+        case .conversation: return .messages
+        case .notInIndex: return isRunningRow ? .noConversation : .unavailable
+        case .failed: return .failed
         }
     }
 }
@@ -545,8 +556,8 @@ public struct UnifiedListState: Equatable, Sendable {
     /// while searching and for headings not shown.
     public private(set) var collapsedSections: Set<ListHeading>
     public private(set) var isFullBuild = false
-    /// The archived conversations (§4.6 "Archive"). Never holds a live one:
-    /// every rebuild drops those (the automatic unarchive).
+    /// The archived conversations (§4.6 "Archive"): the daemon's list, with
+    /// the app's own change applied as it is sent.
     public private(set) var archived: ArchivedList
 
     // MARK: View state
@@ -579,7 +590,7 @@ public struct UnifiedListState: Equatable, Sendable {
     /// "the list has focus" — §4.5 "key operations").
     public private(set) var isSearchFieldFocused = false
     /// The visible surface is the key window (§4.5 "row selection": the
-    /// selection is gray while it is not).
+    /// selection is inactive while it is not).
     public private(set) var isSurfaceKey = true
     /// The last mouse press on the surface (`.pointerDown`); consumed by
     /// the next `.rowClicked`. nil = no pending press (the current look
@@ -737,7 +748,7 @@ public struct UnifiedListState: Equatable, Sendable {
 
     /// The Running mark (§4.5 "collapsing sections"): while Running is
     /// closed — not while searching, not in the Archive view — orange when
-    /// a row is waiting, else the accent color when a row is unreviewed,
+    /// a row is waiting, else blue when a row is unreviewed,
     /// else none (`StateDot`, the tray dot's priority).
     public var runningAttentionMark: StateDot? {
         guard !isArchiveView, !isSectionShown(.running) else { return nil }
@@ -818,10 +829,7 @@ public struct UnifiedListState: Equatable, Sendable {
             hint: drag?.section == .recent ? ListHeadingModel.starHint : nil,
             isDropTarget: drag?.indicator == .heading(.starred))))
         if starredOpen {
-            var lineShown = false
-            if case .line = drag?.indicator { lineShown = true }
-            blocks.append(.frame(ListFrameModel(
-                id: .starred, rows: starredRows, isEmphasized: drag?.section == .recent && lineShown)))
+            blocks.append(.frame(ListFrameModel(id: .starred, rows: starredRows)))
         }
         if !recentRows.isEmpty {
             let recentOpen = isHeadingOpen(.recent)
@@ -857,9 +865,10 @@ public struct UnifiedListState: Equatable, Sendable {
             blocks.append(.frame(ListFrameModel(id: .archived, rows: archivedRows)))
             if let more = hiddenArchivedText { blocks.append(.moreLine(more)) }
         } else if !isFullBuild, history != nil, historyIsFiltered {
-            // Only a filtered result can leave the Archive view without rows:
-            // a browse result prunes every archived conversation it does not
-            // hold, and a live one is unarchived.
+            // Only a filtered result leaves the Archive view without rows
+            // for long: after a browse catch-up the daemon drops every
+            // archived conversation the index does not hold, and unarchives
+            // a live one.
             blocks.append(.emptyLine("No matching conversations"))
         }
         return blocks
@@ -946,9 +955,11 @@ public struct UnifiedListState: Equatable, Sendable {
         return "\(count) more \u{2014} \(hint)"
     }
 
-    /// The selected row's look (§4.5 "row selection"): accent while the
-    /// keys act on the list — the surface is key and the list has focus —
-    /// and gray while the search field has focus or the surface is not key.
+    /// Whether the selection is active (§4.5 "row selection"): the keys act
+    /// on the list — the surface is key and the list has focus. Inactive
+    /// while the search field has focus or the surface is not key. The
+    /// selected row looks the same either way; a click on the selected row
+    /// deselects it only while active (§4.5 "row click").
     public var isSelectionActive: Bool { isSurfaceKey && !isSearchFieldFocused }
 
     /// The list's key hints (§4.5 "key hints"): the two-column left
@@ -1059,8 +1070,6 @@ public struct UnifiedListState: Equatable, Sendable {
     @discardableResult
     public mutating func handle(_ event: UnifiedListEvent) -> [UnifiedListEffect] {
         let before = Observation(self)
-        let archivedBefore = archived
-        let starsBefore = stars
         var effects: [UnifiedListEffect] = []
         var movedSelection = false
         var markReadTrigger = SelectionMarkRead.Trigger.other
@@ -1076,13 +1085,6 @@ public struct UnifiedListState: Equatable, Sendable {
             history = results
             historyIsFiltered = isFiltered
             runningFilterSuspended = false
-            if !isFiltered, let pruned = stars.pruned(browseResults: results) {
-                stars = pruned
-                effects.append(.persistStars(stars.sessionIDs))
-            }
-            if !isFiltered, let pruned = archived.pruned(browseResults: results) {
-                archived = pruned
-            }
             rebuild()
             if let pending = awaitingRefetchRow {
                 // The refetch completed: keep the selection on the Starred
@@ -1128,7 +1130,7 @@ public struct UnifiedListState: Equatable, Sendable {
 
         case .rowClicked(let key):
             // §4.5 "row click": select; the selected row deselects only when
-            // it was shown in accent at the press — a gray selected row keeps
+            // it was active at the press — an inactive selected row keeps
             // its selection and only gains focus. The detail page opens with
             // View or → (§4.5 "opening the detail page").
             let press = pointerPress
@@ -1154,8 +1156,8 @@ public struct UnifiedListState: Equatable, Sendable {
             switch clickOrdinal(on: key, clickCount: press?.clickCount ?? 1) {
             case 1:
                 if selection?.key == key {
-                    // §4.5: a click on the selected row that keeps it (gray)
-                    // counts as selecting it again; the accent row's click
+                    // §4.5: a click on the selected row that keeps it (inactive)
+                    // counts as selecting it again; the active row's click
                     // deselects it, so the mark-read timer stops.
                     markReadTrigger = wasActive ? .deselectClick : .userSelection
                     if wasActive {
@@ -1262,6 +1264,16 @@ public struct UnifiedListState: Equatable, Sendable {
                 effects.append(.focusSearchField)
             }
 
+        case .openedBySurfaceSwitch:
+            // §4.5 "popover" / "window", §8.73: the selection never changes.
+            if columns == .one && page == .detail {
+                effects.append(.focusConversationPane)
+            } else if selection != nil {
+                effects.append(.focusList)
+            } else {
+                effects.append(.focusSearchField)
+            }
+
         case .searchFieldFocusChanged(let focused):
             isSearchFieldFocused = focused
 
@@ -1339,8 +1351,10 @@ public struct UnifiedListState: Equatable, Sendable {
             if !sessionID.isEmpty, selection?.sessionID == sessionID {
                 operatedOnSelectedRow = true
             }
-            stars = stars.toggled(sessionID, results: history ?? [])
-            effects.append(.persistStars(stars.sessionIDs))
+            effects.append(.sendMark(stars.contains(sessionID)
+                ? .unstar(sessionID: sessionID)
+                : .star(sessionID: sessionID, position: .bottom)))
+            stars = stars.toggled(sessionID)
             rebuild()
             reconcileSelection()
 
@@ -1480,17 +1494,25 @@ public struct UnifiedListState: Equatable, Sendable {
             // §4.6 "Archive": off the normal list at once (no new search);
             // a starred conversation loses its star.
             archived = archived.archiving(sessionID)
-            if let unstarred = stars.removing(sessionID, results: history ?? []) {
+            if let unstarred = stars.removing(sessionID) {
                 stars = unstarred
-                effects.append(.persistStars(stars.sessionIDs))
             }
+            effects.append(.sendMark(.archive(sessionID: sessionID)))
             rebuild()
             reconcileSelection()
 
         case .unarchiveRequested(let sessionID):
             // §4.6 "Archive view": the conversation goes back to Recent (its
             // star does not come back).
+            guard !sessionID.isEmpty else { break }
             archived = archived.unarchiving(sessionID)
+            effects.append(.sendMark(.unarchive(sessionID: sessionID)))
+            rebuild()
+            reconcileSelection()
+
+        case .marksDelivered(let starred, let archivedIDs):
+            stars = StarredList(starred)
+            archived = ArchivedList(archivedIDs)
             rebuild()
             reconcileSelection()
 
@@ -1540,19 +1562,11 @@ public struct UnifiedListState: Equatable, Sendable {
         }
 
         // §4.6 "Archive view": once no conversation is archived (the last
-        // Unarchive, the automatic unarchive, pruning), the normal list is
-        // back. The selected row left the Archive view before this, so it
-        // is already deselected.
+        // Unarchive, or the daemon's automatic unarchive or drop), the
+        // normal list is back. The selected row left the Archive view
+        // before this, so it is already deselected.
         if isArchiveView, archived.isEmpty {
             leaveArchiveView(effects: &effects)
-        }
-        if archived != archivedBefore {
-            effects.append(.persistArchive(archived.sessionIDs))
-        }
-        // The rebuild can drop a star (an archived conversation never keeps
-        // one): persist the stars as they ended up.
-        if stars != starsBefore, !effects.contains(.persistStars(stars.sessionIDs)) {
-            effects.append(.persistStars(stars.sessionIDs))
         }
 
         updateCardDrag()
@@ -1568,7 +1582,7 @@ public struct UnifiedListState: Equatable, Sendable {
         }
         // An operation on the selected row that keeps it selected cancels
         // it too: the user acted on the row after the click, so the click's
-        // deselect would undo that (selecting it again — a gray click,
+        // deselect would undo that (selecting it again — an inactive click,
         // Enter showing the conversation, a notification click — its menu,
         // its star).
         if markReadTrigger == .userSelection || operatedOnSelectedRow {
@@ -1780,24 +1794,10 @@ public struct UnifiedListState: Equatable, Sendable {
         }
     }
 
-    /// Recompute every section's rows. First the automatic unarchive (§4.6
-    /// "Archive"): a live conversation is never archived, so whenever the
-    /// agents, the search result or the archived list change, a live one
-    /// leaves the archived list; then an archived conversation's star goes
-    /// (`handle` persists both changes).
+    /// Recompute every section's rows. The automatic unarchive and the drop
+    /// of conversations that left the index are the daemon's (§4.6): the
+    /// lists arrive with `.marksDelivered`.
     private mutating func rebuild() {
-        let live = UnifiedListBuilder.liveSessionIDs(agents: agents, results: history)
-        if archived.sessionIDs.contains(where: live.contains) {
-            archived = archived.removing(live)
-        }
-        // An archived conversation has no star (§4.6 "Archive"); stored
-        // values holding both lose the star, so an Unarchive never brings a
-        // hidden star back.
-        for sessionID in archived.sessionIDs where stars.contains(sessionID) {
-            if let unstarred = stars.removing(sessionID, results: history ?? []) {
-                stars = unstarred
-            }
-        }
         let availability = resumeTerminalAvailability
         runningRows = UnifiedListBuilder.runningRows(
             agents: agents, results: history, isFiltered: historyIsFiltered && !runningFilterSuspended,
@@ -1886,17 +1886,19 @@ public struct UnifiedListState: Equatable, Sendable {
     /// (and saves) nothing. The moved row keeps its selection unless it
     /// lands in a closed section.
     private mutating func drop(_ drag: CardDrag, on target: CardDropTarget, effects: inout [UnifiedListEffect]) {
-        let results = history ?? []
         let changed: StarredList?
+        let change: MarkChange
         switch target {
         case .starred(let before):
-            changed = stars.moving(drag.sessionID, before: before, shown: starredRows.map(\.sessionID), results: results)
+            changed = stars.moving(drag.sessionID, before: before, shown: starredRows.map(\.sessionID))
+            change = .star(sessionID: drag.sessionID, position: before.map(StarPosition.before) ?? .bottom)
         case .unstar:
-            changed = drag.section == .starred ? stars.removing(drag.sessionID, results: results) : nil
+            changed = drag.section == .starred ? stars.removing(drag.sessionID) : nil
+            change = .unstar(sessionID: drag.sessionID)
         }
         guard let changed else { return }
         stars = changed
-        effects.append(.persistStars(stars.sessionIDs))
+        effects.append(.sendMark(change))
         rebuild()
         reconcileSelection()
     }

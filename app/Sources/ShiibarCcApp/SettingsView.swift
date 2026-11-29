@@ -351,7 +351,9 @@ enum SettingsGeneralLayout {
 /// is a SwiftUI `Window` scene whose content (and this model) outlives a
 /// close, so the tab goes back to General when the window closes; choosing
 /// Settings… while the window is open only brings it to the front and
-/// leaves the tab as it is.
+/// leaves the tab as it is. Opening the window (bringing an open one to the
+/// front included) and switching tabs leave no field with the keyboard
+/// focus (§4.5 "focus on open"; `SettingsFocus`).
 @MainActor
 final class SettingsWindowModel: ObservableObject {
     @Published private(set) var selectedTab: SettingsTab = .general
@@ -361,7 +363,17 @@ final class SettingsWindowModel: ObservableObject {
     let setupCheck: SetupCheckViewModel
     let resumeTerminal: ResumeTerminalSetting
     private let center: NotificationCenter
+    private let clearFocus: @MainActor (NSWindow) -> Void
+    private let isKey: @MainActor (NSWindow) -> Bool
     private var closeObserver: NSObjectProtocol?
+    private var keyObserver: NSObjectProtocol?
+    /// The Settings window, as it last became key; nil once it closes.
+    private weak var window: NSWindow?
+    /// Settings… was chosen while the window was not key: the focus is
+    /// cleared when it next becomes key. Only an open does this — the
+    /// window becoming key again on its own (back from another app) keeps
+    /// its focus.
+    private var focusClearPending = false
 
     init(
         general: SettingsViewModel,
@@ -369,7 +381,9 @@ final class SettingsWindowModel: ObservableObject {
         hotKey: GlobalHotKeyModel,
         setupCheck: SetupCheckViewModel,
         resumeTerminal: ResumeTerminalSetting,
-        center: NotificationCenter = .default
+        center: NotificationCenter = .default,
+        clearFocus: @escaping @MainActor (NSWindow) -> Void = { SettingsFocus.clear($0) },
+        isKey: @escaping @MainActor (NSWindow) -> Bool = { $0.isKeyWindow }
     ) {
         self.general = general
         self.textSizeField = textSizeField
@@ -377,15 +391,23 @@ final class SettingsWindowModel: ObservableObject {
         self.setupCheck = setupCheck
         self.resumeTerminal = resumeTerminal
         self.center = center
-        // No queue: AppKit posts `willClose` on the main thread.
+        self.clearFocus = clearFocus
+        self.isKey = isKey
+        // No queue: AppKit posts `willClose` and `didBecomeKey` on the main
+        // thread.
         closeObserver = center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: nil) { [weak self] notification in
             guard let window = notification.object as? NSWindow, window.title == SettingsWindow.title else { return }
             MainActor.assumeIsolated { self?.windowWillClose() }
+        }
+        keyObserver = center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { [weak self] notification in
+            guard let window = notification.object as? NSWindow, window.title == SettingsWindow.title else { return }
+            MainActor.assumeIsolated { self?.windowDidBecomeKey(window) }
         }
     }
 
     deinit {
         if let closeObserver { center.removeObserver(closeObserver) }
+        if let keyObserver { center.removeObserver(keyObserver) }
     }
 
     /// A click on a tab button (§4.5 "switching tabs"). Leaving General
@@ -400,14 +422,32 @@ final class SettingsWindowModel: ObservableObject {
         }
         selectedTab = tab
         if tab == .setupCheck { setupCheck.tabShown() }
+        // The new tab's first field does not take the focus (§4.5).
+        if let window { clearFocus(window) }
     }
 
     /// Settings… (⌄ menu, app menu, ⌘,): asks the scene to open or bring
     /// forward the window. The tab is left as it is — General after a
     /// close (`windowWillClose`), the shown tab while the window is open —
-    /// and no check runs.
+    /// and no check runs. No field has the focus afterwards (§4.5): at
+    /// once when the window is already key (⌘, from Settings itself),
+    /// otherwise when the window next becomes key — `openWindow` can create
+    /// or raise it after this call returns.
     func open(using openScene: (String) -> Void) {
         openScene(SettingsWindow.id)
+        if let window, isKey(window) {
+            focusClearPending = false
+            clearFocus(window)
+        } else {
+            focusClearPending = true
+        }
+    }
+
+    private func windowDidBecomeKey(_ window: NSWindow) {
+        self.window = window
+        guard focusClearPending else { return }
+        focusClearPending = false
+        clearFocus(window)
     }
 
     /// The window appeared: re-read the Login Item status (never cached —
@@ -422,7 +462,25 @@ final class SettingsWindowModel: ObservableObject {
     /// in flight is discarded when it lands (§4.5 "Setup Check tab").
     func windowWillClose() {
         selectedTab = .general
+        window = nil
+        focusClearPending = false
         setupCheck.windowClosed()
+    }
+}
+
+/// Settings opens, and shows a tab, with no keyboard focus (DESIGN.md §4.5
+/// "focus on open"): the focus moves only when a field is clicked or Tab is
+/// pressed. AppKit makes a window's first key view (General's Text size
+/// field) the first responder when the window is ordered in, so the window
+/// gives up its first responder at once, and again on the next turn of the
+/// run loop, after SwiftUI has put a new tab's views in the window. The
+/// Text size field treats this as a focus loss, which applies only an
+/// edited value (`TextSizeFieldModel.commitIfEdited`).
+@MainActor
+enum SettingsFocus {
+    static func clear(_ window: NSWindow) {
+        window.makeFirstResponder(nil)
+        DispatchQueue.main.async { [weak window] in window?.makeFirstResponder(nil) }
     }
 }
 
@@ -523,7 +581,7 @@ struct SettingsTabBar: View {
 }
 
 /// A headed box (window-design.html `.sh` + `.box`): the heading, then the
-/// rows on the row frames' ground with a 1pt border, a 1pt line between
+/// rows on the list cards' ground with a 1pt border, a 1pt line between
 /// rows.
 struct SettingsBox<Content: View>: View {
     let title: String
@@ -734,6 +792,7 @@ struct TextSizeRow: View {
             HStack(spacing: SettingsLayout.textSizeStepperSpacing) {
                 TextField(Self.label, text: $field.text)
                     .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
                     .multilineTextAlignment(.trailing)
                     .frame(width: SettingsLayout.textSizeFieldWidth)
                     .focused($isFocused)

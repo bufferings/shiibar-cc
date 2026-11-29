@@ -75,4 +75,46 @@ final class ConversationsWireTests: XCTestCase {
         XCTAssertNil(IndexProgressEvent.decode("{\"event\":\"future\"}"))
         XCTAssertNil(IndexProgressEvent.decode("garbage"))
     }
+
+    // MARK: - Daemon responses (§4.2)
+
+    func testDecodeSearchResponseEnvelope() {
+        let line = #"{"ok":true,"conversations":[{"session_id":"abc","cwd":"/Users/example/blog","title":"t","updated_at":1,"live":false,"last_prompt":"p"}]}"#
+        XCTAssertEqual(ConversationSearchResult.decode(line)?.conversations.map(\.sessionID), ["abc"])
+        XCTAssertEqual(ConversationSearchResult.decode(#"{"ok":true,"conversations":[]}"#)?.conversations, [])
+    }
+
+    func testDecodeSearchErrorResponseReturnsNil() {
+        XCTAssertNil(ConversationSearchResult.decode(#"{"ok":false,"error":"query too short (minimum 2 characters)"}"#))
+    }
+
+    func testDecodeShowResponse() {
+        let line = #"{"ok":true,"conversation":{"session_id":"s1","cwd":"/Users/example/demo","title":"t","updated_at":9,"messages":[{"seq":0,"role":"user","text":"hello"}]}}"#
+        guard case .conversation(let detail) = ConversationShowResponse.decode(line) else {
+            return XCTFail("expected a conversation")
+        }
+        XCTAssertEqual(detail.sessionID, "s1")
+        XCTAssertEqual(detail.updatedAt, 9)
+        XCTAssertEqual(detail.messages, [ConversationMessage(seq: 0, role: "user", text: "hello")])
+    }
+
+    func testDecodeShowResponseWithNullConversationIsNotInIndex() {
+        XCTAssertEqual(ConversationShowResponse.decode(#"{"ok":true,"conversation":null}"#), .notInIndex)
+    }
+
+    func testDecodeShowErrorOrMalformedResponseIsFailed() {
+        XCTAssertEqual(ConversationShowResponse.decode(#"{"ok":false,"error":"no such table"}"#), .failed)
+        XCTAssertEqual(ConversationShowResponse.decode("not json"), .failed)
+        XCTAssertEqual(ConversationShowResponse.decode(#"{"ok":true,"conversation":{"session_id":1}}"#), .failed)
+    }
+
+    /// The `conversations_index` stream's lines have the same shape as the
+    /// CLI's `index --json` lines; an error response line is not an event.
+    func testIndexStreamLines() {
+        XCTAssertEqual(IndexProgressEvent.decode(#"{"event":"start","total":3,"full_build":true}"#),
+                       .start(total: 3, fullBuild: true))
+        XCTAssertEqual(IndexProgressEvent.decode(#"{"event":"error","message":"the index build failed: boom"}"#),
+                       .error(message: "the index build failed: boom"))
+        XCTAssertNil(IndexProgressEvent.decode(#"{"ok":false,"error":"invalid request"}"#))
+    }
 }

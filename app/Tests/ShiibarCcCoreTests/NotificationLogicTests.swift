@@ -117,6 +117,28 @@ final class NotificationLogicTests: XCTestCase {
         XCTAssertEqual(tracker.trackedTargets, ["t"], "baseline still seeds the tracked set, just without firing")
     }
 
+    func testFirstSnapshotAfterTheDaemonsStartupReconcileShowsTheDotWithoutNotifying() {
+        // DESIGN.md §4.2 "running reconcile": the daemon answers the first
+        // snapshot only after its startup reconcile, so a session that
+        // started waiting while no app ran arrives already unreviewed in
+        // that snapshot. It is the launch baseline: no notification, and
+        // the row shows the unreviewed dot.
+        let line = """
+        {"event":"snapshot","agents":[{"target":"process:48213","status":"waiting","unreviewed":true,\
+        "session_id":"s","cwd":"/Users/example/a","message":"permission prompt","since":1,"last_seen":1}],\
+        "reconcile":{"complete":true,"permission_denied":[],"error":null,"finished_at":1}}
+        """
+        guard case .snapshot(let agents, _, _) = try? JSONDecoder().decode(SubscribeEvent.self, from: Data(line.utf8))
+        else {
+            return XCTFail("expected snapshot")
+        }
+        let tracker = UnreviewedEdgeTracker()
+        XCTAssertTrue(tracker.observe(agents: agents, baseline: true).isEmpty, "not notified")
+        let row = UnifiedListBuilder.runningRows(
+            agents: agents, results: nil, isFiltered: false, now: 1, home: "/Users/example")
+        XCTAssertEqual(row.map(\.symbol), [.status(.waiting, unreviewed: true)], "the orange state with the dot")
+    }
+
     func testBaselineSeededEntryDroppingThenRisingAgainLaterFires() {
         let tracker = UnreviewedEdgeTracker()
         _ = tracker.observe(

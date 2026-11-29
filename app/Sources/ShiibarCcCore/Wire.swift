@@ -151,21 +151,101 @@ public struct Agent: Equatable, Decodable, Sendable {
     }
 }
 
+/// The daemon's reconcile status (§4.2 "running reconcile"): the result of
+/// the last completed reconcile round, carried by the `snapshot`, the
+/// `reconcile_status` event and the `reconcile` response.
+public struct ReconcileStatus: Equatable, Decodable, Sendable {
+    /// Every terminal scan of the round was complete.
+    public let complete: Bool
+    /// Target prefixes (`iterm2` / `apple-terminal` / `ghostty`) of the
+    /// terminals whose Automation (TCC) permission was denied in the round.
+    public let permissionDenied: [String]
+    /// Why the round's gather failed; nil for every other round.
+    public let error: String?
+    public let finishedAt: Int64
+
+    public init(complete: Bool, permissionDenied: [String], error: String?, finishedAt: Int64) {
+        self.complete = complete
+        self.permissionDenied = permissionDenied
+        self.error = error
+        self.finishedAt = finishedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case complete
+        case permissionDenied = "permission_denied"
+        case error
+        case finishedAt = "finished_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        complete = try container.decode(Bool.self, forKey: .complete)
+        permissionDenied = try container.decodeIfPresent([String].self, forKey: .permissionDenied) ?? []
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+        finishedAt = try container.decodeIfPresent(Int64.self, forKey: .finishedAt) ?? 0
+    }
+}
+
+/// The response to `{"cmd":"reconcile"}` (§4.2): `ok` stays true for a
+/// round whose gather failed (the failure is `reconcile.error`).
+public enum ReconcileResponse {
+    /// The status in a response line, nil for an error response
+    /// (`"ok":false`) or a line that is not a reconcile response.
+    public static func parse(_ line: Data) -> ReconcileStatus? {
+        struct Body: Decodable {
+            let ok: Bool
+            let reconcile: ReconcileStatus?
+        }
+        guard let body = try? JSONDecoder().decode(Body.self, from: line), body.ok else { return nil }
+        return body.reconcile
+    }
+}
+
 /// Events pushed on a `subscribe` connection (§4.2). `.unknown` is the
 /// forward-compat fallback for an `event` value this build doesn't
 /// recognize (a future daemon version).
 public enum SubscribeEvent: Equatable {
-    case snapshot(agents: [Agent])
+    /// `reconcile` is nil while no reconcile round has completed (the field
+    /// is `null` or missing on the wire).
+    /// `marks` is the starred and archived lists (§4.2); a missing or
+    /// unreadable value reads as both lists empty.
+    case snapshot(agents: [Agent], reconcile: ReconcileStatus?, marks: MarkLists = MarkLists())
     case statusChanged(agent: Agent)
     /// `to` is the new target of a `rekey` (§4.2); nil for every other
     /// reason.
     case agentRemoved(target: String, reason: RemovalReason, to: String? = nil)
+    /// A reconcile round completed with an outcome different from the
+    /// previous round's (§4.2).
+    case reconcileStatus(ReconcileStatus)
+    /// The starred or archived list changed; both lists in full (§4.2).
+    case marksChanged(MarkLists)
     case unknown
+}
+
+/// The daemon's starred list (in the user's order) and archived list
+/// (newest archive first) — §4.2.
+public struct MarkLists: Equatable, Decodable, Sendable {
+    public let starred: [String]
+    public let archived: [String]
+
+    public init(starred: [String] = [], archived: [String] = []) {
+        self.starred = starred
+        self.archived = archived
+    }
+
+    private enum CodingKeys: String, CodingKey { case starred, archived }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        starred = try container.decodeIfPresent([String].self, forKey: .starred) ?? []
+        archived = try container.decodeIfPresent([String].self, forKey: .archived) ?? []
+    }
 }
 
 extension SubscribeEvent: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case event, agents, agent, target, reason, to
+        case event, agents, agent, target, reason, to, reconcile, marks
     }
 
     public init(from decoder: Decoder) throws {
@@ -173,7 +253,18 @@ extension SubscribeEvent: Decodable {
         let event = try container.decode(String.self, forKey: .event)
         switch event {
         case "snapshot":
-            self = .snapshot(agents: try container.decode([Agent].self, forKey: .agents))
+            // A `reconcile` this build cannot read counts as no completed
+            // round rather than failing the whole snapshot (§4.2 forward
+            // compatibility).
+            let reconcile = (try? container.decodeIfPresent(ReconcileStatus.self, forKey: .reconcile)) ?? nil
+            let marks = (try? container.decodeIfPresent(MarkLists.self, forKey: .marks)) ?? nil
+            self = .snapshot(
+                agents: try container.decode([Agent].self, forKey: .agents), reconcile: reconcile,
+                marks: marks ?? MarkLists())
+        case "marks_changed":
+            self = .marksChanged(try MarkLists(from: decoder))
+        case "reconcile_status":
+            self = .reconcileStatus(try container.decode(ReconcileStatus.self, forKey: .reconcile))
         case "status_changed":
             self = .statusChanged(agent: try container.decode(Agent.self, forKey: .agent))
         case "agent_removed":

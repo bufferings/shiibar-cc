@@ -19,8 +19,7 @@ final class ListDragTrackingTests: XCTestCase {
     }
 
     private var defaults = InMemoryDefaults()
-    private var searches: [@MainActor (CLIRunResult) -> Void] = []
-    private var indexCompletions: [@MainActor (Int32) -> Void] = []
+    private var requester = StubDaemonRequester()
     private var window: NSWindow?
     private var otherWindow: NSWindow?
     /// The mouse buttons the tracker reads as held.
@@ -48,31 +47,21 @@ final class ListDragTrackingTests: XCTestCase {
     private func makeTracker(stars: [String] = ["a", "b"]) throws -> Tracker {
         _ = NSApplication.shared
         defaults = InMemoryDefaults()
-        defaults.set(stars, forKey: MainSurfaceDefaultsKeys.starredSessionList)
         buttons = 1
         clock = 100
+        requester = StubDaemonRequester()
         let model = MainSurfaceModel(
             home: "/Users/example", defaults: defaults, textSize: TextSizeStore(defaults: defaults),
-            launchers: ConversationsLaunchers(
-                search: { [weak self] _, _, completion in
-                    self?.searches.append(completion)
-                    return ConversationsProcess(process: Process())
-                },
-                show: { _, _, _ in ConversationsProcess(process: Process()) },
-                index: { [weak self] _, _, _, completion in
-                    self?.indexCompletions.append(completion)
-                    return ConversationsProcess(process: Process())
-                }),
-            runCommand: { _, _ in },
+            requester: requester,
             schedule: { _, _ in },
             markReadSchedule: { _, _ in })
         model.surfaceDidShow(.window)
-        try XCTUnwrap(indexCompletions.last)(0)
+        try XCTUnwrap(requester.openIndexes.last).finish(succeeded: true)
         let json = ["a", "b"].map {
             #"{"session_id":"\#($0)","cwd":"/Users/example/demo","title":"t","updated_at":1,"live":false,"last_prompt":null}"#
         }
-        try XCTUnwrap(searches.last)(CLIRunResult(
-            exitCode: 0, stdout: #"{"conversations":[\#(json.joined(separator: ","))]}"#, stderr: ""))
+        try XCTUnwrap(requester.searches.last).reply(#"{"ok":true,"conversations":[\#(json.joined(separator: ","))]}"#)
+        model.marksDelivered(MarkLists(starred: stars))
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: height),
@@ -92,9 +81,9 @@ final class ListDragTrackingTests: XCTestCase {
         scroller.scrollViewChanged(scrollView)
         scroller.elementsChanged([
             ListElementExtent(kind: .heading(.starred), top: 8, bottom: 30, minX: 10, maxX: 390),
-            ListElementExtent(kind: .row(.conversation(sessionID: "a")), top: 35, bottom: 100, minX: 11, maxX: 389),
+            ListElementExtent(kind: .row(.conversation(sessionID: "a")), top: 35, bottom: 100, minX: 10, maxX: 390),
             ListElementExtent(kind: .star(.conversation(sessionID: "a")), top: 44, bottom: 64, minX: 360, maxX: 380),
-            ListElementExtent(kind: .row(.conversation(sessionID: "b")), top: 100, bottom: 165, minX: 11, maxX: 389),
+            ListElementExtent(kind: .row(.conversation(sessionID: "b")), top: 108, bottom: 173, minX: 10, maxX: 390),
         ])
         return Tracker(scroller: scroller, model: model, window: window, overlay: overlay, scrollView: scrollView)
     }
@@ -297,9 +286,15 @@ final class ListDragTrackingTests: XCTestCase {
         t.scroller.handleMouse(try event(.leftMouseDragged, x: 100, y: 110, in: t.window))
         XCTAssertEqual(t.model.list.cardDrag?.indicator, .line(before: "b"))
         XCTAssertEqual(t.scroller.dropLine(for: .line(before: "b")),
-                       ListDragOverlay.Line(y: 100, minX: 7, maxX: 390), "b's top edge, from 3pt left of the frame")
-        XCTAssertEqual(t.scroller.dropLine(for: .line(before: nil))?.y, 165, "the last row's bottom edge")
+                       ListDragOverlay.Line(y: 104, minX: 7, maxX: 390),
+                       "the middle of the space between a's and b's cards, from 3pt left of the cards")
+        XCTAssertEqual(t.scroller.dropLine(for: .line(before: "a"))?.y, 31, "half the cards' space above the first card")
+        XCTAssertEqual(t.scroller.dropLine(for: .line(before: nil))?.y, 177, "half the cards' space below the last card")
         XCTAssertNil(t.scroller.dropLine(for: .heading(.recent)))
+        t.scroller.handleMouse(try event(.leftMouseDragged, x: 100, y: 95, in: t.window))
+        XCTAssertEqual(t.model.list.cardDrag?.indicator, .line(before: "b"), "a's lower half")
+        t.scroller.handleMouse(try event(.leftMouseDragged, x: 100, y: 104, in: t.window))
+        XCTAssertEqual(t.model.list.cardDrag?.indicator, .line(before: "b"), "the space between the cards holds it")
         t.scroller.handleMouse(try event(.leftMouseUp, x: 100, y: 110, in: t.window))
         XCTAssertEqual(t.model.list.stars, ["a", "b"], "dropped right above b: where it was")
     }
@@ -336,6 +331,6 @@ final class ListDragTrackingTests: XCTestCase {
         dragging.scroller.handleMouse(try event(.leftMouseDragged, x: 100, y: 40, in: dragging.window))
         XCTAssertEqual(dragging.model.list.cardDrag?.key, .conversation(sessionID: "a"))
         XCTAssertEqual(dragging.overlay.ghost?.pointer, CGPoint(x: 100, y: 40))
-        XCTAssertEqual(dragging.overlay.ghost?.grab, CGPoint(x: 89, y: 15), "the press on the row: content 50, row top 35")
+        XCTAssertEqual(dragging.overlay.ghost?.grab, CGPoint(x: 90, y: 15), "the press on the card: content 50, card top 35")
     }
 }

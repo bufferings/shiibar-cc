@@ -271,16 +271,16 @@ struct HeaderRowView: View {
             .foregroundStyle(SurfaceColors.secondary)
             .help(button.tooltip ?? "")
         case .pin:
-            // §4.5 "pin": OFF = the outline in the secondary color with
-            // the other header buttons' hover / press grounds; ON = the
-            // accent fill on an accent ground (window-design.html
+            // §4.5 "pin": OFF = the outline in the tertiary label color
+            // with the other header buttons' hover / press grounds; ON =
+            // the label-color fill on a gray ground (window-design.html
             // `i-pin`, `.hb.on`).
             Button { model.keepOnTopClicked() } label: {
                 SurfaceIconView(icon: .pin, size: scale.headerIcon, lineWidth: scale.pinIconLine, filled: model.keepOnTop)
                     .frame(width: scale.headerButton, height: scale.headerButton)
             }
-            .buttonStyle(HoverChipButtonStyle(onTint: model.keepOnTop ? Color.accentColor : nil))
-            .foregroundStyle(model.keepOnTop ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(SurfaceColors.secondary))
+            .buttonStyle(HoverChipButtonStyle(isOn: model.keepOnTop))
+            .foregroundStyle(model.keepOnTop ? SurfaceColors.control : SurfaceColors.toggleOff)
             .help(button.tooltip ?? "")
         case .menu:
             Button {
@@ -333,12 +333,12 @@ struct ListBodyView: View {
                         ArchiveHeaderView(heading: heading, drawsTopLine: topLine, model: model)
                             .padding(.top, gap)
                     case .frame(let frame):
-                        RowFrameView(frame: frame, model: model)
+                        RowCardsView(frame: frame, model: model)
                             .padding(.horizontal, SurfaceMetrics.listSide)
                             .padding(.top, gap)
                     case .moreLine(let text):
                         // §4.6: the count of rows the Recent cap hides —
-                        // one centered line below the frame, not a row,
+                        // one centered line below the cards, not a row,
                         // not selectable.
                         Text(text)
                             .font(.system(size: scale.listNoteFont))
@@ -406,8 +406,8 @@ struct ListBodyView: View {
 /// The vertical space between the list's blocks (window-design.html
 /// "collapsing sections and the row drag": spacing between elements; §9). A
 /// band wants 8 above and 8 below, whatever the text size; a heading under
-/// History 6 above and 4 below (following the text size); a frame of rows,
-/// the `N more` line and the Archive view's line nothing. Two neighbors are
+/// History 6 above and 4 below (following the text size); a section's
+/// cards, the `N more` line and the Archive view's line nothing. Two neighbors are
 /// apart by the larger of the upper one's space below and the lower one's
 /// space above. A band that is the list's first element sits right under
 /// the header row, with no space above it (§4.5 "the list has three
@@ -684,7 +684,10 @@ final class ListScroller: ObservableObject {
             guard let row = rows.first(where: { $0.key == key }), let viewport = viewport() else { return }
             pendingReveal = false
             let isFirstRow = row.key == rows.min(by: { $0.top < $1.top })?.key
-            if let top = ListReveal.revealTop(viewport: viewport, row: row, isFirstRow: isFirstRow) {
+            // The selected card's ring reaches outside the card; it is
+            // part of what the reveal shows (§4.5 "row selection").
+            if let top = ListReveal.revealTop(viewport: viewport, row: row, isFirstRow: isFirstRow,
+                                              outset: Double(SurfaceMetrics.cardRingRoom)) {
                 setTop(top, in: scrollView)
             }
         }
@@ -857,11 +860,12 @@ final class ListScroller: ObservableObject {
         dragOverlay?.end()
     }
 
-    /// The drop line's place (window-design.html `.dropline`): centered on
-    /// the top edge of the row it goes before — the divider between two
-    /// rows, or the first row's top edge — or on the last Starred row's
-    /// bottom edge for the end. It runs from 3pt left of the frame to the
-    /// frame's right edge (the frame's border is 1pt outside the rows).
+    /// The drop line's place (window-design.html `.dropline`): centered in
+    /// the space between the card it goes before and the card above it;
+    /// before the first Starred card, half the space between two cards
+    /// above that card's top edge; for the end, the same distance below
+    /// the last Starred card's bottom edge. It runs from 3pt left of the
+    /// cards to their right edge. A row's extent is its card's outer frame.
     func dropLine(for indicator: CardDropIndicator?) -> ListDragOverlay.Line? {
         guard case .line(let before) = indicator, let model else { return nil }
         let starredKeys = Set(model.list.starredRows.map(\.id))
@@ -869,22 +873,26 @@ final class ListScroller: ObservableObject {
             if case .row(let row) = $0.kind { return starredKeys.contains(row) }
             return false
         }.sorted { $0.top < $1.top }
+        let halfGap = Double(SurfaceScale(ratio: CGFloat(model.textSize.size.ratio)).cardGap) / 2
         let y: Double
         let reference: ListElementExtent
         if let before {
-            guard let row = starred.first(where: { $0.kind == .row(.conversation(sessionID: before)) }) else { return nil }
-            reference = row
-            y = row.top
+            guard let index = starred.firstIndex(where: { $0.kind == .row(.conversation(sessionID: before)) }) else { return nil }
+            reference = starred[index]
+            if index > 0 {
+                y = (starred[index - 1].bottom + reference.top) / 2
+            } else {
+                y = reference.top - halfGap
+            }
         } else {
             guard let last = starred.last else { return nil }
             reference = last
-            y = last.bottom
+            y = last.bottom + halfGap
         }
-        let border = SurfaceMetrics.rowFrameBorder
         return ListDragOverlay.Line(
             y: CGFloat(y),
-            minX: CGFloat(reference.minX) - border - SurfaceMetrics.dropLineLeadOut,
-            maxX: CGFloat(reference.maxX) + border)
+            minX: CGFloat(reference.minX) - SurfaceMetrics.dropLineLeadOut,
+            maxX: CGFloat(reference.maxX))
     }
 
     /// §4.5 / §9: while the pointer is near the top or the bottom of the
@@ -1000,7 +1008,7 @@ private struct ListScrollProbe: NSViewRepresentable {
 /// Running mark, the bold name, the count, the drag's hint, and the chevron
 /// at the right end. Running and History are bands across the list's whole
 /// width (`SectionBandView`); Starred and Recent are text and a line,
-/// between the frames' edges. In both the name starts where the rows' text
+/// between the cards' edges. In both the name starts where the rows' text
 /// does and the chevron ends where the rows' symbol-and-time column does. A
 /// click anywhere on the band, or anywhere in the text-and-line heading's
 /// width, opens or closes it (Core decides). It has no hover look.
@@ -1068,8 +1076,8 @@ struct SectionHeaderView: View {
     /// Starred and Recent (`.sec.sub`): the name, the count, a 1pt line in
     /// the separator color across the width left (up to the drag's hint
     /// while it shows), and the chevron. As the row drag's drop target it
-    /// gets the selection's pale accent ground and a 2pt accent border in
-    /// a rounded shape, the line still drawn (`.sec.over`).
+    /// gets the label color at 0.10 as its ground and a 2pt label-color
+    /// border in a rounded shape, the line still drawn (`.sec.over`).
     private var subHeading: some View {
         let shape = RoundedRectangle(cornerRadius: SurfaceMetrics.subHeadingRadius)
         return HStack(alignment: .center, spacing: SurfaceMetrics.sectionBandSpacing) {
@@ -1082,7 +1090,7 @@ struct SectionHeaderView: View {
             if let hint = heading.hint {
                 Text(hint)
                     .font(.system(size: scale.sectionCountFont, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(SurfaceColors.control)
                     .fixedSize()
             }
             chevron
@@ -1091,10 +1099,10 @@ struct SectionHeaderView: View {
         .padding(.leading, SurfaceMetrics.subHeadingLeading)
         .padding(.trailing, SurfaceMetrics.subHeadingTrailing)
         .padding(.vertical, scale.subHeadingVertical)
-        .background(shape.fill(heading.isDropTarget ? SurfaceColors.selectionTint : .clear))
+        .background(shape.fill(heading.isDropTarget ? SurfaceColors.dropTargetTint : .clear))
         .overlay {
             if heading.isDropTarget {
-                shape.strokeBorder(Color.accentColor, lineWidth: SurfaceMetrics.dropHeaderBorder)
+                shape.strokeBorder(SurfaceColors.control, lineWidth: SurfaceMetrics.dropHeaderBorder)
             }
         }
         .contentShape(Rectangle())
@@ -1165,26 +1173,23 @@ struct ArchiveHeaderView: View {
     }
 }
 
-/// A section's rows in one frame (§4.5 "the list has three sections";
-/// window-design.html `.group`): a rounded 1pt border and the frame's
-/// ground, the rows touching each other with a divider between two rows.
-/// While a Recent row is dragged and the drop is shown by a line, the
-/// Starred frame's border is 2pt accent (`.group.over`).
-struct RowFrameView: View {
+/// A section's rows, each in its own card (§4.5 "the list has three
+/// sections"; window-design.html `.group`, `.row`): the cards stacked
+/// `SurfaceScale.cardGap` apart. The row extents reported for scrolling and
+/// the row drag are the cards' outer frames.
+struct RowCardsView: View {
     let frame: ListFrameModel
     @ObservedObject var model: MainSurfaceModel
+    @Environment(\.surfaceScale) private var scale
 
     var body: some View {
         let list = model.list
-        let shape = RoundedRectangle(cornerRadius: SurfaceMetrics.rowFrameRadius)
-        let border = SurfaceMetrics.rowFrameBorder
-        VStack(spacing: 0) {
-            ForEach(Array(frame.rows.enumerated()), id: \.element.id) { index, row in
+        let selection = list.selection?.key
+        VStack(spacing: scale.cardGap) {
+            ForEach(frame.rows) { row in
                 RowView(
                     row: row,
-                    position: RowView.Position(isFirst: index == 0, isLast: index == frame.rows.count - 1),
-                    isSelected: list.selection?.key == row.id,
-                    isSelectionActive: list.isSelectionActive,
+                    isSelected: selection == row.id,
                     isLifted: list.cardDrag?.key == row.id,
                     isDimmed: list.isRowDimmed(row),
                     showsHover: list.cardDrag == nil,
@@ -1193,16 +1198,6 @@ struct RowFrameView: View {
                 )
                 .background(ListElementFrameReporter(kind: .row(row.id)))
                 .background(ListRowFrameReporter(key: row.id))
-            }
-        }
-        .padding(border)
-        .background(shape.fill(SurfaceColors.card))
-        .overlay(shape.strokeBorder(frame.isEmphasized ? Color.accentColor : SurfaceColors.cardBorder, lineWidth: border))
-        .overlay {
-            if frame.isEmphasized {
-                RoundedRectangle(cornerRadius: SurfaceMetrics.rowFrameRadius + border)
-                    .strokeBorder(Color.accentColor, lineWidth: border)
-                    .padding(-border)
             }
         }
     }
@@ -1215,9 +1210,9 @@ struct RowFrameView: View {
 final class ListDragOverlay: ObservableObject {
     struct Ghost: Equatable {
         let key: UnifiedRowKey
-        /// The press relative to the row's top-left.
+        /// The press relative to the row card's top-left.
         let grab: CGPoint
-        /// The row's width (the frame is its border wider).
+        /// The row's card width.
         let width: CGFloat
         /// The pointer relative to the list's visible top-left.
         var pointer: CGPoint?
@@ -1263,8 +1258,8 @@ final class ListDragOverlay: ObservableObject {
 }
 
 /// The row image that follows the pointer, keeping the press's place on
-/// the row under it: the row alone in a frame of the same width, without
-/// the selection ground (opacity and shadow: §9, window-design.html
+/// the row under it: the row's card alone, the same width, without the
+/// selection ring and ground (opacity and shadow: §9, window-design.html
 /// `.ghost`). It takes no clicks.
 private struct CardDragGhostView: View {
     @ObservedObject var model: MainSurfaceModel
@@ -1274,32 +1269,26 @@ private struct CardDragGhostView: View {
         if let ghost = overlay.ghost, let pointer = ghost.pointer,
            let drag = model.list.cardDrag, drag.key == ghost.key,
            let row = model.list.visibleRows.first(where: { $0.id == ghost.key }) {
-            let border = SurfaceMetrics.rowFrameBorder
-            let shape = RoundedRectangle(cornerRadius: SurfaceMetrics.rowFrameRadius)
             RowView(
                 row: row,
-                position: RowView.Position(isFirst: true, isLast: true),
                 isSelected: false,
-                isSelectionActive: model.list.isSelectionActive,
                 showsHover: false,
                 spinning: model.isSpinnerActive,
                 model: model,
                 reportsStarFrame: false
             )
             .frame(width: ghost.width)
-            .padding(border)
-            .background(shape.fill(SurfaceColors.card))
-            .overlay(shape.strokeBorder(SurfaceColors.cardBorder, lineWidth: border))
             .opacity(CardDragMetrics.ghostOpacity)
             .shadow(color: .black.opacity(0.22), radius: 11, x: 0, y: 8)
-            .offset(x: pointer.x - ghost.grab.x - border, y: pointer.y - ghost.grab.y - border)
+            .offset(x: pointer.x - ghost.grab.x, y: pointer.y - ghost.grab.y)
             .allowsHitTesting(false)
         }
     }
 }
 
-/// The drop line (window-design.html `.dropline`): a 2pt accent line with
-/// an 8pt ring at its left end, the ring filled with the list's ground.
+/// The drop line (window-design.html `.dropline`): a 2pt label-color line
+/// with an 8pt ring at its left end, the ring filled with the list's
+/// ground.
 private struct DropLineView: View {
     @ObservedObject var overlay: ListDragOverlay
 
@@ -1308,12 +1297,12 @@ private struct DropLineView: View {
             let ring = SurfaceMetrics.dropRingDiameter
             ZStack(alignment: .topLeading) {
                 Capsule()
-                    .fill(Color.accentColor)
+                    .fill(SurfaceColors.control)
                     .frame(width: max(0, line.maxX - line.minX), height: SurfaceMetrics.dropLineWidth)
                     .offset(x: line.minX, y: line.y - SurfaceMetrics.dropLineWidth / 2)
                 Circle()
                     .fill(SurfaceColors.listBackground)
-                    .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: SurfaceMetrics.dropRingLine))
+                    .overlay(Circle().strokeBorder(SurfaceColors.control, lineWidth: SurfaceMetrics.dropRingLine))
                     .frame(width: ring, height: ring)
                     .offset(x: line.minX - SurfaceMetrics.dropLineLeadOut, y: line.y - ring / 2)
             }
@@ -1372,26 +1361,18 @@ private struct ClampedPlacement: Layout {
     }
 }
 
-/// One row in its section's frame (§4.5 "the list has three sections" /
-/// §4.6): three lines on the left, starting at the row's left padding, and
-/// the symbol-and-time column on the right; a divider above it unless it is
-/// the frame's first row. Selection and hover change the row's ground only,
-/// kept inside the frame's corners on the first and the last row. A click
-/// anywhere on the row but the star selects it; whether the click is part
-/// of a double-click (Jump / Resume, or Branch with ⌘) is decided in Core
-/// from the press the mouse-down monitor reported (§4.5).
+/// One row in its own card (§4.5 "the list has three sections" / §4.6;
+/// window-design.html `.row`): three lines on the left, starting at the
+/// row's left padding, and the symbol-and-time column on the right, inside
+/// a rounded card with a 1pt border. Hover and selection change the ground
+/// inside the card's border; the selected card also gets the ring outside
+/// it (§4.5 "row selection"). A click anywhere on the card but the star
+/// selects it; whether the click is part of a double-click (Jump / Resume,
+/// or Branch with ⌘) is decided in Core from the press the mouse-down
+/// monitor reported (§4.5).
 struct RowView: View {
-    struct Position: Equatable {
-        let isFirst: Bool
-        let isLast: Bool
-    }
-
     let row: UnifiedListRow
-    let position: Position
     let isSelected: Bool
-    /// The surface is key and the list has focus: the selected row is
-    /// accent; otherwise gray (§4.5 "row selection").
-    let isSelectionActive: Bool
     /// The row being dragged, left in place faded (§4.5 "row drag", §9).
     var isLifted = false
     /// A row that cannot be a drop position during a drag (§9).
@@ -1408,12 +1389,11 @@ struct RowView: View {
 
     private var isHovered: Bool { hovering && showsHover }
 
-    /// The row's ground: the selection tint (accent or gray), else the
-    /// hover gray; a selected row keeps its ground on hover.
+    /// The ground inside the card's border: the selection tint (the same
+    /// whether the list has the keys or not — §4.5 "row selection"), else
+    /// the hover gray; a selected card keeps its ground on hover.
     private var ground: Color {
-        if isSelected {
-            return isSelectionActive ? SurfaceColors.selectionTint : SurfaceColors.inactiveSelectionTint
-        }
+        if isSelected { return SurfaceColors.selectionTint }
         return isHovered ? SurfaceColors.rowHover : .clear
     }
 
@@ -1424,12 +1404,8 @@ struct RowView: View {
     }
 
     var body: some View {
-        let radius = SurfaceMetrics.rowInnerRadius
-        let shape = UnevenRoundedRectangle(
-            topLeadingRadius: position.isFirst ? radius : 0,
-            bottomLeadingRadius: position.isLast ? radius : 0,
-            bottomTrailingRadius: position.isLast ? radius : 0,
-            topTrailingRadius: position.isFirst ? radius : 0)
+        let border = SurfaceMetrics.cardBorderWidth
+        let card = RoundedRectangle(cornerRadius: SurfaceMetrics.cardRadius)
         HStack(alignment: .center, spacing: SurfaceMetrics.rowColumnSpacing) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(row.labelLine)
@@ -1439,7 +1415,7 @@ struct RowView: View {
                     .truncationMode(.tail)
                     .frame(height: scale.rowLabelHeight)
                 // §4.5: the title is bold on every row; unreviewed is shown
-                // only by the accent-color dot on the status symbol.
+                // only by the blue dot on the status symbol.
                 Text(row.title)
                     .font(.system(size: scale.rowTitleFont, weight: .semibold))
                     .lineLimit(1)
@@ -1458,15 +1434,20 @@ struct RowView: View {
         .padding(.trailing, SurfaceMetrics.rowTrailing)
         .padding(.top, scale.rowTop)
         .padding(.bottom, scale.rowBottom)
-        .background(shape.fill(ground))
-        .overlay(alignment: .top) {
-            // The divider: from the rows' text to the frame's right edge,
-            // drawn in the row's top 1pt (it adds no height).
-            if !position.isFirst {
-                Rectangle()
-                    .fill(SurfaceColors.cardBorder)
-                    .frame(height: SurfaceMetrics.rowFrameBorder)
-                    .padding(.leading, SurfaceMetrics.rowLeading)
+        // The hover and selection grounds stay inside the card's border and
+        // its corners.
+        .background(RoundedRectangle(cornerRadius: SurfaceMetrics.cardInnerRadius).fill(ground))
+        .padding(border)
+        .background(card.fill(SurfaceColors.card))
+        .overlay(card.strokeBorder(SurfaceColors.cardBorder, lineWidth: border))
+        .overlay {
+            // The ring outside the selected card, a gap of the list's ground
+            // between them; the card keeps its border (§4.5 "row selection").
+            if isSelected {
+                RoundedRectangle(cornerRadius: SurfaceMetrics.cardRingRadius)
+                    .strokeBorder(SurfaceColors.control, lineWidth: SurfaceMetrics.cardRingWidth)
+                    .padding(-SurfaceMetrics.cardRingRoom)
+                    .allowsHitTesting(false)
             }
         }
         .contentShape(Rectangle())

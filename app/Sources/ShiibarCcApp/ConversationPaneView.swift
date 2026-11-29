@@ -416,10 +416,13 @@ private struct PanelPrimaryButton: View {
             .frame(minWidth: scale.primaryButtonMinWidth - 2 * Self.horizontalPadding)
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.vertical, scale.primaryButtonVertical)
-            .foregroundStyle(button.isEnabled ? Color.white : Color.gray.opacity(0.75))
+            // labelColor fill with the pane's ground as the text, not the
+            // accent color: the list surfaces do not follow the user's accent
+            // (DESIGN.md §4.5 "list surface colors").
+            .foregroundStyle(button.isEnabled ? Color(nsColor: .textBackgroundColor) : Color.gray.opacity(0.75))
             .background(
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(button.isEnabled ? Color.accentColor : Color.gray.opacity(0.18))
+                    .fill(button.isEnabled ? Color(nsColor: .labelColor) : Color.gray.opacity(0.18))
             )
         }
         .buttonStyle(PressDimButtonStyle(hovering: hovering && button.isEnabled))

@@ -1,7 +1,7 @@
 // Tray icon rollup (the tray section of menubar-design.html, DESIGN.md §4.5):
 // one status glyph (and, while working, three dots) represents the whole
 // agent table, plus one corner dot: orange while any agent is waiting,
-// else the accent color while any agent is unreviewed (`StateDot`).
+// else blue while any agent is unreviewed (`StateDot`).
 
 import Foundation
 

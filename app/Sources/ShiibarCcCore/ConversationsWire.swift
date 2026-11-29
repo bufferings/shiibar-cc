@@ -1,18 +1,17 @@
-// Decoding for the `shiibar-cc conversations` CLI JSON (DESIGN.md §4.4/§4.6).
-// The app is a display client over the CLI: it shells out to `conversations
-// search|show|index --json` and decodes these shapes. The JSON is the
-// stable public contract (snake_case keys, epoch seconds, unknown fields
-// ignored — §4.2's forward-compat rule applied to conversations); the DB
-// schema behind it is private to the Rust conversations module.
+// Decoding for the daemon's conversation responses (DESIGN.md §4.2/§4.6):
+// `conversations_search`, `conversations_show` and the
+// `conversations_index` stream. The shapes are the same as the CLI's
+// `conversations ... --json` output (snake_case keys, epoch seconds,
+// unknown fields ignored — §4.2's forward-compat rule); the DB schema
+// behind them is private to the daemon's conversations module.
 
 import Foundation
 
-/// One row of `conversations search --json`
-/// (`{"session_id","cwd","title","updated_at","live","last_prompt"}`, §4.4).
+/// One row of a `conversations_search` response
+/// (`{"session_id","cwd","title","updated_at","live","last_prompt"}`, §4.2).
 /// `title` is nullable — the folder-label fallback is the display side's job
 /// (§4.6). `last_prompt` is the first line (80 chars) of the last human
-/// message, null when there is none; a missing key (older CLI) also decodes
-/// to nil.
+/// message, null when there is none; a missing key also decodes to nil.
 public struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
     public let sessionID: String
     public let cwd: String?
@@ -50,7 +49,7 @@ public struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// The `conversations search --json` envelope (`{"conversations":[...]}`).
+/// The `conversations_search` response (`{"ok":true,"conversations":[...]}`).
 public struct ConversationSearchResult: Codable, Equatable {
     public let conversations: [ConversationSummary]
 
@@ -58,17 +57,17 @@ public struct ConversationSearchResult: Codable, Equatable {
         self.conversations = conversations
     }
 
-    /// Decode one `search --json` line. Returns nil on malformed input
-    /// (the caller keeps the previous list — §4.6's "a transient failure
-    /// mid-typing must not wipe the list").
+    /// Decode one response line. Returns nil on an error response or
+    /// malformed input (the caller keeps the previous list — §4.6's "a
+    /// transient failure mid-typing must not wipe the list").
     public static func decode(_ jsonLine: String) -> ConversationSearchResult? {
-        guard let data = jsonLine.data(using: .utf8) else { return nil }
+        guard DaemonErrorResponse.message(jsonLine) == nil, let data = jsonLine.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(ConversationSearchResult.self, from: data)
     }
 }
 
-/// One message of `conversations show --json`
-/// (`{"seq","role"("user"|"assistant"),"text"}`, §4.4). `text` is the full
+/// One message of a `conversations_show` response
+/// (`{"seq","role"("user"|"assistant"),"text"}`, §4.2). `text` is the full
 /// message — truncation/folding is the display side's job (§4.6).
 public struct ConversationMessage: Codable, Equatable, Identifiable {
     public let seq: Int64
@@ -90,12 +89,12 @@ public struct ConversationMessage: Codable, Equatable, Identifiable {
     }
 }
 
-/// The `conversations show --json` payload
-/// (`{"session_id","cwd","title","updated_at","messages":[...]}`, §4.4).
+/// The conversation of a `conversations_show` response
+/// (`{"session_id","cwd","title","updated_at","messages":[...]}`, §4.2).
 /// `updated_at` equals the `updated_at` that `search` returns for the same
 /// conversation; the end marker's elapsed time comes from it (§4.6
-/// "conversation pane reload"). A missing key (older CLI) decodes to nil and
-/// the caller falls back to the search result's value.
+/// "conversation pane reload"). A missing key decodes to nil and the caller
+/// falls back to the search result's value.
 public struct ConversationDetail: Codable, Equatable {
     public let sessionID: String
     public let cwd: String?
@@ -128,7 +127,27 @@ public struct ConversationDetail: Codable, Equatable {
     }
 }
 
-/// One `conversations index --json` progress line (§4.4). `start` can appear
+/// A `conversations_show` response (§4.2):
+/// `{"ok":true,"conversation":{...}}`, `{"ok":true,"conversation":null}`
+/// (the session id is not in the index), or anything else (an error
+/// response, no answer, an unreadable line).
+public enum ConversationShowResponse: Equatable {
+    case conversation(ConversationDetail)
+    case notInIndex
+    case failed
+
+    public static func decode(_ jsonLine: String) -> ConversationShowResponse {
+        struct Body: Decodable {
+            let ok: Bool
+            let conversation: ConversationDetail?
+        }
+        guard let data = jsonLine.data(using: .utf8),
+              let body = try? JSONDecoder().decode(Body.self, from: data), body.ok else { return .failed }
+        return body.conversation.map(ConversationShowResponse.conversation) ?? .notInIndex
+    }
+}
+
+/// One line of the `conversations_index` stream (§4.2). `start` can appear
 /// more than once in a stream and counters are non-monotonic (a build owner
 /// hands off to another — §4.6's relay), so a consumer must always render
 /// the latest line rather than assume progress only grows.

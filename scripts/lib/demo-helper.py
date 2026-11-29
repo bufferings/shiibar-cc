@@ -9,10 +9,10 @@ Two subcommands:
       parses, and sets each file's mtime (the History listing's updated_at
       is the file mtime, conversations/mod.rs `sweep`).
 
-  placeholder --root R --name N --cli PATH --session S [--end none|stop|permission]
+  placeholder --root R --name N --hook PATH --session S [--end none|stop|permission]
       Starts a long-lived stand-in for one `claude` process and replays that
-      session's hook reports from it. The hook (`shiibar-cc report`) walks its
-      process ancestry and reports the pid of the first process with a
+      session's hook reports from it. The hook (`shiibar-cc-hook`) walks its
+      process ancestry and sends the pid of the first process with a
       controlling terminal (DESIGN.md §4.1), and the daemon ignores a report
       with a different session_id from a pid it already tracks (§3.6). So
       every demo session needs its own process that owns a terminal and
@@ -383,7 +383,7 @@ def run_placeholder(args):
     it = iter(args)
     for key in it:
         opts[key.lstrip("-")] = next(it)
-    root, name, cli, sid = opts["root"], opts["name"], opts["cli"], opts["session"]
+    root, name, hook, sid = opts["root"], opts["name"], opts["hook"], opts["session"]
     end = opts.get("end", "none")
     home = os.path.join(root, "home")
     run_dir = os.path.join(root, "run")
@@ -404,8 +404,8 @@ def run_placeholder(args):
         with open(log_path, "a") as log:
             for event, payload in reports:
                 # start_new_session drops the controlling terminal, so the
-                # report's ancestor walk stops at this process.
-                subprocess.run([cli, "report", event], input=json.dumps(payload).encode(),
+                # hook's ancestor walk stops at this process.
+                subprocess.run([hook, event], input=json.dumps(payload).encode(),
                                stdout=subprocess.DEVNULL, stderr=log, stdin=None,
                                start_new_session=True, check=False)
         with open(ready, "w") as f:
@@ -431,7 +431,7 @@ def main():
         run_placeholder(sys.argv[2:])
     else:
         sys.exit("usage: demo-helper.py transcripts <home> | placeholder --root R --name N "
-                 "--cli PATH --session S [--end none|stop|permission]")
+                 "--hook PATH --session S [--end none|stop|permission]")
 
 
 if __name__ == "__main__":

@@ -5,19 +5,14 @@ import XCTest
 /// Lowering the unreviewed flag through the shared model (DESIGN.md §4.5
 /// "operations that lower the unreviewed flag", "notification click",
 /// §8.66, §9): the mark-read timer is the injected scheduler (fired by the
-/// test, never by the clock), `seen` is the injected command runner, and
-/// every other subprocess is a spy that never runs.
+/// test, never by the clock), and `seen` and every other daemon request go
+/// to a stub requester that the test answers.
 @MainActor
 final class SelectionMarkReadModelTests: XCTestCase {
-    private struct Command {
-        let arguments: [String]
-        let completion: @MainActor (Int32) -> Void
-    }
-
+    @MainActor
     private final class Spy {
-        var commands: [Command] = []
-        var searches: [(arguments: [String], completion: @MainActor (CLIRunResult) -> Void)] = []
-        var openIndexCompletions: [@MainActor (Int32) -> Void] = []
+        let requester = StubDaemonRequester()
+        var commands: [StubDaemonRequester.Sent] { requester.commands }
         /// The mark-read timer's scheduled answers.
         var markReadTimers: [(seconds: Double, action: @MainActor () -> Void)] = []
         var focusListSurfaces: [MainSurface] = []
@@ -36,23 +31,11 @@ final class SelectionMarkReadModelTests: XCTestCase {
     private func makeModel() -> MainSurfaceModel {
         spy = Spy()
         let spy = self.spy
-        let launchers = ConversationsLaunchers(
-            search: { arguments, _, completion in
-                spy.searches.append((arguments: arguments, completion: completion))
-                return ConversationsProcess(process: Process())
-            },
-            show: { _, _, _ in ConversationsProcess(process: Process()) },
-            index: { arguments, _, _, completion in
-                if arguments.contains("--json") { spy.openIndexCompletions.append(completion) }
-                return ConversationsProcess(process: Process())
-            }
-        )
         let model = MainSurfaceModel(
             home: "/Users/example",
             defaults: defaults,
             textSize: TextSizeStore(defaults: defaults),
-            launchers: launchers,
-            runCommand: { arguments, completion in spy.commands.append(Command(arguments: arguments, completion: completion)) },
+            requester: spy.requester,
             schedule: { _, _ in },
             markReadSchedule: { seconds, action in spy.markReadTimers.append((seconds: seconds, action: action)) }
         )
@@ -80,12 +63,12 @@ final class SelectionMarkReadModelTests: XCTestCase {
     private func open(_ model: MainSurfaceModel, agents: [Agent]) {
         model.agentsUpdated(agents)
         model.surfaceDidShow(.popover)
-        spy.openIndexCompletions.last?(0)
-        spy.searches.last?.completion(CLIRunResult(exitCode: 0, stdout: resultJSON(["h1"]), stderr: ""))
+        spy.requester.openIndexes.last?.finish(succeeded: true)
+        spy.requester.searches.last?.reply(resultJSON(["h1"]))
     }
 
-    private var seenCommands: [[String]] {
-        spy.commands.map(\.arguments).filter { $0.first == "seen" }
+    private var seenCommands: [DaemonRequest] {
+        spy.commands.map(\.request).filter { if case .seen = $0 { return true } else { return false } }
     }
 
     private func key(_ model: MainSurfaceModel, _ key: ListKey, _ modifiers: ListKeyModifiers = [],
@@ -105,7 +88,7 @@ final class SelectionMarkReadModelTests: XCTestCase {
         XCTAssertTrue(seenCommands.isEmpty, "selecting does not mark read")
         XCTAssertEqual(spy.markReadTimers.map(\.seconds), [1], "§9: one second")
         spy.markReadTimers[0].action()
-        XCTAssertEqual(seenCommands, [["seen", undrivable]])
+        XCTAssertEqual(seenCommands, [.seen(target: undrivable)])
         spy.markReadTimers[0].action()
         XCTAssertEqual(seenCommands.count, 1, "a spent timer runs nothing again")
     }
@@ -120,7 +103,7 @@ final class SelectionMarkReadModelTests: XCTestCase {
         spy.markReadTimers[0].action()
         XCTAssertTrue(seenCommands.isEmpty, "the row ↓ passed over stays unreviewed")
         spy.markReadTimers[1].action()
-        XCTAssertEqual(seenCommands, [["seen", undrivable]])
+        XCTAssertEqual(seenCommands, [.seen(target: undrivable)])
 
         // Enter with list focus and no selection.
         let enter = makeModel()
@@ -129,7 +112,7 @@ final class SelectionMarkReadModelTests: XCTestCase {
         XCTAssertEqual(enter.list.selection?.key, .running(target: jumpable))
         XCTAssertEqual(spy.markReadTimers.count, 1)
         spy.markReadTimers[0].action()
-        XCTAssertEqual(seenCommands, [["seen", jumpable]])
+        XCTAssertEqual(seenCommands, [.seen(target: jumpable)])
 
         // Enter in the search field.
         let field = makeModel()
@@ -157,7 +140,7 @@ final class SelectionMarkReadModelTests: XCTestCase {
         model.rowClicked(.running(target: undrivable))
         model.surfaceKeyChanged(surface: .popover, isKey: false)
         spy.markReadTimers[0].action()
-        XCTAssertEqual(seenCommands, [["seen", undrivable]])
+        XCTAssertEqual(seenCommands, [.seen(target: undrivable)])
     }
 
     /// §4.5: keys and focus changes on the conversation pane (detail page)
@@ -190,7 +173,7 @@ final class SelectionMarkReadModelTests: XCTestCase {
         spy.markReadTimers[0].action()
         XCTAssertTrue(seenCommands.isEmpty, "the replaced timer runs nothing")
         spy.markReadTimers[1].action()
-        XCTAssertEqual(seenCommands, [["seen", undrivable]])
+        XCTAssertEqual(seenCommands, [.seen(target: undrivable)])
     }
 
     // MARK: - rekey
@@ -205,7 +188,7 @@ final class SelectionMarkReadModelTests: XCTestCase {
         XCTAssertEqual(model.list.selection?.key, .running(target: renamed), "the selection carries over")
         XCTAssertEqual(spy.markReadTimers.count, 1, "the carried selection starts nothing new")
         spy.markReadTimers[0].action()
-        XCTAssertEqual(seenCommands, [["seen", renamed]])
+        XCTAssertEqual(seenCommands, [.seen(target: renamed)])
     }
 
     /// §4.5: a `rekey` between the start and the end of `seen` sends it once
@@ -218,19 +201,19 @@ final class SelectionMarkReadModelTests: XCTestCase {
         model.markRead(target: undrivable)
         model.targetRekeyed(from: undrivable, to: renamed)
         model.agentsUpdated([agents()[0], agent(renamed, session: "sp", unreviewed: true, createdAt: 10)])
-        spy.commands[0].completion(0)
-        XCTAssertEqual(seenCommands, [["seen", undrivable], ["seen", renamed]])
-        spy.commands[1].completion(0)
+        spy.commands[0].reply(StubReply.ack)
+        XCTAssertEqual(seenCommands, [.seen(target: undrivable), .seen(target: renamed)])
+        spy.commands[1].reply(StubReply.ack)
         XCTAssertEqual(seenCommands.count, 2, "once only")
 
         // The rekey after the end.
         let after = makeModel()
         open(after, agents: agents())
         after.markRead(target: undrivable)
-        spy.commands[0].completion(0)
+        spy.commands[0].reply(StubReply.ack)
         after.targetRekeyed(from: undrivable, to: renamed)
         after.agentsUpdated([agents()[0], agent(renamed, session: "sp", unreviewed: true, createdAt: 10)])
-        XCTAssertEqual(seenCommands, [["seen", undrivable]])
+        XCTAssertEqual(seenCommands, [.seen(target: undrivable)])
 
         // The new entry is not unreviewed when the seen ends.
         let reviewed = makeModel()
@@ -238,8 +221,8 @@ final class SelectionMarkReadModelTests: XCTestCase {
         reviewed.markRead(target: undrivable)
         reviewed.targetRekeyed(from: undrivable, to: renamed)
         reviewed.agentsUpdated([agents()[0], agent(renamed, session: "sp", unreviewed: false, createdAt: 10)])
-        spy.commands[0].completion(0)
-        XCTAssertEqual(seenCommands, [["seen", undrivable]])
+        spy.commands[0].reply(StubReply.ack)
+        XCTAssertEqual(seenCommands, [.seen(target: undrivable)])
     }
 
     // MARK: - Notification click
@@ -260,7 +243,7 @@ final class SelectionMarkReadModelTests: XCTestCase {
         spy.markReadTimers[0].action()
         XCTAssertTrue(seenCommands.isEmpty)
         spy.markReadTimers[1].action()
-        XCTAssertEqual(seenCommands, [["seen", undrivable]])
+        XCTAssertEqual(seenCommands, [.seen(target: undrivable)])
     }
 
     func testNotificationClickForAGoneEntryOnlyOpens() {

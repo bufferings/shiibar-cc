@@ -132,12 +132,14 @@ final class ProcessTargetRowTests: XCTestCase {
     }
 
     /// An archived conversation that is running in an undrivable terminal
-    /// leaves the archived list (§4.6 "Archive": automatic unarchive).
-    func testProcessRowUnarchivesItsConversation() {
+    /// shows as its Running row, not in the Archive view (the daemon
+    /// unarchives it — §4.6 "Archive": automatic unarchive).
+    func testProcessRowTakesItsConversationOutOfTheArchiveView() {
         var state = UnifiedListState(home: home, now: 100, archived: ArchivedList(["s1", "s2"]))
         _ = state.handle(.historyDelivered([summary("s1"), summary("s2")], isFiltered: false))
         _ = state.handle(.agentsUpdated([agent("process:4242", session: "s1")]))
-        XCTAssertEqual(state.archived.sessionIDs, ["s2"])
+        XCTAssertEqual(state.archivedRows.map(\.sessionID), ["s2"])
+        XCTAssertEqual(state.runningRows.map(\.sessionID), ["s1"])
     }
 
     /// The `process:` row's session_id changes with a `status_changed` of

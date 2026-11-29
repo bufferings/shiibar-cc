@@ -332,7 +332,7 @@ final class ListSectionsTests: XCTestCase {
 
         // A fresh single press after the heading click toggles as usual.
         state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
-        XCTAssertEqual(state.handle(.starToggled(sessionID: "h1")), [.persistStars(["c", "a", "b", "h1"])])
+        XCTAssertEqual(state.handle(.starToggled(sessionID: "h1")), [.sendMark(.star(sessionID: "h1", position: .bottom))])
     }
 
     /// The suppression belongs to the press: a star toggle that arrives
@@ -343,7 +343,7 @@ final class ListSectionsTests: XCTestCase {
         clickHeading(&state, .running, clickCount: 1)
         state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2))
         XCTAssertEqual(state.handle(.starToggled(sessionID: "c")), [])
-        XCTAssertEqual(state.handle(.starToggled(sessionID: "h1")), [.persistStars(["c", "a", "b", "h1"])])
+        XCTAssertEqual(state.handle(.starToggled(sessionID: "h1")), [.sendMark(.star(sessionID: "h1", position: .bottom))])
     }
 
     func testAHeadingClickInANonKeySurfaceMakesItKeyAndToggles() {
@@ -571,7 +571,7 @@ final class ListSectionsTests: XCTestCase {
     }
 
     /// §4.5 "collapsing sections": the closed Running mark is orange when
-    /// a row is waiting (reviewed or not), else the accent color when a
+    /// a row is waiting (reviewed or not), else blue when a
     /// row is unreviewed, else absent — waiting wins when both are present.
     func testRunningMarkColor() {
         struct Case {

@@ -176,12 +176,23 @@ either.
           and the selected conversation rendered as Markdown on the right,
           with the Branch ⌘↩ and Resume ↩ buttons at the bottom">
 
-The same search is available from scripts, so you don't need the app to
-find a conversation:
+The same search is available from scripts. The search runs in the daemon,
+so Shiibar CC must be running:
 
 ```sh
 shiibar-cc conversations search "auth middleware"   # add --json for a stable
                                                     # machine-readable shape
+```
+
+Stars and Archive live in the daemon too, so scripts and AI agents can
+change them, and an open popover or window shows the change at once:
+
+```sh
+shiibar-cc conversations star <session-id>      # default --bottom; also --top or --before <session-id>
+shiibar-cc conversations unstar <session-id>
+shiibar-cc conversations archive <session-id>
+shiibar-cc conversations unarchive <session-id>
+shiibar-cc conversations starred                # or archived; add --json
 ```
 
 Conversations reads Claude Code's transcripts, an undocumented internal
@@ -194,9 +205,12 @@ Installing and running Shiibar CC asks for the following. Each one maps to a
 specific feature — nothing is requested speculatively.
 
 - **Automation (Apple Events) for iTerm2, Terminal.app and Ghostty**: needed to find
-  and select the right window/tab/session when you jump to an agent. Shiibar
-  CC drives whichever of the supported terminals a session runs in, and
-  only asks for a terminal's permission when it actually needs to control it.
+  and select the right window/tab/session when you jump to an agent, and to
+  open a window for Resume and Branch. The daemon (`shiibar-ccd`), which the
+  app starts, sends these Apple Events, and macOS asks for the permission in
+  the app's name. Shiibar CC drives whichever of the supported terminals a
+  session runs in, and only asks for a terminal's permission when it
+  actually needs to control it.
 - **Notifications**: needed to alert you when a session starts waiting on
   you, or finishes.
 - **Login Items**: the app registers itself to start at login automatically
@@ -212,8 +226,8 @@ specific feature — nothing is requested speculatively.
 - **Hooks, via a Claude Code plugin**: Shiibar CC needs Claude Code to report
   session events to it. This repository is itself a Claude Code plugin
   marketplace. The Homebrew cask installs the plugin automatically on first
-  install (below); either way it's two `claude plugin` commands and it
-  coexists with whatever hooks you already have.
+  install (below); otherwise `shiibar-cc setup` installs it with the
+  `claude plugin` commands. It coexists with whatever hooks you already have.
 - **A state directory** (`~/.local/state/shiibar-cc/`): holds the daemon's
   Unix socket, its persisted session state, its log file, and — for the
   Conversations feature — a local search index (`conversations-index.db`)
@@ -234,7 +248,7 @@ brew install --cask bufferings/tap/shiibar-cc
 ```
 
 This installs `Shiibar CC.app` to `/Applications` and symlinks
-`shiibar-cc` / `shiibar-ccd` into Homebrew's `bin`. **It also automatically
+`shiibar-cc` / `shiibar-ccd` / `shiibar-cc-hook` into Homebrew's `bin`. **It also automatically
 installs the hooks plugin** on first install (skipped if you disabled or
 removed the plugin, or if it can't find the `claude` CLI), and while the
 plugin stays enabled, every `brew upgrade` of this cask also updates the
@@ -242,9 +256,14 @@ hooks to match the app. If the automatic install doesn't run, install the
 plugin yourself:
 
 ```sh
-claude plugin marketplace add bufferings/shiibar-cc
-claude plugin install shiibar-cc@shiibar-cc
+shiibar-cc setup
 ```
+
+`shiibar-cc setup` runs `claude plugin marketplace add bufferings/shiibar-cc`
+and `claude plugin install shiibar-cc@shiibar-cc` when the plugin is not
+installed, updates it when it is enabled (installing it again from GitHub if
+it came from a local checkout), and leaves it alone (printing the command to
+enable it) when you disabled it. It doesn't need the app to be running.
 
 Then open Shiibar CC once (from Spotlight or `/Applications`) to grant the
 notification permission — this also registers it as a Login Item. It asks for
@@ -288,16 +307,20 @@ cd shiibar-cc
 ./scripts/dev-install.sh
 ```
 
-This builds the daemon and CLI, builds and bundles the menu bar app as
-`Shiibar CC.app` (installed to `~/Applications` by default), code-signs it
-locally, symlinks `shiibar-cc` / `shiibar-ccd` onto `~/.local/bin`, and
+This builds the daemon, the CLI and the hook executable, builds and bundles
+the menu bar app as `Shiibar CC(Dev).app` (installed to `~/Applications` by
+default; the name keeps it apart from a Homebrew install), code-signs it locally, symlinks `shiibar-cc` / `shiibar-ccd` /
+`shiibar-cc-hook` onto `~/.local/bin`, and
 launches the app once (which registers it as a Login Item and starts the
-daemon). It then prints the two commands to install the hooks plugin, and
-points you at `shiibar-cc doctor` to verify everything end to end:
+daemon). It also runs `shiibar-cc setup --marketplace <this checkout>` to
+install or update the hooks plugin from your checkout instead of GitHub (see
+the Homebrew section above for what `setup` does), so the hooks come from
+the checkout's `plugin/` directory, and points you at `shiibar-cc doctor` to verify
+everything end to end. If the plugin setup fails, the install continues; run
+it again yourself from the checkout:
 
 ```sh
-claude plugin marketplace add bufferings/shiibar-cc
-claude plugin install shiibar-cc@shiibar-cc
+shiibar-cc setup --marketplace .
 ```
 
 To remove it:
@@ -318,34 +341,44 @@ can revoke it.
 
 ```mermaid
 flowchart LR
-    hooks[Claude Code hooks] --> report["plugin/hooks/report.sh<br>(shiibar-cc report)"]
+    hooks[Claude Code hooks] --> report["plugin/hooks/report.sh<br>(shiibar-cc-hook)"]
     report -- "Unix socket, NDJSON" --> daemon[shiibar-ccd daemon]
-    daemon --> app[menu bar app]
-    daemon --> cli[shiibar-cc CLI]
-    app -- "focus" --> cli
-    cli -- "AppleScript" --> term[iTerm2 / Terminal.app / Ghostty tab]
+    app[menu bar app] <-- "requests, subscribe" --> daemon
+    cli[shiibar-cc CLI] <-- "requests" --> daemon
+    daemon -- "AppleScript" --> term[iTerm2 / Terminal.app / Ghostty tab]
 ```
 
-- Every Claude Code hook event runs `plugin/hooks/report.sh`, which shells
-  out to `shiibar-cc report` to forward it to the daemon (`shiibar-ccd`)
-  over a Unix domain socket.
+- Every Claude Code hook event runs `plugin/hooks/report.sh`, which runs
+  `shiibar-cc-hook`. It sends what only the session itself can see (the
+  hook's JSON, the `claude` process and its terminal, a few environment
+  variables) to the daemon (`shiibar-ccd`) over a Unix domain socket, and
+  the daemon decides which terminal (and tab) the session runs in.
 - The daemon holds all session state in memory (and persists it to
   `~/.local/state/shiibar-cc/state.json`) and pushes changes to every
   connected subscriber.
-- The `shiibar-cc` CLI is mostly internal glue: hooks call
-  `shiibar-cc report`, and the app shells out to it for jumping (`focus`),
-  resuming and branching (`resume`), self-repair (`reconcile`), the Setup
-  Check (`doctor`), and the Conversations index. The exceptions you may
-  want to run yourself are `doctor` (troubleshooting) and
-  `conversations search` (scripted search, above).
+- The daemon also does the work behind the app's actions: jumping
+  (`focus`), opening a window for Resume and Branch, the Conversations index
+  and search, stars and Archive, and the Setup Check (`doctor`). The app sends it requests over
+  the same socket; it never runs the CLI.
+- The `shiibar-cc` CLI is a client of the daemon for you and for scripts or
+  AI agents: it sends the same requests and prints the answers. Commands you
+  may want to run yourself are `doctor` (troubleshooting),
+  `conversations search` (scripted search, above) and `subscribe`, which
+  prints one line per event as it happens: a snapshot first, then each
+  change (scripts and AI agents add `--json` to get the daemon's JSON lines
+  instead of text). The CLI needs the daemon, so
+  open Shiibar CC first. The one exception is `setup` (installing or
+  updating the hooks plugin, above), which runs the `claude` CLI itself and
+  works without the daemon.
 - Jumping to a session ("focus") drives the session's terminal (iTerm2,
-  Terminal.app or Ghostty) with AppleScript. Those are the only terminals
+  Terminal.app or Ghostty) with AppleScript, run by the daemon. Those are the only terminals
   Shiibar CC knows how to control; sessions in other terminals are tracked
   by the process id of their `claude` process and can't be jumped to.
 - If a session's state ever drifts (a hook was missed, a session was killed),
-  the app self-repairs by reconciling against `claude agents` — on launch,
-  on daemon reconnect, roughly every minute in the background, and on
-  demand via Refresh (the button next to the search field, or ⌘R).
+  the daemon self-repairs by reconciling against `claude agents` — when it
+  starts (before it answers the app's first snapshot), roughly every minute,
+  and on demand via the app's Refresh (the button next to the search field,
+  or ⌘R).
 - All local state — the daemon's socket, its persisted session state, its
   log, and the Conversations search index (the full text of your
   conversations, kept only on your machine) — lives under

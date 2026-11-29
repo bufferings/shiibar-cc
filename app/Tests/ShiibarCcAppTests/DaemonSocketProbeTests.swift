@@ -86,7 +86,7 @@ final class DaemonSocketProbeTests: XCTestCase {
         let fd = try bindSocket(listen: true)
         defer { close(fd) }
         let served = serveOnce(fd, response: "{\"ok\":true,\"version\":\"0.9.0\",\"started_at\":1,\"last_report_at\":null}\n")
-        XCTAssertEqual(DaemonSocketProbe.fetchVersion(socketPath: socketPath, timeout: 2), "0.9.0")
+        XCTAssertEqual(DaemonSocketProbe.fetchVersion(socketPath: socketPath), "0.9.0")
         wait(for: [served], timeout: 5)
     }
 
@@ -94,7 +94,7 @@ final class DaemonSocketProbeTests: XCTestCase {
         let fd = try bindSocket(listen: true)
         defer { close(fd) }
         let served = serveOnce(fd, response: "{\"ok\":false,\"error\":\"invalid request\"}\n")
-        XCTAssertNil(DaemonSocketProbe.fetchVersion(socketPath: socketPath, timeout: 2))
+        XCTAssertNil(DaemonSocketProbe.fetchVersion(socketPath: socketPath))
         wait(for: [served], timeout: 5)
     }
 }

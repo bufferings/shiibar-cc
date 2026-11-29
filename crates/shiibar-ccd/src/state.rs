@@ -128,8 +128,7 @@ struct StateFile {
 /// Applies the one-time target format migration (§2): a `state.json` written
 /// before target prefixes existed holds bare iTerm2 UUIDs, so any target
 /// without a `:` gets `iterm2:` prepended on load. This is a storage-format
-/// migration only — the daemon never interprets what a prefix means (that's
-/// the client's terminal modules and `shiibar-cc report`, §2).
+/// migration only, not an interpretation of what a prefix means (§2).
 pub fn load(path: &Path) -> anyhow::Result<Vec<AgentEntry>> {
     match std::fs::read_to_string(path) {
         Ok(contents) => {

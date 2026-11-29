@@ -54,8 +54,8 @@ cargo test
 # daemon 単体をログを見ながら動かす(daemon まわりを触るときの手動運用)
 SHIIBAR_CC_LOG=debug cargo run -p shiibar-ccd -- --foreground
 
-# 別ターミナルからイベント観測
-cargo run -p shiibar-cc -- watch
+# 別ターミナルからイベント観測(1 イベント 1 行のテキスト。スクリプトと AI が読む場合は --json を付けて JSON の行にする)
+cargo run -p shiibar-cc -- subscribe
 
 # テスト・実験用に状態ディレクトリを分離(本物の ~/.local/state/shiibar-cc を汚さない)
 SHIIBAR_CC_STATE_DIR=$(mktemp -d) cargo run -p shiibar-ccd -- --foreground
@@ -133,14 +133,38 @@ SHIIBAR_CC_STATE_DIR=$(mktemp -d) cargo run -p shiibar-ccd -- --foreground
 
 ## hooks の検証
 
-- hooks は Claude Code プラグイン(`plugin/`)として配布する(DESIGN.md §4.1/§8.19)。
-  リポジトリ自体がマーケットプレイスを兼ねるので、ローカルのリポジトリ絶対パスを
-  `claude plugin marketplace add <path>` に渡せば push 前でも動作を試せる
-  (`claude plugin install shiibar-cc@shiibar-cc` で有効化する)。
-  `shiibar-cc` 本体は `cargo build` 後に `target/debug/` を PATH に入れて解決させる
+- hooks は Claude Code プラグイン(`plugin/`)として配布する(DESIGN.md §4.1/§8.19)。`plugin/hooks/report.sh` は
+  `shiibar-cc-hook <event>` を実行するだけで、`shiibar-cc-hook` は PATH で解決する(`scripts/dev-install.sh` が `~/.local/bin/shiibar-cc-hook` を張る。
+  インストールせずに試す場合は、`cargo build -p shiibar-cc-hook` の後に `target/debug/` を PATH の先頭に入れて Claude Code を起動する。
+  daemon も同じ作業ツリーのビルドにする — `scripts/dev-reload.sh` または `cargo run -p shiibar-ccd -- --foreground`。`hook` の要求を知らない daemon は、要求を受け付けない)
+- **作業ツリーの `plugin/` を読み込ませる(`plugin.json` の version を上げない)**: `scripts/dev-install.sh` は、リポジトリをマーケットプレイスの
+  取得先として `shiibar-cc setup --marketplace <リポジトリのパス>` を実行する(DESIGN.md §4.1・§4.4)。このプラグインは、キャッシュにコピーされず、
+  作業ツリーの `plugin/` から読まれるので、`plugin/` の変更は、次のセッションの開始(またはセッションの中での `/reload-plugins`)で反映される。
+  取得先を GitHub に戻す場合は、プラグインが有効な状態で、引数なしの `shiibar-cc setup` を実行する
+- **`dev-install.sh` を使わずに作業ツリーの `plugin/` を試す**: GitHub から入れたプラグイン(brew の版など)は、version が変わるまで
+  キャッシュのコピーが使われ続ける(DESIGN.md §4.1)ので、次のコマンドで Claude Code を起動する。
 
+  ```sh
+  claude --plugin-dir <リポジトリのパス>/plugin
+  ```
+
+  - 渡すのはプラグインのルート(`.claude-plugin/plugin.json` があるフォルダ)の `plugin/` で、リポジトリのルートではない
+  - このセッションだけ、作業ツリーのフォルダをそのまま読み込む(コピーしない)。`plugin.json` の `name` がインストール済みのプラグインと同じ
+    `shiibar-cc` なので、インストール済みのプラグインは、このセッションでは読み込まれない(その `report.sh` は実行されない)
+  - `report.sh` を編集した後は、セッションの中で `/reload-plugins` を実行する
+- **実行中の `report.sh` がどちらかを確かめる**:
+  - セッションの中で `/hooks` を実行し、`shiibar-cc` のプラグインの hook を選択する。表示されるコマンドの `report.sh` のパスが、
+    作業ツリー(`<リポジトリのパス>/plugin/hooks/report.sh`)か、キャッシュ(`~/.claude/plugins/cache/shiibar-cc/shiibar-cc/<version>/hooks/report.sh`)かで判別する
+  - hook が daemon に届いているかは、セッションで発話した後に `shiibar-cc doctor` の `last report received at` が新しい時刻になることで確かめる
+    (daemon は、何もしなかった `hook` の要求でも、この時刻を更新する — DESIGN.md §4.4)。更新されない場合は、実行中の `report.sh` が
+    `shiibar-cc-hook` を実行していない可能性があるので、`/hooks` でパスを確かめ、doctor の `shiibar-cc-hook is on PATH` の行(`hook_path`)と、daemon のバージョンを確かめる
+  - hook の実行の詳細は、`claude --debug-file <ファイル>` で起動して、そのファイルで確認できる
+- 上記の `--plugin-dir`、`/reload-plugins`、`/hooks`、キャッシュの場所、`--debug-file` は、公式の文書(code.claude.com の CLI reference、
+  plugins の「create」「loading」、hooks のページ)で、2026-11-29 に確認した
+- 偽装再生: `echo '<hook JSON>' | TERM_PROGRAM=iTerm.app ITERM_SESSION_ID=w0t0p0:<UUID> shiibar-cc-hook <event>`
+  (実 Claude Code なしで daemon の遷移を再現できる。ターミナルで実行すると、祖先 walk は `shiibar-cc-hook` 自身の pid と、そのターミナルの tty を取る。
+  環境変数は、shiibar-cc-hook が集める 4 つだけが daemon に届く — DESIGN.md §4.1)
 - 実ペイロードの採取: hooks を設定した実セッションで対象イベントを発生させ、受信した実 hook JSON を `fixtures/` に保存する
-- 偽装再生: `echo '<hook JSON>' | shiibar-cc report <event>`(実 Claude Code なしで daemon の遷移を再現できる)
 - 要検証リスト(DESIGN.md §7-3): 残る未観測は `elicitation_complete` の実発火と
   `auth_success` 通知(fixtures/README.md — hand-written のまま)
   (`elicitation_*` の意味と `PostToolUseFailure` は実ログで検証済み — 記録は §7-3)
@@ -149,7 +173,8 @@ SHIIBAR_CC_STATE_DIR=$(mktemp -d) cargo run -p shiibar-ccd -- --foreground
 
 - **M2(focus 初回実行時)**: 「オートメーション(対応ターミナルの制御)」の許可ダイアログが出るので許可する(iTerm2 / Terminal.app / Ghostty のそれぞれで、最初に操作するときに 1 回)。
   誤って拒否した場合: システム設定 → プライバシーとセキュリティ → オートメーション から付け直す。
-  ターミナルから実行する CLI と、メニューバーアプリからの実行では**許可が別々に**必要
+  osascript を実行するのは daemon である。許可は daemon を起動したアプリの名前で扱われる(DESIGN.md §7-14)。
+  `shiibar-ccd --foreground` をターミナルから起動した場合は、そのターミナルの許可を別に求められることがある
 - **M4(アプリ初回起動時)**: 通知の許可ダイアログ。ad-hoc 署名は再ビルドで権限がリセットされることがある
   (dev-install.sh で安定した署名 ID を使う。DESIGN.md §4.5)
 - 「通知が来ない」等の切り分けは `shiibar-cc doctor`(M2 で実装)
@@ -167,7 +192,8 @@ SHIIBAR_CC_STATE_DIR=$(mktemp -d) cargo run -p shiibar-ccd -- --foreground
 SHIIBAR_CC_LOG=debug shiibar-ccd --foreground      # 1 タブで起動しておく
 shiibar-cc doctor                            # 全項目 [ok]。初回 osascript でオートメーション許可を求められたら許可
 shiibar-cc list                              # このセッションが idle で見えるか
-shiibar-cc wait . --status idle && say done  # このタブで Claude のターンを回して完了を待つ
+shiibar-cc subscribe                         # 別タブで実行し、このタブで Claude のターンを回すと、状態の変化がテキストの行で出力されるか(Ctrl-C で終了)
+shiibar-cc subscribe --json                  # 同じく、状態の変化が JSON の行で出力されるか(Ctrl-C で終了)
 shiibar-cc focus <list で見えた target>      # 別タブから該当タブが前面に来るか
 shiibar-cc focused                           # 前面タブの target が出るか
 shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
@@ -183,7 +209,7 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
 ## ドッグフーディング運用
 
 - 日常のドッグフーディングはインストール済みの `.app` で行う(`scripts/dev-install.sh` で
-  `~/Applications/Shiibar CC.app` を配置。Login Item として登録され、daemon の起動・アタッチ・
+  `~/Applications/Shiibar CC(Dev).app` を配置。Login Item として登録され、daemon の起動・アタッチ・
   停止はアプリが管理する。DESIGN.md §4.5 / §8.8。launchd には入れない、§8.8)
 - コード変更の反映は `scripts/dev-reload.sh`(下記「リリース・インストール」参照)
 - daemon 単体をログを見ながら動かしたいとき(daemon とアプリの連携をいじるときなど)は
@@ -205,14 +231,14 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   log show --last 1h --predicate 'subsystem == "cc.shiibar.menubar" AND category == "webpane"'
   ```
 
-  category は `webpane`(会話ペインの配信異常)/ `conversations`(CLI 呼び出しの異常)ほか
+  category は `webpane`(会話ペインの配信異常)/ `daemon-request`(daemon への要求の失敗)ほか
   ソース内の `Logger(subsystem:category:)` を参照
 - **README のスクリーンショット**(`docs/assets/`)は、`scripts/dev-demo.sh` が用意する撮影用の環境で撮影する。
   撮影用の環境は、サンプルの会話だけを表示し、実際の会話、セッション、アプリの設定を使用しない(`python3` が必要)
   - `start`: 一時フォルダ(`/tmp/shiibar-cc-demo.XXXXXX`。場所は `~/Library/Caches/cc.shiibar.menubar.demo.current` に記録する)に、
     サンプルの会話 10 件を持つ撮影用の HOME(`.claude/projects`)、空の状態ディレクトリ、失敗を返すだけの `claude` を作成する。
-    `scripts/dev-install.sh` で配置したアプリ(`~/Applications/Shiibar CC.app`)を `~/Library/Caches/cc.shiibar.menubar.demo/Shiibar CC Demo.app` にコピーし、コピーの bundle identifier を
-    `cc.shiibar.menubar.demo` に変更して、署名し直す(表示名は `Shiibar CC` のままである)。`cc.shiibar.menubar.demo` の設定に、ログイン項目の自動登録を実行済みとする値と、
+    `scripts/dev-install.sh` で配置したアプリ(`~/Applications/Shiibar CC(Dev).app`)を `~/Library/Caches/cc.shiibar.menubar.demo/Shiibar CC Demo.app` にコピーし、コピーの bundle identifier を
+    `cc.shiibar.menubar.demo` に、表示名(`CFBundleName` と `CFBundleDisplayName`)をリリースと同じ `Shiibar CC` に変更して、署名し直す。`cc.shiibar.menubar.demo` の設定に、ログイン項目の自動登録を実行済みとする値と、
     サンプルの会話 2 件のスターを書き込む。インストール済みのアプリと daemon を停止し、コピーを LaunchServices に登録して、
     `open -n --env` で、`HOME`、`SHIIBAR_CC_STATE_DIR`、`PATH`(失敗を返す `claude` が先頭)を一時フォルダに設定して起動する
   - **コピーを使用する理由**: アプリの設定(スター、Archive、表示の設定)は、bundle identifier ごとの保存先にある。アプリは、
@@ -222,19 +248,19 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
     (通知の許可の確認も、通知も表示されない。2026-11-22 に、macOS 27.2 で確認)。初回の起動で、通知の許可の確認が表示される
   - `start` が途中で失敗した場合は、`cleanup` を実行する(インストール済みのアプリを停止した後の失敗でも、`cleanup` がアプリを起動し直す)
   - `stage`: Running に、working、idle(確認済み)、waiting(未確認。約 3 秒後に通知が表示される)の 3 行を登録する。
-    セッションごとに、端末を持つ別のプロセスから report する(同じ pid からの、`session_id` が異なる report は、
+    セッションごとに、端末を持つ別のプロセスから `shiibar-cc-hook` を実行する(同じ pid からの、`session_id` が異なる report は、
     入れ子のセッションとして無視されるため — DESIGN.md §3.6)。行の `session_id` は、サンプルの会話と一致する。何度でも実行できる
-  - **行は `cleanup` まで残る**: `claude` が失敗を返すので、reconcile はどの回も不完全になり、エントリを削除しない
+  - **行は `cleanup` まで残る**: `claude` が失敗を返すので、daemon の reconcile はどの回も gather の失敗になり、エントリを変更しない
     (アプリは、この場合に警告を表示しない。daemon は、`stage` から 24 時間が経過した行を削除する)。経過時間は増え続けるので、戻す場合は `stage` を実行し直す
   - `banner`: 完了するセッションを 1 つ加えて、完了の通知を表示する(本文は 1 文である)
-  - `cleanup`: 撮影用のアプリ、daemon、report に使用したプロセスを停止し、アプリのコピー(LaunchServices の登録を含む)、
+  - `cleanup`: 撮影用のアプリ、daemon、hook の報告に使用したプロセスを停止し、アプリのコピー(LaunchServices の登録を含む)、
     一時フォルダ、`cc.shiibar.menubar.demo` の設定とオートメーションの許可(`tccutil reset AppleEvents`)を削除して、インストール済みのアプリを起動する。撮影用の環境が無い状態で実行しても、問題は無い
     (一時フォルダが無い場合も、残っているコピーと設定を削除する)
   - `cleanup` の後に残るもの: 撮影用のアプリが通知の許可を求めた場合の、System Settings の通知の項目(`Shiibar CC` と表示される)
   - 撮影用のアプリのログの subsystem は `cc.shiibar.menubar.demo` である
   - `SHIIBAR_CC_DEMO_NO_APP=1` を指定すると、アプリのコピーの作成と、アプリの停止と起動を除く処理だけを実行する(データだけを確認する場合に使用する)。
-    daemon は `SHIIBAR_CC_STATE_DIR=<一時フォルダ>/state shiibar-ccd --foreground` で手動で起動し、reconcile を実行する場合は
-    `<一時フォルダ>/bin` を `PATH` の先頭に配置する(`start` が表示する)。report に使用する `shiibar-cc` は、`SHIIBAR_CC_DEMO_CLI` で指定できる
+    daemon は `PATH=<一時フォルダ>/bin:$PATH SHIIBAR_CC_STATE_DIR=<一時フォルダ>/state shiibar-ccd --foreground` で手動で起動する
+    (daemon は起動時と定期に reconcile を実行するので、失敗を返す `claude` を `PATH` の先頭に配置する。`start` が表示する)。hook の報告に使用する `shiibar-cc-hook` は `SHIIBAR_CC_DEMO_HOOK` で、`seen` と `remove` に使用する `shiibar-cc` は `SHIIBAR_CC_DEMO_CLI` で指定できる
   - **撮影の注意**: 選択中の行は、画面が key でない間は灰色で表示される(DESIGN.md §4.5「行の選択」)。撮影のツールの操作で
     key が移動する場合は、タイマー付きの撮影を使用し、カウントダウンの間に画面をクリックする。working の状態記号は形が変化する
   - 見た目を変更したリリースの後は、撮影し直す
@@ -282,18 +308,26 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
 
 ## リリース・インストール
 
-- `scripts/dev-install.sh`: リリースビルドして `~/Applications/Shiibar CC.app`
+- `scripts/dev-install.sh`: リリースビルドして `~/Applications/Shiibar CC(Dev).app`
   (`SHIIBAR_CC_APP_DIR` で上書き可)を組み立て、安定したローカル署名 ID で署名する
   (再ビルドで通知権限がリセットされないようにするため。DESIGN.md §4.5。ID が無ければ
-  `scripts/lib/make-local-signing-identity.sh` で作成する)。`~/.local/bin/`
-  (`SHIIBAR_CC_BIN_DIR` で上書き可)には bundle 内バイナリへのシンボリックリンクを配置する。
+  `scripts/lib/make-local-signing-identity.sh` で作成する)。
+  アプリの名前(`CFBundleName` と `CFBundleDisplayName`)も `Shiibar CC(Dev)` にする。brew の cask のアプリ(`/Applications/Shiibar CC.app`)と、
+  Finder、Dock、アプリの切り替え、オートメーションの許可のダイアログで区別するためである。名前は `scripts/lib/bundle.sh` の
+  `DEV_DISPLAY_NAME` と `DEV_APP_NAME` に置き、開発用のスクリプトはそれを使う。bundle identifier(`cc.shiibar.menubar`)と実行ファイルの名前は
+  リリースと同じなので、通知の許可、設定、Login Item はリリースと共通である。
+  ファイル名が `Shiibar CC.app` の開発用のインストール(`~/Applications/Shiibar CC.app`)が残っていれば、止めて削除する(`SHIIBAR_CC_APP_DIR` が
+  `/Applications` の場合は、その名前は cask のアプリなので、対象にしない)。`~/.local/bin/`
+  (`SHIIBAR_CC_BIN_DIR` で上書き可)には bundle 内バイナリ(`shiibar-cc` / `shiibar-ccd` / `shiibar-cc-hook`)へのシンボリックリンクを配置する。
   最後にアプリを 1 回起動する(Login Item として自己登録。§4.5)。hooks は Claude Code
   プラグインとして配布するため(§4.1/§8.19)、`~/.claude/settings.json` はこのスクリプトが
-  一切触らない。`enabledPlugins` に `shiibar-cc@shiibar-cc: true` が無ければ
-  `claude plugin marketplace add bufferings/shiibar-cc` → `claude plugin install shiibar-cc@shiibar-cc`
-  の 2 コマンドを案内するだけ
+  一切触らない。プラグインの導入と更新は、同梱した `shiibar-cc` の `setup --marketplace <リポジトリのパス>` を実行して行い、
+  プラグインはリポジトリの `plugin/` から読まれる(上記「hooks の検証」。`enabledPlugins` の値と登録済みの取得先による分岐は DESIGN.md §4.4)。
+  `setup` が失敗しても、インストールは続行し、警告と再実行のコマンドを表示する。手でプラグインを導入または更新する場合も、`shiibar-cc setup` を実行する
+  (引数なしでは、取得先が GitHub になる)
 - `scripts/dev-uninstall.sh`: 一段のみ(引数を取らない。DESIGN.md §8.20)。`.app`
-  (Login Item 登録ごと)・`~/.local/bin/` のシンボリックリンク・state dir
+  (Login Item 登録ごと。`Shiibar CC(Dev).app` と、ファイル名が `Shiibar CC.app` の開発用のインストールの両方。
+  `/Applications` の cask のアプリは削除しない)・`~/.local/bin/` のシンボリックリンク・state dir
   (`SHIIBAR_CC_STATE_DIR` の既定パス)・`defaults delete cc.shiibar.menubar`・
   ローカル署名 ID(`shiibar-cc-local-signing`、`scripts/lib/signing.sh`)の
   `security delete-certificate`・`tccutil reset AppleEvents cc.shiibar.menubar` を
@@ -301,7 +335,7 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   `claude plugin uninstall shiibar-cc` を案内するだけ。通知許可だけはプログラムから削除できない
   ため、システム設定 → 通知 からの手動削除を案内して終わる
 - `scripts/dev-reload.sh`: 日常のホットスワップ。デバッグビルド(cargo + swift)を作り、
-  インストール済みアプリを Quit し、daemon が確実に終了するのをスクリプト側で保証してから
+  インストール済みアプリ(`Shiibar CC(Dev).app`)を Quit し、daemon が確実に終了するのをスクリプト側で保証してから
   (Quit 経由の shutdown 送信は投げっぱなしでプロセス終了と競合して失われ得るため、
   socket への `{"cmd":"shutdown"}` → SIGTERM → SIGKILL の順に確認する)、bundle 内の
   バイナリを差し替え、dev-install.sh と同じ安定した署名 ID で再署名して(`scripts/lib/signing.sh`。
@@ -309,7 +343,7 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   署名 ID が安定しているので、通知権限はリロードをまたいで維持される(§4.5)。
   アプリ未インストールの環境ではビルドのみ行い、手動運用の手順
   (`shiibar-ccd --foreground` + `swift run`)を表示する
-- 動作確認は `shiibar-cc doctor`(daemon 疎通・hooks 設定・PATH・osascript 権限を順に表示)
+- 動作確認は `shiibar-cc doctor`(daemon 疎通・hooks 設定・PATH(`shiibar-cc-hook` と `shiibar-cc`)・osascript 権限を順に表示)
 
 ### 正式配布(brew cask)
 

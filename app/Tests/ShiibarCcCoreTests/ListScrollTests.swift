@@ -28,6 +28,24 @@ final class ListScrollTests: XCTestCase {
         }
     }
 
+    /// The selection ring reaches 3pt outside the card: the reveal shows the
+    /// ring too, so it is never cut at the visible edge (§4.5 "row selection").
+    func testRevealIncludesTheSelectionRing() {
+        let cases: [(name: String, row: ListRowExtent, expected: Double?)] = [
+            ("ring fully visible: no scroll", row(203, 697), nil),
+            ("card visible, ring cut at the top: the ring's top aligns", row(201, 300), 198),
+            ("card visible, ring cut at the bottom: the ring's bottom aligns", row(600, 699), 202),
+            ("below: the ring's bottom aligns", row(680, 749), 252),
+            ("above: the ring's top aligns", row(150, 219), 147),
+            ("taller than the viewport with the ring: the ring's top aligns", row(300, 798), 297),
+        ]
+        for c in cases {
+            XCTAssertEqual(ListReveal.revealTop(viewport: viewport, row: c.row, outset: 3), c.expected, c.name)
+        }
+        let top = ListViewport(top: 10, height: 500, contentHeight: 2_000)
+        XCTAssertEqual(ListReveal.revealTop(viewport: top, row: row(2, 60), outset: 3), 0, "never above the start")
+    }
+
     func testRevealClampsToTheContent() {
         let short = ListViewport(top: 100, height: 500, contentHeight: 650)
         XCTAssertEqual(ListReveal.revealTop(viewport: short, row: row(590, 659)), 150, "never past the end")

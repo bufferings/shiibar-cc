@@ -1,27 +1,41 @@
 #!/usr/bin/env bash
 # shiibar-cc install (M2 binaries+hooks, extended in M4 with .app bundling,
 # M6 hooks distribution moved to a Claude Code plugin):
-# build the menu bar app + shiibar-ccd/shiibar-cc in release mode, bundle
-# them into "Shiibar CC.app" (Contents/Helpers/), ad-hoc sign with a stable
-# local identity, symlink ~/.local/bin/shiibar-cc to the bundled binary,
+# build the menu bar app + shiibar-ccd/shiibar-cc/shiibar-cc-hook in release
+# mode, bundle them into "Shiibar CC(Dev).app" (Contents/Helpers/; the
+# development install's own name, $DEV_APP_NAME in scripts/lib/bundle.sh, so
+# it can be told from the Homebrew cask's "Shiibar CC.app"), sign with a
+# stable local identity, symlink ~/.local/bin/shiibar-cc, shiibar-ccd and
+# shiibar-cc-hook (the executable the hooks plugin runs) to the bundled
+# binaries,
 # register the app as a Login Item (by launching it once — the app
 # auto-registers via SMAppService on first launch only and never
-# re-registers after a user turns it off, DESIGN.md §4.5), and print
-# the two-command guidance for installing the hooks plugin.
+# re-registers after a user turns it off, DESIGN.md §4.5), and install or
+# update the hooks plugin by running the bundled
+# `shiibar-cc setup --marketplace "$ROOT"`.
 #
 # This script never touches ~/.claude/settings.json itself: hooks are
 # shipped as a Claude Code plugin (this repository doubles as the
 # marketplace, DESIGN.md §4.1/§8.19), so Claude Code — not this script —
-# merges the plugin's hooks into the user's settings when they run
-# `claude plugin install`. There is no JSON to hand-merge or print here anymore.
+# merges the plugin's hooks into the user's settings when `shiibar-cc setup`
+# runs `claude plugin install`. Passing this checkout as the marketplace
+# makes Claude Code read the plugin straight from its plugin/ directory, so
+# the installed hooks match the binaries built here, and edits under
+# plugin/ take effect from the next Claude Code session. The plugin logic
+# (which `claude` commands to run, depending on the plugin's
+# `enabledPlugins` entry and the registered marketplace source) lives in
+# that command (DESIGN.md §4.4), shared with the cask's postflight, which
+# runs it without `--marketplace` (the GitHub repository).
+#
+# A development install made before it had its own name
+# ($APP_DIR/"Shiibar CC.app") is stopped and removed. The cask's app in
+# /Applications is never touched.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN_DIR="${SHIIBAR_CC_BIN_DIR:-$HOME/.local/bin}"
 APP_DIR="${SHIIBAR_CC_APP_DIR:-$HOME/Applications}"
-APP_NAME="Shiibar CC.app"
-APP_PATH="$APP_DIR/$APP_NAME"
 # Fresh CFBundleVersion per install: icon/metadata caches (LaunchServices,
 # iconservices) key on bundle id + version, so a constant version can pin
 # stale state — e.g. the pre-icon registration — forever.
@@ -34,8 +48,12 @@ source "$ROOT/scripts/lib/bundle.sh"
 # shellcheck source=scripts/lib/app-lifecycle.sh
 source "$ROOT/scripts/lib/app-lifecycle.sh"
 
-echo "==> Building shiibar-ccd / shiibar-cc (release)..."
-(cd "$ROOT" && cargo build --release -p shiibar-ccd -p shiibar-cc)
+APP_PATH="$APP_DIR/$DEV_APP_NAME"
+# Empty when APP_DIR is /Applications (legacy_dev_app_path, bundle.sh).
+OLD_APP_PATH="$(legacy_dev_app_path "$APP_DIR")"
+
+echo "==> Building shiibar-ccd / shiibar-cc / shiibar-cc-hook (release)..."
+(cd "$ROOT" && cargo build --release -p shiibar-ccd -p shiibar-cc -p shiibar-cc-hook)
 
 echo "==> Building the menu bar app (release)..."
 (cd "$ROOT/app" && swift build -c release)
@@ -49,6 +67,11 @@ APP_BIN_DIR="$(cd "$ROOT/app" && swift build -c release --show-bin-path)"
 # this is a fast no-op.
 echo "==> Stopping the running app/daemon (if any)"
 stop_app_and_daemon "$APP_PATH"
+if [ -n "$OLD_APP_PATH" ] && [ -d "$OLD_APP_PATH" ]; then
+  echo "==> Removing the development install under the release's name ($OLD_APP_PATH)"
+  stop_app_and_daemon "$OLD_APP_PATH"
+  rm -rf "$OLD_APP_PATH"
+fi
 
 echo "==> Assembling $APP_PATH"
 # CFBundleShortVersionString: the workspace version with a -dev suffix, so a
@@ -62,8 +85,10 @@ assemble_app_bundle \
   "$APP_BIN_DIR/ShiibarCcApp" \
   "$ROOT/target/release/shiibar-ccd" \
   "$ROOT/target/release/shiibar-cc" \
+  "$ROOT/target/release/shiibar-cc-hook" \
   "$SHORT_VERSION" \
-  "$BUILD_STAMP"
+  "$BUILD_STAMP" \
+  "$DEV_DISPLAY_NAME"
 
 echo "==> Code signing (stable local identity, so rebuilds don't reset notification permission — DESIGN.md §4.5)"
 SIGN_ID="$(find_signing_identity || true)"
@@ -110,17 +135,19 @@ else
   exit 1
 fi
 
-echo "==> Pointing $BIN_DIR/shiibar-cc / shiibar-ccd at the bundled binaries"
+echo "==> Pointing $BIN_DIR/shiibar-cc / shiibar-ccd / shiibar-cc-hook at the bundled binaries"
 mkdir -p "$BIN_DIR"
-rm -f "$BIN_DIR/shiibar-cc" "$BIN_DIR/shiibar-ccd"
+rm -f "$BIN_DIR/shiibar-cc" "$BIN_DIR/shiibar-ccd" "$BIN_DIR/shiibar-cc-hook"
 ln -s "$APP_PATH/Contents/Helpers/shiibar-cc" "$BIN_DIR/shiibar-cc"
 ln -s "$APP_PATH/Contents/Helpers/shiibar-ccd" "$BIN_DIR/shiibar-ccd"
+ln -s "$APP_PATH/Contents/Helpers/shiibar-cc-hook" "$BIN_DIR/shiibar-cc-hook"
 
 echo
 echo "Installed:"
 echo "  $APP_PATH"
 echo "  $BIN_DIR/shiibar-cc -> $APP_PATH/Contents/Helpers/shiibar-cc"
 echo "  $BIN_DIR/shiibar-ccd -> $APP_PATH/Contents/Helpers/shiibar-ccd"
+echo "  $BIN_DIR/shiibar-cc-hook -> $APP_PATH/Contents/Helpers/shiibar-cc-hook"
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
@@ -132,30 +159,13 @@ case ":$PATH:" in
     ;;
 esac
 
-SETTINGS="$HOME/.claude/settings.json"
-PLUGIN_KEY="shiibar-cc@shiibar-cc"
-
-plugin_installed=0
-if [ -f "$SETTINGS" ]; then
-  if command -v jq >/dev/null 2>&1; then
-    if [ "$(jq -r --arg k "$PLUGIN_KEY" '.enabledPlugins[$k] // false' "$SETTINGS" 2>/dev/null)" = "true" ]; then
-      plugin_installed=1
-    fi
-  elif grep -q "\"$PLUGIN_KEY\"[[:space:]]*:[[:space:]]*true" "$SETTINGS" 2>/dev/null; then
-    plugin_installed=1
-  fi
-fi
-
 echo
 echo "==> hooks setup"
-if [ "$plugin_installed" -eq 1 ]; then
-  echo "$PLUGIN_KEY is already enabled in $SETTINGS — nothing to do."
-else
-  echo "Install the hooks plugin (this repository is its own marketplace,"
-  echo "DESIGN.md §4.1):"
-  echo
-  echo "  claude plugin marketplace add bufferings/shiibar-cc"
-  echo "  claude plugin install shiibar-cc@shiibar-cc"
+# A failed plugin install/update must not stop the rest of the install (the
+# app launch below still matters); report it and say how to retry.
+if ! "$APP_PATH/Contents/Helpers/shiibar-cc" setup --marketplace "$ROOT"; then
+  echo "warning: the hooks plugin setup failed (see the messages above)." >&2
+  echo "Re-run it with: $BIN_DIR/shiibar-cc setup --marketplace \"$ROOT\"" >&2
 fi
 
 echo

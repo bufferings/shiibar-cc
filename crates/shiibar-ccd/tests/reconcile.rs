@@ -1,30 +1,26 @@
 //! `reconcile` integration tests (§3.5, M1M2 respec acceptance criterion):
 //! add / update / prune / flag semantics, driven through a real in-process
-//! daemon over the `reconcile` protocol command, asserting on the
-//! `subscribe` output and a follow-up `list`.
+//! daemon over the `reconcile` protocol command (whose gather returns the
+//! live list each test sets), asserting on the `subscribe` output and a
+//! follow-up `list`.
 
 mod support;
 
-use shiibar_cc_proto::{
+use shiibar_cc_proto::{HookEnv, 
     AckResponse, HookEvent, ListResponse, ReconcileSession, RemovalReason, Request, Status, SubscribeEvent,
-    extract::{build_report, ControllingProcess, HookEnv},
-};
+    };
 use shiibar_ccd::clock::SystemClock;
 use std::sync::Arc;
-use support::{load_fixture, TestDaemon};
+use support::{hook_request, load_fixture, TestDaemon};
 
 const ITERM_SESSION_ID: &str = "w0t0p0:11111111-1111-1111-1111-111111111111";
 
-const ITERM_ENV: HookEnv<'static> = HookEnv {
-    term_program: Some("iTerm.app"),
-    term_program_version: None,
-    iterm_session_id: Some(ITERM_SESSION_ID),
-};
-
-/// The `claude` process the report's ancestor walk is assumed to have found.
-fn hook_process() -> ControllingProcess {
-    ControllingProcess { pid: 4242, tty: "/dev/ttys000".into() }
+fn iterm_env() -> HookEnv {
+    support::iterm_env(ITERM_SESSION_ID)
 }
+
+/// The `claude` process the hook's ancestor walk is assumed to have found.
+const HOOK_PROCESS: (u32, &str) = (4242, "/dev/ttys000");
 
 fn session(target: &str, status: Status, waiting_for: Option<&str>) -> ReconcileSession {
     ReconcileSession {
@@ -39,10 +35,7 @@ fn session(target: &str, status: Status, waiting_for: Option<&str>) -> Reconcile
 }
 
 async fn reconcile(daemon: &TestDaemon, complete: bool, sessions: Vec<ReconcileSession>) {
-    let _ack: AckResponse = daemon
-        .request(&Request::Reconcile { complete, sessions })
-        .await
-        .expect("reconcile ack");
+    daemon.reconcile(complete, sessions).await;
 }
 
 #[tokio::test]
@@ -147,10 +140,7 @@ async fn reconcile_prune_removes_only_on_complete_true() {
     // Register a session that a hook, not reconcile, put there (a ghost
     // candidate: still tracked by shiibar-ccd, but no longer live).
     let raw = load_fixture("session_start_startup.json");
-    let payload = build_report(HookEvent::SessionStart, &raw, &ITERM_ENV, Some(&hook_process()), 1)
-        .unwrap()
-        .unwrap();
-    daemon.report(payload).await;
+    daemon.hook(hook_request(HookEvent::SessionStart, raw, iterm_env(), Some(HOOK_PROCESS), 1)).await;
     assert!(matches!(sub.next_event().await, SubscribeEvent::StatusChanged { .. }));
 
     // An incomplete scan must never prune, even though the ghost is absent
@@ -264,7 +254,7 @@ async fn rekey_reaches_subscribers_with_to_and_the_old_target_then_behaves_as_un
 
     let mut late = daemon.subscribe().await;
     match late.next_event().await {
-        SubscribeEvent::Snapshot { agents } => assert_eq!(agents.len(), 1),
+        SubscribeEvent::Snapshot { agents, .. } => assert_eq!(agents.len(), 1),
         other => panic!("expected snapshot, got {other:?}"),
     }
 

@@ -7,36 +7,48 @@ import XCTest
 /// The shared model of the popover and the window (M44; DESIGN.md §4.5 /
 /// §4.6): the search pipeline (debounce, NFC, stale results, Refresh), index on
 /// open, the row verbs and their outcomes, keys, stars, the pin, and the
-/// message line. Every outward action is a spy — no real subprocess,
+/// message line. Every outward action is a spy — no real daemon,
 /// pasteboard, browser, state dir, or `UserDefaults.standard`. CJK fixture
 /// text is written as unicode escapes (repo language rule).
 @MainActor
 final class MainSurfaceModelTests: XCTestCase {
-    private struct Dispatched {
-        let arguments: [String]
-        let completion: @MainActor (CLIRunResult) -> Void
-        var process: ConversationsProcess? = nil
-    }
-
-    /// One `conversations index` run of the conversation pane (no
-    /// `--json`; §4.6 "conversation pane reload").
-    private struct PaneIndexRun {
-        let arguments: [String]
-        let onLine: @MainActor (String) -> Void
-        let completion: @MainActor (Int32) -> Void
-        let process: ConversationsProcess
-    }
-
+    @MainActor
     private final class Spy {
-        var searches: [Dispatched] = []
-        var shows: [Dispatched] = []
-        /// The index on open (`--json`).
-        var indexLines: [@MainActor (String) -> Void] = []
-        var indexCompletions: [@MainActor (Int32) -> Void] = []
-        var indexProcesses: [ConversationsProcess] = []
+        let requester = StubDaemonRequester()
+        var searches: [StubDaemonRequester.Sent] = []
+        var shows: [StubDaemonRequester.Sent] = []
+        /// The index on open.
+        var indexes: [StubDaemonRequester.Stream] = []
         /// The conversation pane's own index runs.
-        var paneIndexes: [PaneIndexRun] = []
-        var commands: [(arguments: [String], completion: @MainActor (Int32) -> Void)] = []
+        var paneIndexes: [StubDaemonRequester.Stream] = []
+        /// The row verbs and `seen`.
+        var commands: [StubDaemonRequester.Sent] = []
+        /// `marks` and the mark changes.
+        var marks: [StubDaemonRequester.Sent] = []
+
+        /// Sort every request the model makes into the lists above.
+        func attach() {
+            requester.onSend = { [unowned self] sent in
+                switch sent.request {
+                case .conversationsSearch: self.searches.append(sent)
+                case .conversationsShow: self.shows.append(sent)
+                case .focus, .openResumeWindow, .seen: self.commands.append(sent)
+                case .marks, .mark: self.marks.append(sent)
+                default: break
+                }
+            }
+            requester.onStream = { [unowned self] stream in
+                if stream.label == MainSurfaceModel.paneIndexLabel {
+                    self.paneIndexes.append(stream)
+                } else {
+                    self.indexes.append(stream)
+                }
+            }
+        }
+        /// Refresh's `reconcile` requests to the daemon.
+        var reconciles: [@MainActor (ReconcileRequestOutcome) -> Void] = []
+        /// Reconcile statuses handed to `onReconcileStatus`.
+        var reconcileStatuses: [ReconcileStatus] = []
         var closePopoverCount = 0
         var permissionDeniedCount = 0
         var keepOnTopChanges: [Bool] = []
@@ -59,43 +71,20 @@ final class MainSurfaceModelTests: XCTestCase {
     private func makeModel() -> MainSurfaceModel {
         spy = Spy()
         let spy = self.spy
-        let launchers = ConversationsLaunchers(
-            search: { arguments, _, completion in
-                spy.searches.append(Dispatched(arguments: arguments, completion: completion))
-                return ConversationsProcess(process: Process())
-            },
-            show: { arguments, _, completion in
-                let process = ConversationsProcess(process: Process())
-                spy.shows.append(Dispatched(arguments: arguments, completion: completion, process: process))
-                return process
-            },
-            index: { arguments, _, onLine, completion in
-                let process = ConversationsProcess(process: Process())
-                if arguments.contains("--json") {
-                    spy.indexLines.append(onLine)
-                    spy.indexCompletions.append(completion)
-                    spy.indexProcesses.append(process)
-                } else {
-                    spy.paneIndexes.append(PaneIndexRun(
-                        arguments: arguments, onLine: onLine, completion: completion, process: process))
-                }
-                return process
-            }
-        )
+        spy.attach()
         let model = MainSurfaceModel(
             home: "/Users/example",
             defaults: defaults,
             textSize: TextSizeStore(defaults: defaults),
-            launchers: launchers,
-            runCommand: { arguments, completion in
-                spy.commands.append((arguments: arguments, completion: completion))
-            },
+            requester: spy.requester,
             resumeTerminal: { "apple-terminal" },
             schedule: { seconds, action in spy.scheduled.append((seconds: seconds, action: action)) },
             markReadSchedule: { _, _ in }
         )
         model.onClosePopover = { spy.closePopoverCount += 1 }
         model.onPermissionDenied = { spy.permissionDeniedCount += 1 }
+        model.requestReconcile = { completion in spy.reconciles.append(completion) }
+        model.onReconcileStatus = { spy.reconcileStatuses.append($0) }
         model.onKeepOnTopChanged = { spy.keepOnTopChanges.append($0) }
         model.onSurfaceShown = { spy.surfaceShownCount += 1 }
         model.onFocusList = { spy.focusListSurfaces.append($0) }
@@ -111,9 +100,11 @@ final class MainSurfaceModelTests: XCTestCase {
         #"{"conversations":[\#(ids.map { summaryJSON($0) }.joined(separator: ","))]}"#
     }
 
-    private func ok(_ stdout: String) -> CLIRunResult {
-        CLIRunResult(exitCode: 0, stdout: stdout, stderr: "")
-    }
+    private func ok(_ line: String) -> DaemonReply { .reply(line) }
+    /// A `conversations_show` answer holding the conversation.
+    private func showOK(_ detailJSON: String) -> DaemonReply { .reply(StubReply.show(detailJSON)) }
+    /// No answer (no daemon).
+    private let failed = DaemonReply.failure(.connect("no daemon"))
 
     private func pump(until condition: () -> Bool, timeout: TimeInterval = 3) {
         let deadline = Date().addingTimeInterval(timeout)
@@ -129,8 +120,8 @@ final class MainSurfaceModelTests: XCTestCase {
     /// Show the popover with a warm index and deliver `ids` as History.
     private func openPopover(_ model: MainSurfaceModel, delivering ids: [String]) {
         model.surfaceDidShow(.popover)
-        XCTAssertEqual(spy.indexCompletions.count, 1, "showing runs the index once")
-        spy.indexCompletions.last?(0)
+        XCTAssertEqual(spy.indexes.count, 1, "showing runs the index once")
+        spy.indexes.last?.finish(succeeded: true)
         XCTAssertEqual(spy.searches.count, 1, "the index is followed by a search")
         spy.searches[0].completion(ok(resultJSON(ids)))
     }
@@ -150,7 +141,7 @@ final class MainSurfaceModelTests: XCTestCase {
         let model = makeModel()
         model.query = navNFD
         waitForSearches(1)
-        XCTAssertEqual(spy.searches.first?.arguments, ["conversations", "search", navNFC, "--json"])
+        XCTAssertEqual(spy.searches.first?.request, .conversationsSearch(query: navNFC))
     }
 
     func testRapidTransitionsDispatchOnlyTheFinalQuery() {
@@ -161,7 +152,7 @@ final class MainSurfaceModelTests: XCTestCase {
         waitForSearches(1)
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         XCTAssertEqual(spy.searches.count, 1, "keystrokes inside the debounce collapse to one search")
-        XCTAssertEqual(spy.searches[0].arguments, ["conversations", "search", navNFC, "--json"])
+        XCTAssertEqual(spy.searches[0].request, .conversationsSearch(query: navNFC))
         spy.searches[0].completion(ok(resultJSON(["hit"])))
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["hit"])
     }
@@ -170,7 +161,7 @@ final class MainSurfaceModelTests: XCTestCase {
         let model = makeModel()
         model.query = "a"
         waitForSearches(1)
-        XCTAssertEqual(spy.searches[0].arguments, ["conversations", "search", "--json"])
+        XCTAssertEqual(spy.searches[0].request, .conversationsSearch(query: ""))
     }
 
     func testStaleResultNeverOverwritesTheNewest() {
@@ -191,7 +182,7 @@ final class MainSurfaceModelTests: XCTestCase {
         model.query = "left navi"
         waitForSearches(2)
         spy.searches[1].completion(ok(resultJSON(["new"])))
-        spy.searches[0].completion(CLIRunResult(exitCode: 15, stdout: "", stderr: ""))
+        spy.searches[0].completion(failed)
         XCTAssertNil(model.messageError)
         XCTAssertNil(model.messageText)
     }
@@ -201,7 +192,7 @@ final class MainSurfaceModelTests: XCTestCase {
         openPopover(model, delivering: ["a", "b"])
         model.query = "zz"
         waitForSearches(2)
-        spy.searches[1].completion(CLIRunResult(exitCode: 1, stdout: "", stderr: ""))
+        spy.searches[1].completion(failed)
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a", "b"])
         XCTAssertEqual(model.messageText, "Search failed")
         // §4.6: the error clears on the next successful fetch.
@@ -235,7 +226,7 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertTrue(model.list.runningRows.contains { $0.id == clicked })
 
         waitForSearches(4)
-        XCTAssertEqual(spy.searches[3].arguments, ["conversations", "search", "--json"])
+        XCTAssertEqual(spy.searches[3].request, .conversationsSearch(query: ""))
         spy.searches[3].completion(ok(resultJSON(["h1", "h2"])))
         XCTAssertEqual(model.list.selection?.key, clicked)
         XCTAssertTrue(model.list.runningRows.contains { $0.id == clicked })
@@ -244,10 +235,31 @@ final class MainSurfaceModelTests: XCTestCase {
 
     // MARK: - Refresh: the header row's Refresh button and ⌘R (§4.6 / §9)
 
-    /// The `shiibar-cc` runs Refresh started (the row verbs go through the
-    /// same runner).
-    private var reconciles: [(arguments: [String], completion: @MainActor (Int32) -> Void)] {
-        spy.commands.filter { $0.arguments == ["reconcile"] }
+    /// Refresh's `reconcile` requests, answered with a complete round or a
+    /// failed gather.
+    private struct ReconcileRequest {
+        let complete: @MainActor (ReconcileRequestOutcome) -> Void
+
+        @MainActor func answerCompleteRound() {
+            complete(.answered(MainSurfaceModelTests.status()))
+        }
+
+        @MainActor func answerFailedGather() {
+            complete(.answered(MainSurfaceModelTests.status(
+                complete: false, error: "claude agents could not be run: not found")))
+        }
+    }
+
+    private static func status(complete: Bool = true, permissionDenied: [String] = [], error: String? = nil) -> ReconcileStatus {
+        ReconcileStatus(complete: complete, permissionDenied: permissionDenied, error: error, finishedAt: 1)
+    }
+
+    private func status(complete: Bool = true, permissionDenied: [String] = [], error: String? = nil) -> ReconcileStatus {
+        Self.status(complete: complete, permissionDenied: permissionDenied, error: error)
+    }
+
+    private var reconciles: [ReconcileRequest] {
+        spy.reconciles.map { ReconcileRequest(complete: $0) }
     }
 
     func testRefreshShowsRefreshingAtTheStartAndStartsTheSearchAndTheReconcile() {
@@ -255,9 +267,10 @@ final class MainSurfaceModelTests: XCTestCase {
         model.refresh()
         XCTAssertTrue(model.isRefreshing)
         XCTAssertEqual(model.messageText, "Refreshing\u{2026}")
-        XCTAssertEqual(spy.searches.map(\.arguments), [["conversations", "search", "--json"]],
+        XCTAssertEqual(spy.searches.map(\.request), [.conversationsSearch(query: "")],
                        "the search runs at once, without the debounce")
-        XCTAssertEqual(spy.commands.map(\.arguments), [["reconcile"]])
+        XCTAssertEqual(reconciles.count, 1, "one reconcile request to the daemon")
+        XCTAssertTrue(spy.commands.isEmpty, "no shiibar-cc run")
     }
 
     /// No minimum display time: the result replaces `Refreshing…` as soon
@@ -269,7 +282,7 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["r1"], "the result applies at once")
         XCTAssertTrue(model.isRefreshing, "the reconcile has not finished")
         XCTAssertEqual(model.messageText, "Refreshing\u{2026}")
-        reconciles[0].completion(0)
+        reconciles[0].answerCompleteRound()
         XCTAssertFalse(model.isRefreshing, "both finished")
         XCTAssertEqual(model.messageText, "\u{2713} Refresh done")
     }
@@ -277,7 +290,7 @@ final class MainSurfaceModelTests: XCTestCase {
     func testRefreshWithOnlyTheReconcileFinishedStaysInFlight() {
         let model = makeModel()
         model.refresh()
-        reconciles[0].completion(0)
+        reconciles[0].answerCompleteRound()
         XCTAssertTrue(model.isRefreshing, "the search has not finished")
         XCTAssertEqual(model.messageText, "Refreshing\u{2026}")
         spy.searches[0].completion(ok(resultJSON(["r1"])))
@@ -293,12 +306,12 @@ final class MainSurfaceModelTests: XCTestCase {
         model.refresh()
         XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: "r"), [.command]), .consumed)
         XCTAssertEqual(spy.searches.count, 1, "a Refresh during the run starts no search")
-        XCTAssertEqual(spy.commands.count, 1, "a Refresh during the run starts no reconcile")
+        XCTAssertEqual(reconciles.count, 1, "a Refresh during the run starts no reconcile")
         spy.searches[0].completion(ok(resultJSON(["r1"])))
-        reconciles[0].completion(0)
+        reconciles[0].answerCompleteRound()
         XCTAssertFalse(model.isRefreshing)
         model.refresh()
-        XCTAssertEqual(spy.commands.count, 2, "after the run, a Refresh starts again")
+        XCTAssertEqual(reconciles.count, 2, "after the run, a Refresh starts again")
     }
 
     /// §9: the finished transient clears after 2 seconds, timed by the
@@ -308,7 +321,7 @@ final class MainSurfaceModelTests: XCTestCase {
         let model = makeModel()
         model.refresh()
         spy.searches[0].completion(ok(resultJSON(["r1"])))
-        reconciles[0].completion(0)
+        reconciles[0].answerCompleteRound()
         XCTAssertEqual(model.messageText, "\u{2713} Refresh done")
         XCTAssertEqual(spy.scheduled.map(\.seconds), [2])
         spy.scheduled[0].action()
@@ -316,7 +329,7 @@ final class MainSurfaceModelTests: XCTestCase {
 
         model.refresh()
         spy.searches[1].completion(ok(resultJSON(["r1"])))
-        reconciles[1].completion(1)
+        reconciles[1].answerFailedGather()
         XCTAssertEqual(model.messageText, "Refresh failed")
         model.refresh()
         XCTAssertEqual(model.messageText, "Refreshing\u{2026}")
@@ -331,48 +344,58 @@ final class MainSurfaceModelTests: XCTestCase {
         openPopover(model, delivering: ["a"])
         model.query = "zz"
         waitForSearches(2)
-        spy.searches[1].completion(CLIRunResult(exitCode: 1, stdout: "", stderr: ""))
+        spy.searches[1].completion(failed)
         XCTAssertEqual(model.messageText, "Search failed")
         model.refresh()
         XCTAssertEqual(model.messageText, "Refreshing\u{2026}", "over the error")
         model.surfaceDidHide(.popover)
         model.surfaceDidShow(.popover)
-        spy.indexLines[1](#"{"event":"start","total":4200,"full_build":true}"#)
-        spy.indexLines[1](#"{"event":"progress","done":340,"total":4200}"#)
+        spy.indexes[1].onLine(#"{"event":"start","total":4200,"full_build":true}"#)
+        spy.indexes[1].onLine(#"{"event":"progress","done":340,"total":4200}"#)
         XCTAssertEqual(model.messageText, "Refreshing\u{2026}", "over the index progress")
-        reconciles[0].completion(0)
+        reconciles[0].answerCompleteRound()
         spy.searches[2].completion(ok(resultJSON(["a"])))
         XCTAssertFalse(model.isRefreshing)
         XCTAssertEqual(model.messageText, "Indexing 340 of 4,200\u{2026}", "the result does not beat the progress")
     }
 
     /// §4.6 table, as the model applies it: the transient, the TCC warning
-    /// row, and `Search failed` from the search pipeline.
+    /// row (through the reconcile status handed on — §4.5), and `Search
+    /// failed` from the search pipeline.
     func testRefreshOutcomes() {
         struct Case {
             let name: String
-            let searchExit: Int32
-            let reconcileExit: Int32
+            let searchSucceeds: Bool
+            let reconcile: ReconcileRequestOutcome
             let message: String?
-            let permissionDenied: Int
         }
         let cases = [
-            Case(name: "both succeed", searchExit: 0, reconcileExit: 0, message: "\u{2713} Refresh done", permissionDenied: 0),
-            Case(name: "reconcile TCC", searchExit: 0, reconcileExit: 3, message: nil, permissionDenied: 1),
-            Case(name: "reconcile fails", searchExit: 0, reconcileExit: 1, message: "Refresh failed", permissionDenied: 0),
-            Case(name: "search fails", searchExit: 1, reconcileExit: 0, message: "Search failed", permissionDenied: 0),
-            Case(name: "search fails, reconcile TCC", searchExit: 1, reconcileExit: 3, message: "Search failed",
-                 permissionDenied: 1),
-            Case(name: "search fails, reconcile fails", searchExit: 1, reconcileExit: 1, message: "Search failed",
-                 permissionDenied: 0),
+            Case(name: "both succeed", searchSucceeds: true, reconcile: .answered(status()), message: "\u{2713} Refresh done"),
+            Case(name: "incomplete round", searchSucceeds: true, reconcile: .answered(status(complete: false)),
+                 message: "\u{2713} Refresh done"),
+            Case(name: "reconcile TCC", searchSucceeds: true,
+                 reconcile: .answered(status(complete: false, permissionDenied: ["iterm2"])), message: nil),
+            Case(name: "gather fails", searchSucceeds: true,
+                 reconcile: .answered(status(complete: false, error: "claude agents could not be run: not found")),
+                 message: "Refresh failed"),
+            Case(name: "no answer", searchSucceeds: true, reconcile: .failed, message: "Refresh failed"),
+            Case(name: "search fails", searchSucceeds: false, reconcile: .answered(status()), message: "Search failed"),
+            Case(name: "search fails, reconcile TCC", searchSucceeds: false,
+                 reconcile: .answered(status(complete: false, permissionDenied: ["iterm2"])), message: "Search failed"),
+            Case(name: "search fails, no answer", searchSucceeds: false, reconcile: .failed, message: "Search failed"),
         ]
         for c in cases {
             let model = makeModel()
             model.refresh()
-            let result = c.searchExit == 0 ? ok(resultJSON(["r1"])) : CLIRunResult(exitCode: c.searchExit, stdout: "", stderr: "")
+            let result = c.searchSucceeds ? ok(resultJSON(["r1"])) : failed
             spy.searches[0].completion(result)
-            reconciles[0].completion(c.reconcileExit)
-            XCTAssertEqual(spy.permissionDeniedCount, c.permissionDenied, c.name)
+            spy.reconciles[0](c.reconcile)
+            if case .answered(let status) = c.reconcile {
+                XCTAssertEqual(spy.reconcileStatuses, [status], "\(c.name): the status reaches the warning row")
+            } else {
+                XCTAssertTrue(spy.reconcileStatuses.isEmpty, c.name)
+            }
+            XCTAssertEqual(spy.permissionDeniedCount, 0, "\(c.name): not the row verbs' lasting warning")
             XCTAssertFalse(model.isRefreshing, c.name)
             XCTAssertEqual(model.messageText, c.message, c.name)
         }
@@ -401,7 +424,7 @@ final class MainSurfaceModelTests: XCTestCase {
             } else {
                 model.windowWidthChanged(900)
                 model.windowDidBecomeKey()
-                spy.indexCompletions.last?(0)
+                spy.indexes.last?.finish(succeeded: true)
                 spy.searches.last?.completion(ok(resultJSON(["a"])))
             }
             if c.detailPage { openDetailPage(model, .conversation(sessionID: "a")) }
@@ -476,7 +499,7 @@ final class MainSurfaceModelTests: XCTestCase {
         // What each request does in the window (list page, rows shown).
         let model = makeModel()
         model.surfaceDidShow(.window)
-        spy.indexCompletions.last?(0)
+        spy.indexes.last?.finish(succeeded: true)
         spy.searches.last?.completion(ok(resultJSON(["a", "b"])))
         let search = model.searchFocusRequests[.window] ?? 0
         model.requestInitialFocus()
@@ -513,8 +536,8 @@ final class MainSurfaceModelTests: XCTestCase {
         openPopover(model, delivering: ["a"])
         model.surfaceDidHide(.popover)
         model.surfaceDidShow(.popover)
-        spy.indexLines[1](#"{"event":"start","total":4200,"full_build":true}"#)
-        spy.indexLines[1](#"{"event":"progress","done":340,"total":4200}"#)
+        spy.indexes[1].onLine(#"{"event":"start","total":4200,"full_build":true}"#)
+        spy.indexes[1].onLine(#"{"event":"progress","done":340,"total":4200}"#)
         XCTAssertTrue(model.list.isFullBuild)
         XCTAssertEqual(model.messageText, "Indexing 340 of 4,200\u{2026}")
         XCTAssertEqual(model.list.recentRows, [])
@@ -522,11 +545,11 @@ final class MainSurfaceModelTests: XCTestCase {
         model.query = "ab"
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         XCTAssertEqual(spy.searches.count, 1, "keystrokes issue no search during a full build")
-        spy.indexCompletions[1](0)
+        spy.indexes[1].finish(succeeded: true)
         XCTAssertFalse(model.list.isFullBuild)
         XCTAssertNil(model.messageText)
         XCTAssertEqual(spy.searches.count, 2)
-        XCTAssertEqual(spy.searches[1].arguments, ["conversations", "search", "ab", "--json"])
+        XCTAssertEqual(spy.searches[1].request, .conversationsSearch(query: "ab"))
     }
 
     /// §4.6: an index run that is not a full build (any total) keeps the
@@ -543,15 +566,15 @@ final class MainSurfaceModelTests: XCTestCase {
             let showsBefore = spy.shows.count
             model.surfaceDidHide(.popover)
             model.surfaceDidShow(.popover)
-            spy.indexLines[1](line)
-            spy.indexLines[1](#"{"event":"progress","done":1,"total":3}"#)
+            spy.indexes[1].onLine(line)
+            spy.indexes[1].onLine(#"{"event":"progress","done":1,"total":3}"#)
             XCTAssertFalse(model.list.isFullBuild, line)
             XCTAssertEqual(model.messageText, "Indexing 1 of 3\u{2026}", "progress still shows")
             XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a", "b"], "History stays: \(line)")
             XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"), line)
             XCTAssertEqual(model.list.page, .detail, line)
             XCTAssertEqual(spy.shows.count, showsBefore, "the page is not reloaded")
-            spy.indexCompletions[1](0)
+            spy.indexes[1].finish(succeeded: true)
             XCTAssertNil(model.messageText)
             XCTAssertEqual(spy.searches.count, 2, "the index is followed by a search")
             spy.searches[1].completion(ok(resultJSON(["a", "b"])))
@@ -565,14 +588,14 @@ final class MainSurfaceModelTests: XCTestCase {
         openPopover(model, delivering: ["a"])
         model.surfaceDidHide(.popover)
         model.surfaceDidShow(.popover)
-        spy.indexLines[1](#"{"event":"start","total":5,"full_build":false}"#)
+        spy.indexes[1].onLine(#"{"event":"start","total":5,"full_build":false}"#)
         model.query = "ab"
         waitForSearches(2)
         XCTAssertEqual(spy.searches.count, 2, "typing during an incremental run is not dropped")
-        XCTAssertEqual(spy.searches[1].arguments, ["conversations", "search", "ab", "--json"])
+        XCTAssertEqual(spy.searches[1].request, .conversationsSearch(query: "ab"))
         // The index finishing re-runs the search with the same query.
-        spy.indexCompletions[1](0)
-        XCTAssertEqual(spy.searches.last?.arguments, ["conversations", "search", "ab", "--json"])
+        spy.indexes[1].finish(succeeded: true)
+        XCTAssertEqual(spy.searches.last?.request, .conversationsSearch(query: "ab"))
         spy.searches.last?.completion(ok(resultJSON(["ab-hit"])))
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["ab-hit"])
     }
@@ -583,9 +606,9 @@ final class MainSurfaceModelTests: XCTestCase {
         // latest line").
         let model = makeModel()
         model.surfaceDidShow(.popover)
-        spy.indexLines[0](#"{"event":"start","total":10,"full_build":true}"#)
+        spy.indexes[0].onLine(#"{"event":"start","total":10,"full_build":true}"#)
         XCTAssertTrue(model.list.isFullBuild)
-        spy.indexLines[0](#"{"event":"start","total":0,"full_build":false}"#)
+        spy.indexes[0].onLine(#"{"event":"start","total":0,"full_build":false}"#)
         XCTAssertFalse(model.list.isFullBuild)
     }
 
@@ -594,7 +617,7 @@ final class MainSurfaceModelTests: XCTestCase {
         openPopover(model, delivering: ["a"])
         model.surfaceDidHide(.popover)
         model.surfaceDidShow(.popover)
-        spy.indexCompletions[1](1)
+        spy.indexes[1].finish(succeeded: false)
         XCTAssertEqual(model.messageText, "Indexing failed")
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a"])
         XCTAssertEqual(spy.searches.count, 1)
@@ -606,9 +629,9 @@ final class MainSurfaceModelTests: XCTestCase {
         model.windowDidBecomeKey()
         XCTAssertEqual(model.visibleSurface, .window)
         XCTAssertEqual(model.list.columns, .two)
-        XCTAssertEqual(spy.indexCompletions.count, 1)
+        XCTAssertEqual(spy.indexes.count, 1)
         model.windowDidBecomeKey()
-        XCTAssertEqual(spy.indexCompletions.count, 2, "becoming key again re-runs index -> search")
+        XCTAssertEqual(spy.indexes.count, 2, "becoming key again re-runs index -> search")
         model.windowColumnsChanged(.one)
         XCTAssertEqual(model.list.columns, .one)
     }
@@ -620,8 +643,8 @@ final class MainSurfaceModelTests: XCTestCase {
         openPopover(model, delivering: ["a", "b"])
         openDetailPage(model, .conversation(sessionID: "b"))
         XCTAssertEqual(model.list.page, .detail)
-        XCTAssertEqual(spy.shows.map(\.arguments), [["conversations", "show", "b", "--json"]])
-        spy.shows[0].completion(CLIRunResult(exitCode: 2, stdout: "", stderr: ""))
+        XCTAssertEqual(spy.shows.map(\.request), [.conversationsShow(sessionID: "b")])
+        spy.shows[0].reply(StubReply.notInIndex)
         XCTAssertEqual(model.paneLoadError, MainSurfaceModel.unavailableText)
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a", "b"], "the list stays")
     }
@@ -636,7 +659,7 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(spy.scheduled.map(\.seconds), [2], "and schedules a second one 2 s later (§9)")
         spy.scheduled[0].action()
         XCTAssertEqual(spy.searches.count, 2, "the second refetch")
-        XCTAssertEqual(spy.searches[1].arguments, ["conversations", "search", "--json"])
+        XCTAssertEqual(spy.searches[1].request, .conversationsSearch(query: ""))
     }
 
     func testSecondRefetchShowsTheEndedConversationAsPast() {
@@ -686,8 +709,8 @@ final class MainSurfaceModelTests: XCTestCase {
             spy.searches[1].completion(ok(resultJSON(["a"])))
         }
         openDetailPage(model, .conversation(sessionID: "a"))
-        XCTAssertEqual(spy.shows.last?.arguments, ["conversations", "show", "a", "--json"])
-        spy.shows.last?.completion(ok(showJSON("a", texts: texts)))
+        XCTAssertEqual(spy.shows.last?.request, .conversationsShow(sessionID: "a"))
+        spy.shows.last?.completion(showOK(showJSON("a", texts: texts)))
     }
 
     func testHitsAreComputedAfterShowStartingAtTheLatest() {
@@ -765,7 +788,7 @@ final class MainSurfaceModelTests: XCTestCase {
         model.viewClicked()
         XCTAssertEqual(model.list.page, .detail)
         XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"))
-        XCTAssertEqual(spy.shows.map(\.arguments), [["conversations", "show", "a", "--json"]])
+        XCTAssertEqual(spy.shows.map(\.request), [.conversationsShow(sessionID: "a")])
         XCTAssertEqual(model.paneFocusRequests[.popover], paneFocus + 1)
         XCTAssertTrue(spy.commands.isEmpty, "View runs no command")
         guard case .conversation(let pane) = model.list.paneContent else { return XCTFail("expected the detail page") }
@@ -779,15 +802,15 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(viaKey.list, model.list, "→ leaves the same state as View")
     }
 
-    func testResumeRunsTheCliAndClosesThePopoverOnSuccess() {
+    func testResumeSendsTheRequestAndClosesThePopoverOnSuccess() {
         let model = makeModel()
         openPopover(model, delivering: ["a"])
         guard let buttons = panelButtons(model, selecting: .conversation(sessionID: "a")) else { return }
         model.buttonClicked(buttons.primary)
-        XCTAssertEqual(spy.commands.map(\.arguments),
-                       [["resume", "--cwd", "/Users/example/demo", "--terminal", "apple-terminal", "a"]])
+        XCTAssertEqual(spy.commands.map(\.request),
+                       [.openResumeWindow(cwd: "/Users/example/demo", sessionID: "a", terminal: "apple-terminal", fork: false)])
         XCTAssertEqual(model.list.page, .list, "a button never changes the page")
-        spy.commands[0].completion(0)
+        spy.commands[0].reply(StubReply.resume("opened"))
         XCTAssertEqual(spy.closePopoverCount, 1)
         XCTAssertEqual(spy.searches.count, 2, "a successful Resume re-runs the search")
     }
@@ -798,29 +821,43 @@ final class MainSurfaceModelTests: XCTestCase {
         openPopover(model, delivering: ["a"])
         guard let running = panelButtons(model, selecting: .running(target: "iterm2:T1")) else { return }
         model.buttonClicked(running.branch)
-        XCTAssertEqual(spy.commands.last?.arguments,
-                       ["resume", "--cwd", "/Users/example/demo", "--terminal", "apple-terminal", "--fork", "s1"])
+        XCTAssertEqual(spy.commands.last?.request,
+                       .openResumeWindow(cwd: "/Users/example/demo", sessionID: "s1", terminal: "apple-terminal", fork: true))
         model.buttonClicked(running.primary)
-        XCTAssertEqual(spy.commands.last?.arguments, ["focus", "iterm2:T1"])
+        XCTAssertEqual(spy.commands.last?.request, .focus(target: "iterm2:T1"))
         let searchesBefore = spy.searches.count
-        spy.commands.last?.completion(0)
+        spy.commands.last?.reply(StubReply.focus("focused"))
         XCTAssertEqual(spy.searches.count, searchesBefore, "Jump never re-runs the search")
         XCTAssertEqual(spy.closePopoverCount, 1)
     }
 
     func testFailureOutcomesKeepThePopoverOpen() {
         struct Case {
-            let exitCode: Int32
+            let name: String
+            let reply: DaemonReply
             let jump: Bool
             let expectedMessage: String?
             let expectedPermissionDenied: Int
         }
         let cases = [
-            Case(exitCode: 2, jump: true, expectedMessage: nil, expectedPermissionDenied: 0),
-            Case(exitCode: 3, jump: true, expectedMessage: nil, expectedPermissionDenied: 1),
-            Case(exitCode: 1, jump: true, expectedMessage: "Jump failed", expectedPermissionDenied: 0),
-            Case(exitCode: 1, jump: false, expectedMessage: "Resume failed", expectedPermissionDenied: 0),
-            Case(exitCode: 3, jump: false, expectedMessage: nil, expectedPermissionDenied: 1),
+            Case(name: "Jump not_found", reply: .reply(StubReply.focus("not_found")), jump: true,
+                 expectedMessage: nil, expectedPermissionDenied: 0),
+            Case(name: "Jump not_jumpable", reply: .reply(StubReply.focus("not_jumpable")), jump: true,
+                 expectedMessage: nil, expectedPermissionDenied: 0),
+            Case(name: "Jump permission_denied", reply: .reply(StubReply.focus("permission_denied")), jump: true,
+                 expectedMessage: nil, expectedPermissionDenied: 1),
+            Case(name: "Jump error response", reply: .failure(.errorResponse("osascript failed")), jump: true,
+                 expectedMessage: "Jump failed", expectedPermissionDenied: 0),
+            Case(name: "Jump without a daemon", reply: failed, jump: true,
+                 expectedMessage: "Jump failed", expectedPermissionDenied: 0),
+            Case(name: "Jump unreadable", reply: .reply("not json"), jump: true,
+                 expectedMessage: "Jump failed", expectedPermissionDenied: 0),
+            Case(name: "Resume error response", reply: .failure(.errorResponse("cwd does not exist")), jump: false,
+                 expectedMessage: "Resume failed", expectedPermissionDenied: 0),
+            Case(name: "Resume without a daemon", reply: failed, jump: false,
+                 expectedMessage: "Resume failed", expectedPermissionDenied: 0),
+            Case(name: "Resume permission_denied", reply: .reply(StubReply.resume("permission_denied")), jump: false,
+                 expectedMessage: nil, expectedPermissionDenied: 1),
         ]
         for testCase in cases {
             let model = makeModel()
@@ -829,28 +866,28 @@ final class MainSurfaceModelTests: XCTestCase {
             let key: UnifiedRowKey = testCase.jump ? .running(target: "iterm2:T1") : .conversation(sessionID: "a")
             guard let buttons = panelButtons(model, selecting: key) else { return }
             model.buttonClicked(buttons.primary)
-            spy.commands[0].completion(testCase.exitCode)
-            XCTAssertEqual(spy.closePopoverCount, 0, "exit \(testCase.exitCode)")
-            XCTAssertEqual(model.messageText, testCase.expectedMessage, "exit \(testCase.exitCode)")
-            XCTAssertEqual(spy.permissionDeniedCount, testCase.expectedPermissionDenied, "exit \(testCase.exitCode)")
+            spy.commands[0].completion(testCase.reply)
+            XCTAssertEqual(spy.closePopoverCount, 0, testCase.name)
+            XCTAssertEqual(model.messageText, testCase.expectedMessage, testCase.name)
+            XCTAssertEqual(spy.permissionDeniedCount, testCase.expectedPermissionDenied, testCase.name)
         }
     }
 
     func testSuccessInTheWindowDoesNotClosePopover() {
         let model = makeModel()
         model.windowDidBecomeKey()
-        spy.indexCompletions[0](0)
+        spy.indexes[0].finish(succeeded: true)
         spy.searches[0].completion(ok(resultJSON(["a"])))
         guard let buttons = panelButtons(model, selecting: .conversation(sessionID: "a")) else { return }
         model.buttonClicked(buttons.primary)
-        spy.commands[0].completion(0)
+        spy.commands[0].reply(StubReply.resume("opened"))
         XCTAssertEqual(spy.closePopoverCount, 0)
     }
 
     func testDisabledButtonRunsNothing() {
         let model = makeModel()
         model.surfaceDidShow(.popover)
-        spy.indexCompletions[0](0)
+        spy.indexes[0].finish(succeeded: true)
         spy.searches[0].completion(ok(#"{"conversations":[\#(summaryJSON("x", cwd: nil))]}"#))
         guard let buttons = panelButtons(model, selecting: .conversation(sessionID: "x")) else { return }
         XCTAssertFalse(buttons.primary.isEnabled)
@@ -889,8 +926,8 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(popover.paneFocusRequests[.popover], paneFocus + 1)
         XCTAssertTrue(spy.commands.isEmpty, "Enter never runs Jump")
         XCTAssertEqual(key(popover, .returnKey, [.command]), .consumed)
-        XCTAssertEqual(spy.commands.map(\.arguments),
-                       [["resume", "--cwd", "/Users/example/demo", "--terminal", "apple-terminal", "--fork", "sp"]],
+        XCTAssertEqual(spy.commands.map(\.request),
+                       [.openResumeWindow(cwd: "/Users/example/demo", sessionID: "sp", terminal: "apple-terminal", fork: true)],
                        "⌘Enter still runs Branch")
 
         for viaDoubleClick in [false, true] {
@@ -898,7 +935,7 @@ final class MainSurfaceModelTests: XCTestCase {
             let window = makeModel()
             window.windowColumnsChanged(.two)
             window.windowDidBecomeKey()
-            spy.indexCompletions.last?(0)
+            spy.indexes.last?.finish(succeeded: true)
             spy.searches.last?.completion(ok(resultJSON(["a"])))
             window.agentsUpdated([agent(target, session: "sp")])
             let windowPaneFocus = window.paneFocusRequests[.window] ?? 0
@@ -972,11 +1009,11 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(key(model, .downArrow), .consumed)
         XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"), "↓ with list focus moves")
         XCTAssertEqual(key(model, .returnKey), .consumed)
-        XCTAssertEqual(spy.commands.map(\.arguments),
-                       [["resume", "--cwd", "/Users/example/demo", "--terminal", "apple-terminal", "b"]])
+        XCTAssertEqual(spy.commands.map(\.request),
+                       [.openResumeWindow(cwd: "/Users/example/demo", sessionID: "b", terminal: "apple-terminal", fork: false)])
         XCTAssertEqual(key(model, .returnKey, [.command]), .consumed)
-        XCTAssertEqual(spy.commands.last?.arguments,
-                       ["resume", "--cwd", "/Users/example/demo", "--terminal", "apple-terminal", "--fork", "b"])
+        XCTAssertEqual(spy.commands.last?.request,
+                       .openResumeWindow(cwd: "/Users/example/demo", sessionID: "b", terminal: "apple-terminal", fork: true))
         // With a selection, ⌘Enter in the search field still does nothing.
         XCTAssertEqual(key(model, .returnKey, [.command], searchFieldFocused: true), .consumed)
         XCTAssertEqual(key(model, .downArrow, searchFieldFocused: true), .consumed)
@@ -1036,6 +1073,77 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(withRows.paneFocusRequests[.popover] ?? 0, paneRequests + 1)
     }
 
+    /// §4.5 "popover" / "window", §8.73: after `Open in window` (popover ->
+    /// window) and `Open in popover` (window -> popover), a selected row on
+    /// the list page gives the list focus on the surface just shown; no
+    /// selection gives the search field; the one-column detail page gives
+    /// the conversation pane. Two columns count as the list page.
+    func testOpenedBySurfaceSwitchFocusRuleInBothDirections() {
+        enum Direction { case toWindow, toPopover }
+        enum Expected { case list, searchField, pane }
+        struct Case {
+            let direction: Direction
+            let windowColumns: ColumnMode
+            let selected: Bool
+            let detailPage: Bool
+            let expected: Expected
+        }
+        let cases = [
+            Case(direction: .toWindow, windowColumns: .one, selected: true, detailPage: false, expected: .list),
+            Case(direction: .toWindow, windowColumns: .one, selected: false, detailPage: false, expected: .searchField),
+            Case(direction: .toWindow, windowColumns: .one, selected: true, detailPage: true, expected: .pane),
+            // The popover's detail page becomes the two-column list page.
+            Case(direction: .toWindow, windowColumns: .two, selected: true, detailPage: true, expected: .list),
+            Case(direction: .toWindow, windowColumns: .two, selected: true, detailPage: false, expected: .list),
+            Case(direction: .toWindow, windowColumns: .two, selected: false, detailPage: false, expected: .searchField),
+            Case(direction: .toPopover, windowColumns: .one, selected: true, detailPage: false, expected: .list),
+            Case(direction: .toPopover, windowColumns: .one, selected: false, detailPage: false, expected: .searchField),
+            Case(direction: .toPopover, windowColumns: .one, selected: true, detailPage: true, expected: .pane),
+            Case(direction: .toPopover, windowColumns: .two, selected: true, detailPage: false, expected: .list),
+            Case(direction: .toPopover, windowColumns: .two, selected: false, detailPage: false, expected: .searchField),
+        ]
+        let row = UnifiedRowKey.conversation(sessionID: "b")
+        for testCase in cases {
+            let name = "\(testCase)"
+            let model = makeModel()
+            model.windowColumnsChanged(testCase.windowColumns)
+            let from: MainSurface = testCase.direction == .toWindow ? .popover : .window
+            let to: MainSurface = testCase.direction == .toWindow ? .window : .popover
+            model.surfaceDidShow(from)
+            spy.indexes.last?.finish(succeeded: true)
+            spy.searches.last?.completion(ok(resultJSON(["a", "b"])))
+            if testCase.selected {
+                if testCase.detailPage {
+                    openDetailPage(model, row)
+                } else {
+                    model.rowClicked(row)
+                }
+            }
+            // The switch: the old surface hides, the new one shows, then
+            // the controller asks for the switch's focus.
+            model.surfaceDidHide(from)
+            model.surfaceDidShow(to)
+            let search = model.searchFocusRequests[to] ?? 0
+            let pane = model.paneFocusRequests[to] ?? 0
+            // A row click focuses the list itself; count only the switch's.
+            spy.focusListSurfaces.removeAll()
+            model.openedBySurfaceSwitch()
+            XCTAssertEqual(model.list.selection?.key, testCase.selected ? row : nil, "\(name): the selection stays")
+            switch testCase.expected {
+            case .list:
+                XCTAssertEqual(spy.focusListSurfaces, [to], name)
+                XCTAssertEqual(model.searchFocusRequests[to] ?? 0, search, name)
+            case .searchField:
+                XCTAssertTrue(spy.focusListSurfaces.isEmpty, name)
+                XCTAssertEqual(model.searchFocusRequests[to] ?? 0, search + 1, name)
+            case .pane:
+                XCTAssertTrue(spy.focusListSurfaces.isEmpty, name)
+                XCTAssertEqual(model.paneFocusRequests[to] ?? 0, pane + 1, name)
+                XCTAssertEqual(model.list.page, .detail, name)
+            }
+        }
+    }
+
     /// §4.5 "key operations" / §8.66: with list focus and no selection,
     /// Enter selects the first row (as Enter in the search field does) and
     /// ⌘Enter does nothing; with a selection, Enter / ⌘Enter do nothing
@@ -1043,7 +1151,7 @@ final class MainSurfaceModelTests: XCTestCase {
     func testListEnterWithoutSelectionSelectsTheFirstRowAndDisabledButtonsDoNothing() {
         let model = makeModel()
         model.surfaceDidShow(.popover)
-        spy.indexCompletions[0](0)
+        spy.indexes[0].finish(succeeded: true)
         spy.searches[0].completion(ok(#"{"conversations":[\#(summaryJSON("x", cwd: nil))]}"#))
         XCTAssertEqual(key(model, .returnKey, [.command]), .consumed)
         XCTAssertNil(model.list.selection, "⌘Enter without a selection does nothing")
@@ -1098,10 +1206,10 @@ final class MainSurfaceModelTests: XCTestCase {
         let paneFocus = model.paneFocusRequests[.popover] ?? 0
         XCTAssertEqual(key(model, .rightArrow), .consumed)
         XCTAssertEqual(model.list.page, .detail)
-        XCTAssertEqual(spy.shows.map(\.arguments), [["conversations", "show", "b", "--json"]])
+        XCTAssertEqual(spy.shows.map(\.request), [.conversationsShow(sessionID: "b")])
         XCTAssertEqual(model.paneFocusRequests[.popover], paneFocus + 1)
         XCTAssertEqual(key(model, .returnKey), .consumed, "Enter on the detail page: Resume")
-        XCTAssertEqual(spy.commands.last?.arguments.last, "b")
+        XCTAssertEqual(spy.commands.last?.request, .openResumeWindow(cwd: "/Users/example/demo", sessionID: "b", terminal: "apple-terminal", fork: false))
         XCTAssertEqual(model.list.page, .detail, "Enter no longer toggles the page")
         let focusList = spy.focusListSurfaces.count
         XCTAssertEqual(key(model, .leftArrow), .consumed)
@@ -1134,7 +1242,7 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(key(model, .downArrow, [.option]), .consumed)
         XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"))
         XCTAssertEqual(model.list.page, .detail)
-        XCTAssertEqual(spy.shows.last?.arguments, ["conversations", "show", "b", "--json"])
+        XCTAssertEqual(spy.shows.last?.request, .conversationsShow(sessionID: "b"))
         XCTAssertEqual(key(model, .downArrow, [.option]), .consumed)
         XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"), "last row: nothing")
         XCTAssertEqual(key(model, .upArrow, [.option]), .consumed)
@@ -1208,7 +1316,7 @@ final class MainSurfaceModelTests: XCTestCase {
             let expectDeselect: Bool
         }
         let cases = [
-            Case(name: "accent at the press", surfaceWasKey: true, searchFieldFocused: false, expectDeselect: true),
+            Case(name: "active at the press", surfaceWasKey: true, searchFieldFocused: false, expectDeselect: true),
             Case(name: "search field focus at the press", surfaceWasKey: true, searchFieldFocused: true, expectDeselect: false),
             Case(name: "not key at the press", surfaceWasKey: false, searchFieldFocused: false, expectDeselect: false),
         ]
@@ -1239,7 +1347,7 @@ final class MainSurfaceModelTests: XCTestCase {
 
     /// §4.5 "row double-click" through the model: a double-click runs Jump
     /// (Running row) or Resume (History row) with the spy, in the popover and
-    /// in the window, from any row look; a single click on an accent row
+    /// in the window, from any row look; a single click on an active selected row
     /// deselects only when the injected scheduler fires, after the system
     /// double-click interval counted from the press.
     func testDoubleClickRunsJumpOrResume() {
@@ -1247,15 +1355,15 @@ final class MainSurfaceModelTests: XCTestCase {
             let name: String
             let surface: MainSurface
             let key: UnifiedRowKey
-            let expected: [String]
+            let expected: DaemonRequest
         }
         let cases = [
             Case(name: "popover, Running", surface: .popover, key: .running(target: "iterm2:T1"),
-                 expected: ["focus", "iterm2:T1"]),
+                 expected: .focus(target: "iterm2:T1")),
             Case(name: "popover, History", surface: .popover, key: .conversation(sessionID: "a"),
-                 expected: ["resume", "--cwd", "/Users/example/demo", "--terminal", "apple-terminal", "a"]),
+                 expected: .openResumeWindow(cwd: "/Users/example/demo", sessionID: "a", terminal: "apple-terminal", fork: false)),
             Case(name: "window, History", surface: .window, key: .conversation(sessionID: "a"),
-                 expected: ["resume", "--cwd", "/Users/example/demo", "--terminal", "apple-terminal", "a"]),
+                 expected: .openResumeWindow(cwd: "/Users/example/demo", sessionID: "a", terminal: "apple-terminal", fork: false)),
         ]
         for testCase in cases {
             for preselect in [false, true] {
@@ -1266,7 +1374,7 @@ final class MainSurfaceModelTests: XCTestCase {
                     openPopover(model, delivering: ["a"])
                 } else {
                     model.windowDidBecomeKey()
-                    spy.indexCompletions[0](0)
+                    spy.indexes[0].finish(succeeded: true)
                     spy.searches[0].completion(ok(resultJSON(["a"])))
                 }
                 if preselect { model.rowClicked(testCase.key) }
@@ -1278,10 +1386,10 @@ final class MainSurfaceModelTests: XCTestCase {
                 model.pointerDown(surface: testCase.surface, surfaceWasKey: true, searchFieldFocused: false,
                                   clickCount: 2, pressedAt: 100.2)
                 model.rowClicked(testCase.key)
-                XCTAssertEqual(spy.commands.map(\.arguments), [testCase.expected], name)
+                XCTAssertEqual(spy.commands.map(\.request), [testCase.expected], name)
                 XCTAssertEqual(model.list.selection?.key, testCase.key, name)
                 XCTAssertEqual(spy.focusListSurfaces, [testCase.surface, testCase.surface], name)
-                // The first click's deselect (preselected = accent) is off.
+                // The first click's deselect (preselected = active) is off.
                 spy.scheduled.forEach { $0.action() }
                 XCTAssertEqual(model.list.selection?.key, testCase.key, "\(name): never deselected")
                 // A third click does not run it again.
@@ -1296,7 +1404,7 @@ final class MainSurfaceModelTests: XCTestCase {
     func testDoubleClickWithTheButtonDisabledRunsNothing() {
         let model = makeModel()
         model.surfaceDidShow(.popover)
-        spy.indexCompletions[0](0)
+        spy.indexes[0].finish(succeeded: true)
         spy.searches[0].completion(ok(#"{"conversations":[\#(summaryJSON("x", cwd: nil))]}"#))
         for count in [1, 2] {
             model.pointerDown(surface: .popover, surfaceWasKey: true, searchFieldFocused: false, clickCount: count)
@@ -1316,15 +1424,15 @@ final class MainSurfaceModelTests: XCTestCase {
             let name: String
             let surface: MainSurface
             let key: UnifiedRowKey
-            let expected: [[String]]
+            let expected: [DaemonRequest]
         }
         let cases = [
             Case(name: "popover, Running", surface: .popover, key: .running(target: "iterm2:T1"),
-                 expected: [["resume", "--cwd", "/Users/example/demo", "--terminal", "apple-terminal", "--fork", "s1"]]),
+                 expected: [.openResumeWindow(cwd: "/Users/example/demo", sessionID: "s1", terminal: "apple-terminal", fork: true)]),
             Case(name: "popover, History", surface: .popover, key: .conversation(sessionID: "a"),
-                 expected: [["resume", "--cwd", "/Users/example/demo", "--terminal", "apple-terminal", "--fork", "a"]]),
+                 expected: [.openResumeWindow(cwd: "/Users/example/demo", sessionID: "a", terminal: "apple-terminal", fork: true)]),
             Case(name: "window, History", surface: .window, key: .conversation(sessionID: "a"),
-                 expected: [["resume", "--cwd", "/Users/example/demo", "--terminal", "apple-terminal", "--fork", "a"]]),
+                 expected: [.openResumeWindow(cwd: "/Users/example/demo", sessionID: "a", terminal: "apple-terminal", fork: true)]),
             Case(name: "popover, Running without a session_id (Branch disabled)", surface: .popover,
                  key: .running(target: "iterm2:T0"), expected: []),
         ]
@@ -1335,7 +1443,7 @@ final class MainSurfaceModelTests: XCTestCase {
                 openPopover(model, delivering: ["a"])
             } else {
                 model.windowDidBecomeKey()
-                spy.indexCompletions[0](0)
+                spy.indexes[0].finish(succeeded: true)
                 spy.searches[0].completion(ok(resultJSON(["a"])))
             }
             model.pointerDown(surface: testCase.surface, surfaceWasKey: true, searchFieldFocused: false,
@@ -1345,7 +1453,7 @@ final class MainSurfaceModelTests: XCTestCase {
             model.pointerDown(surface: testCase.surface, surfaceWasKey: true, searchFieldFocused: false,
                               clickCount: 2, pressedAt: 100.2, commandKey: true)
             model.rowClicked(testCase.key)
-            XCTAssertEqual(spy.commands.map(\.arguments), testCase.expected, testCase.name)
+            XCTAssertEqual(spy.commands.map(\.request), testCase.expected, testCase.name)
             XCTAssertEqual(model.list.selection?.key, testCase.key, testCase.name)
             XCTAssertEqual(model.list.page, .list, testCase.name)
         }
@@ -1369,19 +1477,10 @@ final class MainSurfaceModelTests: XCTestCase {
         for testCase in cases {
             spy = Spy()
             let spy = self.spy
+            spy.attach()
             let model = MainSurfaceModel(
                 home: "/Users/example", defaults: defaults, textSize: TextSizeStore(defaults: defaults),
-                launchers: ConversationsLaunchers(
-                    search: { arguments, _, completion in
-                        spy.searches.append(Dispatched(arguments: arguments, completion: completion))
-                        return ConversationsProcess(process: Process())
-                    },
-                    show: { _, _, _ in ConversationsProcess(process: Process()) },
-                    index: { _, _, _, completion in
-                        spy.indexCompletions.append(completion)
-                        return ConversationsProcess(process: Process())
-                    }),
-                runCommand: { arguments, completion in spy.commands.append((arguments: arguments, completion: completion)) },
+                requester: spy.requester,
                 schedule: { seconds, action in spy.scheduled.append((seconds: seconds, action: action)) },
                 markReadSchedule: { _, _ in },
                 doubleClickInterval: { 0.5 },
@@ -1421,7 +1520,7 @@ final class MainSurfaceModelTests: XCTestCase {
             let name = "\(from) -> \(to)"
             let model = makeModel()
             model.surfaceDidShow(from)
-            spy.indexCompletions.last?(0)
+            spy.indexes.last?.finish(succeeded: true)
             spy.searches.last?.completion(ok(resultJSON(["a"])))
             model.rowClicked(.conversation(sessionID: "a"))
             model.pointerDown(surface: from, surfaceWasKey: true, searchFieldFocused: false, clickCount: 1)
@@ -1499,31 +1598,45 @@ final class MainSurfaceModelTests: XCTestCase {
 
     // MARK: - Stars, pin, message line
 
-    func testStarsPersistToTheInjectedDefaults() {
+    func testStarClicksAreShownAtOnceAndSentToTheDaemon() {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b", "c"])
         model.starClicked(sessionID: "c")
         model.starClicked(sessionID: "a")
-        XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.starredSessionList) as? [String], ["c", "a"],
-                       "the ordered list, a new star at the end")
-        XCTAssertNil(defaults.object(forKey: MainSurfaceDefaultsKeys.starredSessionIDs), "the unordered key is not written")
+        XCTAssertEqual(spy.marks.map(\.request), [
+            .mark(.star(sessionID: "c", position: .bottom)),
+            .mark(.star(sessionID: "a", position: .bottom)),
+        ])
         XCTAssertEqual(model.list.starredRows.map(\.sessionID), ["c", "a"])
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["b"])
         XCTAssertNil(model.list.selection)
-        // A new model reads the stars back, in order.
-        let reloaded = makeModel()
-        XCTAssertEqual(reloaded.list.stars, ["c", "a"])
+        // Accepted: nothing else is asked.
+        spy.marks[0].reply(#"{"ok":true}"#)
+        XCTAssertEqual(spy.marks.count, 2)
     }
 
-    func testUnorderedStarsAreSavedNewestFirstWithoutRemovingTheUnorderedValue() {
-        defaults.set(["b", "c"], forKey: MainSurfaceDefaultsKeys.starredSessionIDs)
+    func testARefusedChangePutsTheDaemonsListsBack() {
         let model = makeModel()
-        XCTAssertTrue(model.list.stars.isUnordered)
         openPopover(model, delivering: ["a", "b", "c"])
-        XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.starredSessionList) as? [String], ["b", "c"])
-        XCTAssertEqual(defaults.stringArray(forKey: MainSurfaceDefaultsKeys.starredSessionIDs), ["b", "c"],
-                       "the unordered value stays")
-        XCTAssertEqual(makeModel().list.stars, ["b", "c"])
+        model.starClicked(sessionID: "b")
+        XCTAssertEqual(model.list.starredRows.map(\.sessionID), ["b"])
+        spy.marks[0].completion(.failure(.errorResponse("archived")))
+        XCTAssertEqual(spy.marks.last?.request, .marks)
+        spy.marks.last?.reply(#"{"ok":true,"starred":[],"archived":["b"]}"#)
+        XCTAssertEqual(model.list.starredRows.map(\.sessionID), [])
+        XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a", "c"])
+        XCTAssertEqual(model.list.archived, ["b"])
+    }
+
+    func testTheDaemonsListsReplaceTheShownOnes() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a", "b", "c"])
+        model.marksDelivered(MarkLists(starred: ["c", "a"], archived: ["b"]))
+        XCTAssertEqual(model.list.starredRows.map(\.sessionID), ["c", "a"])
+        XCTAssertEqual(model.list.recentRows.map(\.sessionID), [])
+        model.marksDelivered(MarkLists(starred: ["a"], archived: []))
+        XCTAssertEqual(model.list.starredRows.map(\.sessionID), ["a"])
+        XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["b", "c"])
     }
 
     func testCollapsedSectionsPersistToTheInjectedDefaults() {
@@ -1555,7 +1668,7 @@ final class MainSurfaceModelTests: XCTestCase {
         var madeKey: [MainSurface] = []
         model.onMakeSurfaceKey = { madeKey.append($0) }
         model.surfaceDidShow(.window)
-        spy.indexCompletions.last?(0)
+        spy.indexes.last?.finish(succeeded: true)
         spy.searches.last?.completion(ok(resultJSON(["a", "b"])))
         model.surfaceKeyChanged(surface: .window, isKey: false)
         model.pointerDown(surface: .window, surfaceWasKey: false, searchFieldFocused: true, clickCount: 1)
@@ -1587,7 +1700,7 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(spy.closePopoverCount, 1, "after the drag Esc closes the popover again")
     }
 
-    func testADropPersistsTheOrderAndASearchCancelsADrag() {
+    func testADropSendsTheOrderAndASearchCancelsADrag() {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b", "c"])
         model.starClicked(sessionID: "a")
@@ -1595,7 +1708,7 @@ final class MainSurfaceModelTests: XCTestCase {
         dragRow(model, .conversation(sessionID: "c"))
         model.cardDragMoved(.element(.row(.conversation(sessionID: "a")), upperHalf: true))
         model.cardDragEnded()
-        XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.starredSessionList) as? [String], ["c", "a", "b"])
+        XCTAssertEqual(spy.marks.last?.request, .mark(.star(sessionID: "c", position: .before("a"))))
         XCTAssertEqual(model.list.starredRows.map(\.sessionID), ["c", "a", "b"])
 
         dragRow(model, .conversation(sessionID: "b"))
@@ -1734,7 +1847,7 @@ final class MainSurfaceModelTests: XCTestCase {
         model.windowWidthChanged(600)
         model.windowDidBecomeKey()
         XCTAssertEqual(model.list.columns, .two, "600 is two columns")
-        spy.indexCompletions.last?(0)
+        spy.indexes.last?.finish(succeeded: true)
         spy.searches.last?.completion(ok(resultJSON(["a", "b"])))
         model.rowClicked(.conversation(sessionID: "b"))
 
@@ -1795,18 +1908,18 @@ final class MainSurfaceModelTests: XCTestCase {
         openPopover(model, delivering: ["a"])
         guard let history = panelButtons(model, selecting: .conversation(sessionID: "a")) else { return }
         model.buttonClicked(history.primary)
-        XCTAssertEqual(spy.commands.last?.arguments,
-                       ["resume", "--cwd", "/Users/example/demo", "--terminal", "ghostty", "a"])
+        XCTAssertEqual(spy.commands.last?.request,
+                       .openResumeWindow(cwd: "/Users/example/demo", sessionID: "a", terminal: "ghostty", fork: false))
         guard let undrivable = panelButtons(model, selecting: .running(target: "process:4242")) else { return }
         model.buttonClicked(undrivable.branch)
-        XCTAssertEqual(spy.commands.last?.arguments,
-                       ["resume", "--cwd", "/Users/example/demo", "--terminal", "ghostty", "--fork", "s3"])
+        XCTAssertEqual(spy.commands.last?.request,
+                       .openResumeWindow(cwd: "/Users/example/demo", sessionID: "s3", terminal: "ghostty", fork: true))
 
         setting.select(.appleTerminal)
         guard let running = panelButtons(model, selecting: .running(target: "iterm2:w0t0p0:U2")) else { return }
         model.buttonClicked(running.branch)
-        XCTAssertEqual(spy.commands.last?.arguments,
-                       ["resume", "--cwd", "/Users/example/demo", "--terminal", "apple-terminal", "--fork", "s2"])
+        XCTAssertEqual(spy.commands.last?.request,
+                       .openResumeWindow(cwd: "/Users/example/demo", sessionID: "s2", terminal: "apple-terminal", fork: true))
     }
 
     /// While the chosen terminal cannot be used, Resume and Branch are
@@ -1819,7 +1932,7 @@ final class MainSurfaceModelTests: XCTestCase {
         let tooltip = "iTerm2 is not installed \u{2014} choose a terminal in Settings"
         model.agentsUpdated([agent("iterm2:w0t0p0:U1", session: "s1")])
         model.surfaceDidShow(.popover)
-        spy.indexCompletions.last?(0)
+        spy.indexes.last?.finish(succeeded: true)
         spy.searches[0].completion(ok(
             #"{"conversations":[\#(summaryJSON("a")),\#(summaryJSON("b", cwd: nil))]}"#))
 

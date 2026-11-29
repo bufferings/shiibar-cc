@@ -1,10 +1,13 @@
 // Colors, metrics and line-art icons for the popover and the window
 // (visual spec: docs/window-design.html). The CSS values there are paper
-// examples for colors — the implementation follows the system colors and
-// the accent color (window-design.html "implementation notes"); the star
-// yellow uses the page's values, and the two state colors are
-// `systemOrange` (waiting) and `controlAccentColor` (unreviewed — DESIGN.md
-// §3.1, §9 "state colors"). Sizes and spacing follow the mock's CSS.
+// examples for colors — the implementation follows the system colors
+// (window-design.html "implementation notes"); the star yellow uses the
+// page's values, and the two state colors are `systemOrange` (waiting) and
+// a fixed `systemBlue` (unreviewed — DESIGN.md §3.1, §9 "state colors").
+// These surfaces do not use the user's accent color: the controls and
+// marks the app draws use `labelColor`, and the selection is a label-color
+// veil (DESIGN.md §4.5 "list surface colors"). Settings keeps the
+// accent color. Sizes and spacing follow the mock's CSS.
 
 import AppKit
 import ShiibarCcCore
@@ -14,7 +17,7 @@ enum SurfaceColors {
     /// The list's pale, opaque ground in the popover and the window
     /// (window-design.html "implementation notes": light = the control
     /// background with 10% system gray; dark = the window background with
-    /// 30% black), so white row frames stand out on light and veiled ones on
+    /// 30% black), so white cards stand out on light and veiled ones on
     /// dark. The popover paints its arrow with the same color.
     static let listBackgroundNSColor = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -23,16 +26,16 @@ enum SurfaceColors {
                 ?? .windowBackgroundColor
     }
     /// The share of gray in the light list ground (window-design.html
-    /// "implementation notes": 10%): dark enough that the white row frames
+    /// "implementation notes": 10%): dark enough that the white cards
     /// read against it, with the bands darker still.
     static let lightListGrayFraction: CGFloat = 0.10
     static let listBackground = Color(nsColor: listBackgroundNSColor)
     /// The conversation pane: the plain reading background.
     static let paneBackground = Color(nsColor: .controlBackgroundColor)
-    /// A row frame's ground (window-design.html "implementation notes"):
+    /// A card's ground (window-design.html "implementation notes"):
     /// the control background on light; on dark, white at
     /// `darkCardWhiteOpacity` over the list ground, so on dark the list
-    /// ground, the band and the row frame get lighter in that order.
+    /// ground, the band and the card get lighter in that order.
     static let cardNSColor = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor.white.withAlphaComponent(darkCardWhiteOpacity)
@@ -40,19 +43,58 @@ enum SurfaceColors {
     }
     static let darkCardWhiteOpacity: CGFloat = 0.10
     static let card = Color(nsColor: cardNSColor)
-    static let cardBorderNSColor = NSColor.separatorColor
+    /// A card's border (window-design.html "implementation notes"): black
+    /// at 0.20 on light, white at 0.24 on dark, darker than the separator
+    /// so the card reads against the list ground.
+    static let cardBorderNSColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.white.withAlphaComponent(cardBorderOpacity.dark)
+            : NSColor.black.withAlphaComponent(cardBorderOpacity.light)
+    }
+    static let cardBorderOpacity: (light: CGFloat, dark: CGFloat) = (0.20, 0.24)
     static let cardBorder = Color(nsColor: cardBorderNSColor)
-    /// Selected row ground while the list has focus: a pale accent tint
-    /// (window-design.html `.sel`; DESIGN.md §4.5 "row selection").
-    static let selectionTint = Color.accentColor.opacity(0.16)
-    /// Selected row ground while the search field has focus: a pale neutral
-    /// gray, the inactive-selection look (window-design.html `.sel.inact`).
-    /// Slightly denser on dark, where the veiled frames are close in value.
-    static let inactiveSelectionTint = Color(nsColor: NSColor(name: nil) { appearance in
-        NSColor.systemGray.withAlphaComponent(
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.26 : 0.18)
-    })
-    static let line = Color(nsColor: .separatorColor)
+    /// The label color of the appearance at `alpha`. `withAlphaComponent`
+    /// on the catalog color itself would keep the appearance it was made
+    /// in, so the color is resolved to sRGB for each appearance first.
+    static func labelTintNSColor(_ alpha: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            var color = NSColor.black
+            appearance.performAsCurrentDrawingAppearance {
+                color = NSColor.labelColor.usingColorSpace(.sRGB) ?? .black
+            }
+            return color.withAlphaComponent(alpha)
+        }
+    }
+    /// The selected card's ground inside its border (window-design.html
+    /// `.row.sel`; DESIGN.md §4.5 "row selection"): the label color at
+    /// `selectionOpacity`, the same whether the list has the keys or not.
+    static let selectionOpacity: CGFloat = 0.06
+    static let selectionNSColor = labelTintNSColor(selectionOpacity)
+    static let selectionTint = Color(nsColor: selectionNSColor)
+    /// The emphasized heading's ground while it is the row drag's drop
+    /// target (window-design.html `.sec.over`): the label color at
+    /// `dropTargetOpacity`.
+    static let dropTargetOpacity: CGFloat = 0.10
+    static let dropTargetNSColor = labelTintNSColor(dropTargetOpacity)
+    static let dropTargetTint = Color(nsColor: dropTargetNSColor)
+    /// The ring round the selected card, the marks of the row drag (the
+    /// drop line and its ring, the emphasized heading's border, the
+    /// heading's hint): the label color (DESIGN.md §4.5 "row selection",
+    /// "row drag").
+    static let control = Color(nsColor: .labelColor)
+    /// An app-drawn toggle that is ON (the pin — DESIGN.md §4.5 "pin"):
+    /// system gray at `toggleOnOpacity` under a label-color glyph. OFF has
+    /// no ground and a tertiary-label glyph.
+    static let toggleOnOpacity: CGFloat = 0.32
+    static let toggleOnGroundNSColor = NSColor(name: nil) { _ in
+        NSColor.systemGray.withAlphaComponent(toggleOnOpacity)
+    }
+    static let toggleOnGround = Color(nsColor: toggleOnGroundNSColor)
+    static let toggleOff = Color(nsColor: .tertiaryLabelColor)
+    /// Every other line: the bands' and the text-and-line headings' lines, the search field's
+    /// border and the lines between areas — the separator color.
+    static let lineNSColor = NSColor.separatorColor
+    static let line = Color(nsColor: lineNSColor)
     static let secondary = Color(nsColor: .secondaryLabelColor)
     /// Neutral chip / key-hint ground (`rgba(127,127,127,.09)`).
     static let chip = Color.gray.opacity(0.09)
@@ -63,6 +105,14 @@ enum SurfaceColors {
         NSColor.systemGray.withAlphaComponent(sectionBandOpacity(dark: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua))
     })
     static func sectionBandOpacity(dark: Bool) -> CGFloat { dark ? 0.08 : 0.12 }
+    /// An app-drawn icon button's ground while the pointer is on it, held
+    /// down or not (window-design.html `.hb.hov`; DESIGN.md §4.5 "list
+    /// colors"): system gray at `iconButtonHoverOpacity`.
+    static let iconButtonHoverOpacity: CGFloat = 0.16
+    static let iconButtonHoverNSColor = NSColor(name: nil) { _ in
+        NSColor.systemGray.withAlphaComponent(iconButtonHoverOpacity)
+    }
+    static let iconButtonHover = Color(nsColor: iconButtonHoverNSColor)
     /// The more button's box while its menu is open (window-design.html
     /// `.sym.open`: gray at 16%).
     static let moreButtonOpenGround = Color.gray.opacity(0.16)
@@ -70,8 +120,11 @@ enum SurfaceColors {
     /// status symbol, the Running mark and the tray dot.
     static let waitingNSColor = NSColor.systemOrange
     /// The unreviewed color (DESIGN.md §3.1, §9 "state colors"): a row's
-    /// unreviewed dot, the Running mark and the tray dot.
-    static let unreviewedNSColor = NSColor.controlAccentColor
+    /// unreviewed dot, the Running mark and the tray dot. A fixed
+    /// `systemBlue`, not the user's accent color, so the dot keeps one
+    /// meaning and never takes a green, red or orange accent that reads as
+    /// a state.
+    static let unreviewedNSColor = NSColor.systemBlue
     /// The color of a dot that stands for several sessions (the closed
     /// Running heading's mark — DESIGN.md §4.5 "collapsing sections").
     static func stateDot(_ dot: StateDot) -> Color {
@@ -80,8 +133,8 @@ enum SurfaceColors {
         case .unreviewed: return Color(nsColor: unreviewedNSColor)
         }
     }
-    /// A hovered row's ground (window-design.html `.row.hov`: gray at 9%),
-    /// paler than the gray selection ground.
+    /// A hovered card's ground inside its border (window-design.html
+    /// `.row.hov`: gray at 9%).
     static let rowHover = Color.gray.opacity(0.09)
     /// The reason a row cannot be dragged (`.tip`): a dark ground with light
     /// text on light, a light ground with dark text on dark.
@@ -114,9 +167,10 @@ enum SurfaceMetrics {
     /// `.hrow` gap between its items (fixed; the buttons' corner radius 7 is
     /// fixed too — `HoverChipButtonStyle`).
     static let headerSpacing: CGFloat = 8
-    /// The list's horizontal padding (`.rows`): the row frames and the
+    /// The list's horizontal padding (`.rows`): the cards and the
     /// text-and-line headings sit this far in from the list's edges; the
-    /// bands do not (they span the list's whole width).
+    /// bands do not (they span the list's whole width). It leaves room for
+    /// the selected card's ring (`cardRingRoom`).
     static let listSide: CGFloat = 10
     /// 8 between a heading's parts (`.rows .sec` gap).
     static let sectionBandSpacing: CGFloat = 8
@@ -125,38 +179,45 @@ enum SurfaceMetrics {
     /// name starts where the rows' text does and the chevron ends where the
     /// rows' symbol-and-time column does. Lines 1pt along its top and
     /// bottom edges; 8 above and below it, whatever the text size (§9).
-    static let sectionBandLeading: CGFloat = listSide + rowFrameBorder + rowLeading
-    static let sectionBandTrailing: CGFloat = listSide + rowFrameBorder + rowTrailing
+    static let sectionBandLeading: CGFloat = listSide + cardBorderWidth + rowLeading
+    static let sectionBandTrailing: CGFloat = listSide + cardBorderWidth + rowTrailing
     static let sectionBandLine: CGFloat = 1
     static let sectionBandGap: CGFloat = 8
     /// The text-and-line heading (Starred and Recent — `.sec.sub`): inner
-    /// left 12 / right 9 from the frames' edges (the band's name and
+    /// left 12 / right 9 from the cards' edges (the band's name and
     /// chevron places), and the radius of its drop-target emphasis.
-    static let subHeadingLeading: CGFloat = rowFrameBorder + rowLeading
-    static let subHeadingTrailing: CGFloat = rowFrameBorder + rowTrailing
+    static let subHeadingLeading: CGFloat = cardBorderWidth + rowLeading
+    static let subHeadingTrailing: CGFloat = cardBorderWidth + rowTrailing
     static let subHeadingRadius: CGFloat = 6
     /// Between the star's box and the more button's box (`.rc .tops` gap 4).
     static let rowSymbolBoxSpacing: CGFloat = 4
     /// The more button's box while its menu is open: radius 5.
     static let moreButtonOpenRadius: CGFloat = 5
-    /// A frame of rows (`.group`): radius 10, a 1pt border; the rows'
-    /// grounds stay inside its corners (radius 9). The divider between two
-    /// rows starts at the rows' text (11 in from the border) and runs to the
-    /// border on the right.
-    static let rowFrameRadius: CGFloat = 10
-    static let rowFrameBorder: CGFloat = 1
-    static let rowInnerRadius: CGFloat = 9
+    /// A row's card (`.row`): radius 10, a 1pt border; the hover and
+    /// selection grounds stay inside its corners (radius 9). The space
+    /// between two cards follows the text size (`SurfaceScale.cardGap`).
+    static let cardRadius: CGFloat = 10
+    static let cardBorderWidth: CGFloat = 1
+    static let cardInnerRadius: CGFloat = 9
+    /// The ring round the selected card (`.row.sel::after`): a 1.5pt gap
+    /// outside the card's border, then a 1.5pt ring in the label color, its
+    /// corner radius the card's plus `cardRingRoom` (13). The card keeps its
+    /// own border. None of these follow the text size.
+    static let cardRingGap: CGFloat = 1.5
+    static let cardRingWidth: CGFloat = 1.5
+    static var cardRingRoom: CGFloat { cardRingGap + cardRingWidth }
+    static var cardRingRadius: CGFloat { cardRadius + cardRingRoom }
     static let rowLeading: CGFloat = 11
     static let rowTrailing: CGFloat = 8
     /// Between a row's three lines and its symbol-and-time column (`.row`
     /// gap 8; fixed — horizontal spacing does not follow the text size).
     static let rowColumnSpacing: CGFloat = 8
-    /// The row drag's drop line (`.dropline`): 2pt thick, centered on the
-    /// row boundary, starting 3pt left of the frame with an 8pt ring (2pt
-    /// line) on its left end and ending at the frame's right edge. The
-    /// emphasized heading's inner border and the emphasized frame's border
-    /// are 2pt (`.sec.over`, `.group.over`). None of these follow the text
-    /// size (DESIGN.md §4.5 "text size").
+    /// The row drag's drop line (`.dropline`): 2pt thick, centered in the
+    /// space between two cards (half that space above the first card or
+    /// below the last), starting 3pt left of the cards with an 8pt ring
+    /// (2pt line) on its left end and ending at the cards' right edge. The
+    /// emphasized heading's inner border is 2pt (`.sec.over`). None of
+    /// these follow the text size (DESIGN.md §4.5 "text size").
     static let dropLineWidth: CGFloat = 2
     static let dropLineLeadOut: CGFloat = 3
     static let dropRingDiameter: CGFloat = 8
@@ -235,13 +296,15 @@ struct SurfaceScale: Equatable {
     var hiddenRowsVertical: CGFloat { scaled(6) }
     /// Below the last row.
     var listBottom: CGFloat { scaled(8) }
+    /// Between two cards of a section (`.group` gap 8).
+    var cardGap: CGFloat { scaled(8) }
     /// Headings (`.rows .sec`): bold name and count. The band is 30pt tall
     /// at 13, its two 1pt lines included; only the part between the lines
     /// follows the text size (§9). The text-and-line headings under History
     /// (`.sec.sub`) are 4 inside at the top and the bottom, with 6 above
     /// and 4 below them. Two neighbors are apart by the larger of the upper
-    /// one's space below and the lower one's space above; a frame of rows
-    /// has none of its own.
+    /// one's space below and the lower one's space above; a section's
+    /// cards have none of their own.
     var sectionTitleFont: CGFloat { scaled(12) }
     var sectionCountFont: CGFloat { scaled(11) }
     var sectionBandContentHeight: CGFloat { scaled(28) }
@@ -494,20 +557,22 @@ struct IconShape: Shape {
 
 // MARK: - Button styles
 
-/// `.hb`: no ground at rest, 16% gray on hover, 24% while pressed
-/// (window-design.html). `restingOpacity` gives the ⌄ chip its 10% ground.
-/// `onTint` is the ground of a button that is ON (`.hb.on`: the pin while
-/// Keep on Top is ON — DESIGN.md §4.5 "pin"): the tint at 16%, 24% while
-/// pressed, in the same shape as the hover ground.
+/// `.hb`: no ground at rest; system gray at 0.16 while the pointer is on
+/// it, held down or not (window-design.html `.hb.hov`;
+/// `SurfaceColors.iconButtonHover`). `restingOpacity` gives the ⌄ chip its
+/// 10% ground.
+/// `isOn` marks a toggle that is ON (`.hb.on`: the pin while Keep on Top is
+/// ON — DESIGN.md §4.5 "pin"): system gray at 0.32 in the same shape as
+/// the hover ground, unchanged on hover and while pressed.
 struct HoverChipButtonStyle: ButtonStyle {
     var cornerRadius: CGFloat = 7
     var restingOpacity: Double = 0
     var isEnabled = true
-    var onTint: Color?
+    var isOn = false
 
     func makeBody(configuration: Configuration) -> some View {
         HoverChipBody(configuration: configuration, cornerRadius: cornerRadius,
-                      restingOpacity: restingOpacity, isEnabled: isEnabled, onTint: onTint)
+                      restingOpacity: restingOpacity, isEnabled: isEnabled, isOn: isOn)
     }
 
     private struct HoverChipBody: View {
@@ -515,18 +580,13 @@ struct HoverChipButtonStyle: ButtonStyle {
         let cornerRadius: CGFloat
         let restingOpacity: Double
         let isEnabled: Bool
-        let onTint: Color?
+        let isOn: Bool
         @State private var hovering = false
 
         private var ground: Color {
-            if let onTint {
-                return onTint.opacity(configuration.isPressed ? 0.24 : 0.16)
-            }
-            let opacity: Double = !isEnabled ? restingOpacity
-                : configuration.isPressed ? 0.24
-                : hovering ? 0.16
-                : restingOpacity
-            return Color.gray.opacity(opacity)
+            if isOn { return SurfaceColors.toggleOnGround }
+            if isEnabled && hovering { return SurfaceColors.iconButtonHover }
+            return Color.gray.opacity(restingOpacity)
         }
 
         var body: some View {

@@ -6,7 +6,7 @@
 // Everything a row view draws is precomputed here: three text lines, the
 // symbol-and-time column (status symbol with the unreviewed dot, or star,
 // and the elapsed time). Each row also carries the two action buttons the bottom panel shows while it is
-// selected (enabled state, tooltip and the CLI call they make); the row
+// selected (enabled state, tooltip and the daemon request they send); the row
 // itself shows none of them (§4.5 "action buttons"). The view layer only
 // lays these out.
 
@@ -98,9 +98,9 @@ public enum RowButtonKind: Equatable, Sendable {
     }
 }
 
-/// The CLI call behind an enabled button (§4.5 "Jump", §4.6 "Resume and
-/// Branch"). The app maps these to `shiibar-cc focus <target>` /
-/// `shiibar-cc resume --cwd <cwd> --terminal <t> [--fork] <session_id>`.
+/// The daemon request behind an enabled button (§4.5 "Jump", §4.6 "Resume
+/// and Branch"): `focus`, or `open_resume_window` (`fork` for Branch) —
+/// `RowInvocation.daemonRequest(terminal:)`.
 public enum RowInvocation: Equatable, Sendable {
     case jump(target: String)
     case resume(sessionID: String, cwd: String)
@@ -167,8 +167,7 @@ public struct RowButton: Equatable, Sendable {
 /// view's rows. The star is smaller than the status symbol and centered in
 /// a box of the same size (§9).
 public enum RowColumnSymbol: Equatable, Sendable {
-    /// Running row: status symbol, plus the accent-color dot when
-    /// unreviewed.
+    /// Running row: status symbol, plus the blue dot when unreviewed.
     case status(RowSymbolKind, unreviewed: Bool)
     /// Starred row (`isStarred`): a filled yellow star, always visible.
     /// Recent row: an outline star shown only while the row is hovered.
@@ -387,9 +386,9 @@ public struct ListHeadingModel: Equatable, Identifiable, Sendable {
     public let isCollapsible: Bool
     /// The Running mark before the name (Running only, while it is closed
     /// and has a waiting or unreviewed row): orange when a row is waiting,
-    /// else the accent color (§4.5 "collapsing sections"). Nil = no mark.
+    /// else blue (§4.5 "collapsing sections"). Nil = no mark.
     public let attentionMark: StateDot?
-    /// The accent hint left of the chevron during a row drag (`Drop here to
+    /// The hint left of the chevron during a row drag (`Drop here to
     /// star` / `Drop here to unstar`).
     public let hint: String?
     /// The heading is emphasized as the row drag's drop target.
@@ -455,19 +454,32 @@ public struct ArchiveHeadingModel: Equatable, Sendable {
     public static let title = "Archived"
 }
 
-/// The rows of one section in one frame, separated by divider lines
-/// (§4.5 "the list has three sections").
+/// The rows of one section, each drawn as its own card (§4.5 "the list has
+/// three sections").
 public struct ListFrameModel: Equatable, Identifiable, Sendable {
     public let id: ListFrameID
     public let rows: [UnifiedListRow]
-    /// The frame's border is emphasized: a Recent row is dragged and the
-    /// drop target is shown by a line in this frame (§4.5 "row drag").
-    public let isEmphasized: Bool
 
-    public init(id: ListFrameID, rows: [UnifiedListRow], isEmphasized: Bool = false) {
+    public init(id: ListFrameID, rows: [UnifiedListRow]) {
         self.id = id
         self.rows = rows
-        self.isEmphasized = isEmphasized
+    }
+
+    /// Whether the divider drawn at the top of the row at `index` starts at
+    /// the frame's inner left edge instead of at the rows' text: it touches
+    /// the selected row (the row at `index` or the one above it), so it
+    /// lines up with the selection ground, which spans the row's whole
+    /// width (§4.5 "the list has three sections"). The first row has no
+    /// divider.
+    public func dividerStartsAtFrameEdge(at index: Int, selection: UnifiedRowKey?) -> Bool {
+        Self.dividerStartsAtFrameEdge(keys: rows.map(\.id), at: index, selection: selection)
+    }
+
+    /// `dividerStartsAtFrameEdge(at:selection:)` for the frame's row keys
+    /// in order.
+    public static func dividerStartsAtFrameEdge(keys: [UnifiedRowKey], at index: Int, selection: UnifiedRowKey?) -> Bool {
+        guard let selection, index > 0, index < keys.count else { return false }
+        return keys[index] == selection || keys[index - 1] == selection
     }
 }
 
@@ -512,63 +524,30 @@ public enum ListBlock: Equatable, Identifiable, Sendable {
 }
 
 /// The stars (§4.6 "stars", §8.60): an ordered list of session IDs, the
-/// Starred section's order. Stars are an app display setting persisted in
-/// UserDefaults (`StarredSessions`).
-///
-/// A list read from the unordered set an earlier app version stored
-/// (`isUnordered`) is shown newest first, in the search result's order,
-/// until it is saved as an ordered list: when an empty-query list is
-/// fetched (`pruned`), or at the first star change before that.
+/// Starred section's order. The daemon keeps the list (§4.2); the app shows
+/// the daemon's list, with its own change applied as it sends it.
 public struct StarredList: Equatable, Sendable, ExpressibleByArrayLiteral {
-    /// The session IDs, each once. While `isUnordered`, sorted by session ID
-    /// (no meaning as an order).
+    /// The session IDs, each once.
     public private(set) var sessionIDs: [String]
-    /// Read from the unordered set and not yet saved as an ordered list.
-    public private(set) var isUnordered: Bool
 
-    /// An ordered list; a repeated session ID keeps its first position only.
+    /// A repeated session ID keeps its first position only.
     public init(_ sessionIDs: [String] = []) {
         var seen = Set<String>()
         self.sessionIDs = sessionIDs.filter { seen.insert($0).inserted }
-        self.isUnordered = false
     }
 
     public init(arrayLiteral sessionIDs: String...) {
         self.init(sessionIDs)
     }
 
-    /// The stars of an unordered set (§4.6 "stars": the unordered stored
-    /// value).
-    public static func unordered(_ sessionIDs: Set<String>) -> StarredList {
-        var list = StarredList(sessionIDs.sorted())
-        list.isUnordered = true
-        return list
-    }
-
     public func contains(_ sessionID: String) -> Bool {
         sessionIDs.contains(sessionID)
     }
 
-    /// The ordered list this list stands for, given the fetched search
-    /// result: itself when ordered; for an unordered list, the conversations
-    /// in `results` newest first (the result's own order), then the others
-    /// by session ID (§4.6 "stars").
-    public func materialized(results: [ConversationSummary]) -> StarredList {
-        guard isUnordered else { return self }
-        var ordered: [String] = []
-        var placed = Set<String>()
-        for summary in results where contains(summary.sessionID) && placed.insert(summary.sessionID).inserted {
-            ordered.append(summary.sessionID)
-        }
-        ordered += sessionIDs.filter { !placed.contains($0) }.sorted()
-        return StarredList(ordered)
-    }
-
     /// One star toggled by a click on the star (§4.6 "stars"): a new star is
     /// added at the end; a removed star leaves the others in their order.
-    /// An unordered list is ordered first (`materialized`).
-    public func toggled(_ sessionID: String, results: [ConversationSummary]) -> StarredList {
-        var ids = materialized(results: results).sessionIDs
+    public func toggled(_ sessionID: String) -> StarredList {
+        var ids = sessionIDs
         if let index = ids.firstIndex(of: sessionID) {
             ids.remove(at: index)
         } else {
@@ -579,9 +558,9 @@ public struct StarredList: Equatable, Sendable, ExpressibleByArrayLiteral {
 
     /// The star removed (a Starred row dropped on Recent — §4.5 "row
     /// drag"); nil when it is not starred.
-    public func removing(_ sessionID: String, results: [ConversationSummary]) -> StarredList? {
+    public func removing(_ sessionID: String) -> StarredList? {
         guard contains(sessionID) else { return nil }
-        return toggled(sessionID, results: results)
+        return toggled(sessionID)
     }
 
     /// A row dropped on Starred (§4.5 "row drag" / "drop"): `sessionID`
@@ -589,12 +568,10 @@ public struct StarredList: Equatable, Sendable, ExpressibleByArrayLiteral {
     /// not. Conversations not shown in Starred keep their place in the list.
     /// `shown` is Starred's displayed order (session IDs). nil when the
     /// displayed order does not change — a row dropped where it already
-    /// shows changes and saves nothing, even with a hidden (running) star
+    /// shows changes and sends nothing, even with a hidden (running) star
     /// next to it — or when `before` is not in the list.
-    public func moving(
-        _ sessionID: String, before: String?, shown: [String], results: [ConversationSummary]
-    ) -> StarredList? {
-        let current = materialized(results: results).sessionIDs
+    public func moving(_ sessionID: String, before: String?, shown: [String]) -> StarredList? {
+        let current = sessionIDs
         guard before != sessionID else { return nil }
         if shown.contains(sessionID) {
             var reordered = shown.filter { $0 != sessionID }
@@ -614,47 +591,11 @@ public struct StarredList: Equatable, Sendable, ExpressibleByArrayLiteral {
         }
         return ids == current ? nil : StarredList(ids)
     }
-
-    /// §4.6: when an empty-query (browse) list is fetched, drop the stars of
-    /// session IDs that are not in it (the transcript was deleted); the
-    /// others keep their order. An unordered list becomes ordered here,
-    /// newest first. Returns nil when nothing changes (nothing to save).
-    /// Never call this with a filtered (search) result.
-    public func pruned(browseResults: [ConversationSummary]) -> StarredList? {
-        let present = Set(browseResults.map(\.sessionID))
-        let ordered = materialized(results: browseResults)
-        let result = StarredList(ordered.sessionIDs.filter { present.contains($0) })
-        return result == self ? nil : result
-    }
-}
-
-/// Reading and writing the stars (§4.6 "stars") in an injected
-/// `UserDefaults`.
-public enum StarredSessions {
-    /// The stored ordered list (`MainSurfaceDefaultsKeys.starredSessionList`)
-    /// when it is an array of strings (a repeated session ID counts once);
-    /// otherwise the unordered set an earlier app version stored
-    /// (`starredSessionIDs`), read but never removed; otherwise none.
-    public static func load(from defaults: UserDefaults) -> StarredList {
-        if let ordered = defaults.object(forKey: MainSurfaceDefaultsKeys.starredSessionList) as? [String] {
-            return StarredList(ordered)
-        }
-        if let unordered = defaults.stringArray(forKey: MainSurfaceDefaultsKeys.starredSessionIDs) {
-            return .unordered(Set(unordered))
-        }
-        return StarredList()
-    }
-
-    /// Persist the ordered list. The unordered set's key is left as it is.
-    public static func save(_ sessionIDs: [String], to defaults: UserDefaults) {
-        defaults.set(sessionIDs, forKey: MainSurfaceDefaultsKeys.starredSessionList)
-    }
 }
 
 /// The archived conversations (§4.6 "Archive", §8.63): an ordered list of
 /// session IDs, the most recently archived first — the Archive view's
-/// order. Archive is an app display setting persisted in UserDefaults
-/// (`ArchivedSessions`), like the stars.
+/// order. The daemon keeps the list (§4.2), like the stars.
 public struct ArchivedList: Equatable, Sendable, ExpressibleByArrayLiteral {
     /// The session IDs, each once, newest archive first.
     public private(set) var sessionIDs: [String]
@@ -682,47 +623,27 @@ public struct ArchivedList: Equatable, Sendable, ExpressibleByArrayLiteral {
         return ArchivedList([sessionID] + sessionIDs)
     }
 
-    /// `Unarchive` (and the automatic unarchive of a live conversation):
-    /// the conversation leaves the list; the others keep their order.
+    /// `Unarchive`: the conversation leaves the list; the others keep their
+    /// order.
     public func unarchiving(_ sessionID: String) -> ArchivedList {
-        removing([sessionID])
-    }
-
-    /// Every conversation in `sessionIDs` leaves the list.
-    public func removing(_ sessionIDs: Set<String>) -> ArchivedList {
-        ArchivedList(self.sessionIDs.filter { !sessionIDs.contains($0) })
-    }
-
-    /// §4.6 "Archive": when an empty-query (browse) list is fetched, drop
-    /// the session IDs that are not in it (the transcript was deleted).
-    /// Returns nil when nothing changes. Never call this with a filtered
-    /// (search) result.
-    public func pruned(browseResults: [ConversationSummary]) -> ArchivedList? {
-        let present = Set(browseResults.map(\.sessionID))
-        let result = ArchivedList(sessionIDs.filter { present.contains($0) })
-        return result == self ? nil : result
+        ArchivedList(sessionIDs.filter { $0 != sessionID })
     }
 }
 
-/// Reading and writing the archived conversations (§4.6 "Archive") in an
-/// injected `UserDefaults`.
-public enum ArchivedSessions {
-    /// The stored list (`MainSurfaceDefaultsKeys.archivedSessionList`) when
-    /// it is an array of strings (a repeated session ID counts once);
-    /// otherwise none.
-    public static func load(from defaults: UserDefaults) -> ArchivedList {
-        decode(defaults.object(forKey: MainSurfaceDefaultsKeys.archivedSessionList))
-    }
+/// A change to the stars or the archive the app sends to the daemon
+/// (§4.2: `star`, `unstar`, `archive`, `unarchive`).
+public enum MarkChange: Equatable, Sendable {
+    case star(sessionID: String, position: StarPosition)
+    case unstar(sessionID: String)
+    case archive(sessionID: String)
+    case unarchive(sessionID: String)
+}
 
-    /// A stored value that is not an array of strings reads as none.
-    public static func decode(_ stored: Any?) -> ArchivedList {
-        guard let ids = stored as? [String] else { return ArchivedList() }
-        return ArchivedList(ids)
-    }
-
-    public static func save(_ sessionIDs: [String], to defaults: UserDefaults) {
-        defaults.set(sessionIDs, forKey: MainSurfaceDefaultsKeys.archivedSessionList)
-    }
+/// Where a `star` request places the conversation in the starred list.
+public enum StarPosition: Equatable, Sendable {
+    case top
+    case bottom
+    case before(String)
 }
 
 /// The remembered set of closed headings (Running, Starred, Recent,
@@ -964,8 +885,7 @@ public enum UnifiedListBuilder {
     /// "Recent section"): the search result minus every conversation whose
     /// session_id matches a Running row (any tracked agent — the exclusion
     /// applies on every render) and minus the archived conversations.
-    /// Starred: the starred conversations in the stars' order (an unordered
-    /// list: newest first). Recent: the rest in the result's own order
+    /// Starred: the starred conversations in the stars' order. Recent: the rest in the result's own order
     /// (`updated_at` descending, as search returns it), uncapped here.
     public static func conversationRows(
         results: [ConversationSummary]?,
@@ -981,7 +901,7 @@ public enum UnifiedListBuilder {
         let runningIDs = runningSessionIDs(agents: agents)
         let archivedIDs = Set(archived.sessionIDs)
         let remaining = results.filter { !runningIDs.contains($0.sessionID) && !archivedIDs.contains($0.sessionID) }
-        let order = stars.materialized(results: results).sessionIDs
+        let order = stars.sessionIDs
         let rank = Dictionary(order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
         let starred = remaining.enumerated()
             .filter { rank[$0.element.sessionID] != nil }
@@ -1000,7 +920,8 @@ public enum UnifiedListBuilder {
     /// The Archive view's rows (§4.6 "Archive view"): the archived
     /// conversations that are in the search result, in the archived list's
     /// order (newest archive first), uncapped here. A conversation of a
-    /// Running row is never shown (it is live, so it is unarchived).
+    /// Running row is never shown (it is live, so the daemon unarchives
+    /// it).
     public static func archivedRows(
         results: [ConversationSummary]?,
         agents: [Agent],

@@ -5,8 +5,9 @@
 //! fake clock. Reading its broadcast channel lets every case assert the exact
 //! table and the exact event sequence.
 
+use shiibar_ccd::report::ReportPayload;
 use shiibar_cc_proto::{
-    HookEvent, NotificationType, ReconcileSession, RemovalReason, ReportPayload, SessionStartSource,
+    HookEvent, NotificationType, ReconcileSession, RemovalReason, SessionStartSource,
     Status,
 };
 use shiibar_ccd::clock::FakeClock;

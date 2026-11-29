@@ -353,26 +353,12 @@ dependencies = [
 
 [[package]]
 name = "shiibar-cc"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "anyhow",
- "libc",
- "rusqlite",
  "serde",
  "serde_json",
  "shiibar-cc-client",
- "shiibar-cc-proto",
- "tempfile",
- "unicode-normalization",
-]
-
-[[package]]
-name = "shiibar-cc-client"
-version = "0.11.1"
-dependencies = [
- "anyhow",
- "serde",
- "serde_json",
  "shiibar-cc-proto",
  "shiibar-ccd",
  "tempfile",
@@ -380,8 +366,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "shiibar-cc-client"
+version = "0.12.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "shiibar-cc-proto",
+]
+
+[[package]]
+name = "shiibar-cc-hook"
+version = "0.12.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "shiibar-cc-proto",
+ "tempfile",
+]
+
+[[package]]
 name = "shiibar-cc-proto"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -389,14 +395,17 @@ dependencies = [
 
 [[package]]
 name = "shiibar-ccd"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "anyhow",
+ "libc",
+ "rusqlite",
  "serde",
  "serde_json",
  "shiibar-cc-proto",
  "tempfile",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]

@@ -154,18 +154,18 @@ final class ConversationActionTests: XCTestCase {
         )
     }
 
-    // MARK: - CLI arguments (M44: Jump / Resume / Branch)
+    // MARK: - Daemon requests (Jump / Resume / Branch)
 
-    func testCliArgumentsForEachVerb() {
-        let cases: [(RowInvocation, String, [String])] = [
-            (.jump(target: "iterm2:TAB"), "apple-terminal", ["focus", "iterm2:TAB"]),
+    func testDaemonRequestForEachVerb() {
+        let cases: [(RowInvocation, String, DaemonRequest)] = [
+            (.jump(target: "iterm2:TAB"), "apple-terminal", .focus(target: "iterm2:TAB")),
             (.resume(sessionID: "S1", cwd: "/Users/example/demo"), "iterm2",
-             ["resume", "--cwd", "/Users/example/demo", "--terminal", "iterm2", "S1"]),
+             .openResumeWindow(cwd: "/Users/example/demo", sessionID: "S1", terminal: "iterm2", fork: false)),
             (.branch(sessionID: "S2", cwd: "/Users/example/demo"), "apple-terminal",
-             ["resume", "--cwd", "/Users/example/demo", "--terminal", "apple-terminal", "--fork", "S2"]),
+             .openResumeWindow(cwd: "/Users/example/demo", sessionID: "S2", terminal: "apple-terminal", fork: true)),
         ]
         for (invocation, terminal, expected) in cases {
-            XCTAssertEqual(invocation.cliArguments(terminal: terminal), expected, "\(invocation)")
+            XCTAssertEqual(invocation.daemonRequest(terminal: terminal), expected, "\(invocation)")
         }
     }
 }

@@ -1,5 +1,5 @@
 //! Minimal stderr logger (§4.2 Operations): level via `SHIIBAR_CC_LOG`
-//! (error/info/debug, default info). `report` receipt logs at debug,
+//! (error/info/debug, default info). `hook` receipt logs at debug,
 //! transitions and removals log at info.
 //!
 //! No external logging crate is pulled in for this — the need (leveled,

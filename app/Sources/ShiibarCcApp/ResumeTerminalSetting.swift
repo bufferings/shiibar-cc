@@ -63,8 +63,8 @@ final class ResumeTerminalSetting: ObservableObject {
         if let activeObserver { center.removeObserver(activeObserver) }
     }
 
-    /// The `--terminal` value Resume and Branch pass (§4.6).
-    var cliValue: String { terminal.cliValue }
+    /// The `terminal` value Resume and Branch send (§4.6).
+    var requestValue: String { terminal.requestValue }
 
     /// A pick in the segmented control: stored and applied at once (§4.5);
     /// every choice can be picked whether or not it is installed.
@@ -75,11 +75,11 @@ final class ResumeTerminalSetting: ObservableObject {
     }
 
     /// Connect the popover and the window (§4.6 "Resume and Branch"): Resume
-    /// and Branch pass this setting's value as `--terminal`, their enabled
+    /// and Branch send this setting's value as `terminal`, their enabled
     /// state follows availability, and every surface show decides
     /// availability again (after the show's existing work).
     func attach(to surface: MainSurfaceModel) {
-        surface.resumeTerminal = { [weak self] in self?.cliValue ?? ResumeTerminal.iterm2.cliValue }
+        surface.resumeTerminal = { [weak self] in self?.requestValue ?? ResumeTerminal.iterm2.requestValue }
         let previous = surface.onSurfaceShown
         surface.onSurfaceShown = { [weak self] in
             previous()

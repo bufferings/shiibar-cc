@@ -1,6 +1,6 @@
-# Stopping a running "Shiibar CC.app" (and its daemon) before replacing it.
-# Sourced by scripts/dev-install.sh and scripts/dev-reload.sh. Expects BUNDLE_ID,
-# so source scripts/lib/bundle.sh first.
+# Stopping a running app bundle (and its daemon) before replacing or removing
+# it. Sourced by the scripts/dev-*.sh scripts. Expects BUNDLE_ID, so source
+# scripts/lib/bundle.sh first.
 #
 # Why this exists: quitting the app does NOT reliably stop its daemon.
 # "App quit stops the daemon" (DESIGN.md §8.8) is implemented as a
@@ -16,6 +16,17 @@
 # then SIGKILL. Force-killing is safe: the daemon persists state.json on
 # every mutation, and on startup it handles a pre-existing socket file
 # (connect test -> no answer -> take over; both §4.2).
+
+# ere_escape <text>
+#
+# Prints <text> with every extended-regex special character backslash-escaped,
+# so a path can be used as a literal in a pgrep/pkill pattern. Bundle names
+# contain such characters ("." always, and "(" / ")" in
+# "Shiibar CC(Dev).app"); unescaped, "CC(Dev)" is a group that matches
+# "CCDev" and never the real path.
+ere_escape() {
+  printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'
+}
 
 # Poll until no process matches the pgrep -f pattern in $1, checking every
 # 0.2s for up to $2 attempts. Returns 0 once nothing matches, 1 if
@@ -39,8 +50,10 @@ wait_for_gone() {
 # described above.
 stop_app_and_daemon() {
   local app_path="$1"
-  local app_exe_pattern="$app_path/Contents/MacOS/ShiibarCcApp"
-  local daemon_pattern="$app_path/Contents/Helpers/shiibar-ccd"
+  local app_path_pattern
+  app_path_pattern="$(ere_escape "$app_path")"
+  local app_exe_pattern="$app_path_pattern/Contents/MacOS/ShiibarCcApp"
+  local daemon_pattern="$app_path_pattern/Contents/Helpers/shiibar-ccd"
   local state_dir="${SHIIBAR_CC_STATE_DIR:-$HOME/.local/state/shiibar-cc}"
   local sock="$state_dir/shiibar-ccd.sock"
 

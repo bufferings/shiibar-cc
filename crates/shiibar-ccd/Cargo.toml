@@ -10,6 +10,14 @@ tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
+# The conversations index (DESIGN.md §4.6).
+rusqlite = { workspace = true }
+# kill(2) and sysctl(2) for the live/past flag of conversations (§4.6).
+libc = { workspace = true }
+# NFC normalization at the search-matching boundary (DESIGN.md
+# 4.6 / 8.38(12)): the standard unicode-rs crate. Transitive additions on
+# the supply-chain axis (section 10): tinyvec and tinyvec_macros.
+unicode-normalization = "0.1.25"
 
 [dev-dependencies]
 tempfile = "3"

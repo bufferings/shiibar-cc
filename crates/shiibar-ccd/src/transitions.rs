@@ -3,8 +3,9 @@
 //! tested cell-by-cell without any daemon plumbing.
 
 use crate::state::AgentEntry;
+use crate::report::ReportPayload;
 use shiibar_cc_proto::{
-    HookEvent, NotificationType, ReconcileSession, ReportPayload, SessionStartSource, Status,
+    HookEvent, NotificationType, ReconcileSession, SessionStartSource, Status,
 };
 
 /// Result of applying one event to (possibly absent) existing state.
@@ -49,7 +50,8 @@ enum UnregisteredAction {
     Register(Status),
 }
 
-/// Apply a `report` (§4.1/§4.2 payload) to `existing` state for its target.
+/// Apply a hook's report (built from a `hook` request, §4.1) to `existing`
+/// state for its target.
 pub fn apply_report(existing: Option<&AgentEntry>, report: &ReportPayload, now: i64) -> Outcome {
     match report.event {
         HookEvent::SessionStart => apply_session_start(existing, report, now),

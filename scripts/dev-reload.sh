@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Dogfooding helper (DESIGN.md §5): rebuild debug binaries + the menu bar
 # app. Two modes:
-#   - No installed "Shiibar CC.app" (scripts/dev-install.sh not run yet, or
+#   - No installed "Shiibar CC(Dev).app" (scripts/dev-install.sh not run yet, or
 #     removed): just rebuilds, and daemon lifecycle stays manual per §4.2 —
 #     run `shiibar-ccd --foreground` yourself, then `swift run` the app
 #     against it (it attaches instead of spawning, task brief M4 §1).
-#   - An installed "Shiibar CC.app" exists: quits it, makes sure its daemon is
+#   - An installed "Shiibar CC(Dev).app" exists: quits it, makes sure its daemon is
 #     really gone (stop_app_and_daemon, scripts/lib/app-lifecycle.sh — see its
 #     header for why quitting the app is not enough), swaps in the freshly
 #     built binaries in place, re-signs with the
@@ -17,8 +17,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="${SHIIBAR_CC_APP_DIR:-$HOME/Applications}"
-APP_NAME="Shiibar CC.app"
-APP_PATH="$APP_DIR/$APP_NAME"
 
 # shellcheck source=scripts/lib/signing.sh
 source "$ROOT/scripts/lib/signing.sh"
@@ -29,8 +27,11 @@ source "$ROOT/scripts/lib/bundle.sh"
 # shellcheck source=scripts/lib/app-lifecycle.sh
 source "$ROOT/scripts/lib/app-lifecycle.sh"
 
-echo "==> Building shiibar-ccd / shiibar-cc (debug)..."
-(cd "$ROOT" && cargo build -p shiibar-ccd -p shiibar-cc)
+# The development install's name comes from bundle.sh (DEV_APP_NAME).
+APP_PATH="$APP_DIR/$DEV_APP_NAME"
+
+echo "==> Building shiibar-ccd / shiibar-cc / shiibar-cc-hook (debug)..."
+(cd "$ROOT" && cargo build -p shiibar-ccd -p shiibar-cc -p shiibar-cc-hook)
 
 echo "==> Building the menu bar app (debug)..."
 (cd "$ROOT/app" && swift build)
@@ -40,11 +41,12 @@ echo
 echo "Built:"
 echo "  $ROOT/target/debug/shiibar-ccd"
 echo "  $ROOT/target/debug/shiibar-cc"
+echo "  $ROOT/target/debug/shiibar-cc-hook"
 echo "  $APP_BIN_DIR/ShiibarCcApp"
 
 if [ -d "$APP_PATH" ]; then
   echo
-  echo "==> Hot-swapping the installed $APP_NAME"
+  echo "==> Hot-swapping the installed $DEV_APP_NAME"
 
   # Quit the app and make sure its daemon is really gone before swapping
   # binaries (stop_app_and_daemon, scripts/lib/app-lifecycle.sh — see its
@@ -54,6 +56,7 @@ if [ -d "$APP_PATH" ]; then
   install -m 755 "$APP_BIN_DIR/ShiibarCcApp" "$APP_PATH/Contents/MacOS/ShiibarCcApp"
   install -m 755 "$ROOT/target/debug/shiibar-ccd" "$APP_PATH/Contents/Helpers/shiibar-ccd"
   install -m 755 "$ROOT/target/debug/shiibar-cc" "$APP_PATH/Contents/Helpers/shiibar-cc"
+  install -m 755 "$ROOT/target/debug/shiibar-cc-hook" "$APP_PATH/Contents/Helpers/shiibar-cc-hook"
 
   # Re-sign with the stable local identity looked up from the keychain by
   # common name (scripts/lib/signing.sh — same lookup scripts/dev-install.sh

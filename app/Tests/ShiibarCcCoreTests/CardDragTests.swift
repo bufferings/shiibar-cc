@@ -138,7 +138,11 @@ final class CardDragTests: XCTestCase {
         startDrag(&state, "b")
         state.handle(.cardDragMoved(row("a", upper: true)))
         state.handle(.cardDragMoved(.gap(above: .heading(.starred), below: .row(key("a")))))
-        XCTAssertEqual(target(state), .starred(before: "a"), "Starred heading-frame gap: held")
+        XCTAssertEqual(target(state), .starred(before: "a"), "Starred heading-card gap: held")
+        state.handle(.cardDragMoved(row("a", upper: false)))
+        state.handle(.cardDragMoved(.gap(above: .row(key("a")), below: .row(key("b")))))
+        XCTAssertEqual(target(state), .starred(before: "b"), "the gap between two Starred cards: held")
+        state.handle(.cardDragMoved(row("a", upper: true)))
         state.handle(.cardDragMoved(.gap(above: .heading(.running), below: .row(.running(target: "t1")))))
         XCTAssertNil(target(state), "a gap inside Running is Running")
         state.handle(.cardDragMoved(row("a", upper: true)))
@@ -351,14 +355,14 @@ final class CardDragTests: XCTestCase {
         state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2))
         let next = state.handle(.rowClicked(key("b")))
         XCTAssertFalse(next.contains { if case .invoke = $0 { return true } else { return false } })
-        XCTAssertNotNil(state.pendingDeselect, "a single click on the accent row")
+        XCTAssertNotNil(state.pendingDeselect, "a single click on the active selected row")
     }
 
-    /// §4.5 "row drag": an accent selected Starred / Recent row held past
+    /// §4.5 "row drag": an active selected Starred / Recent row held past
     /// the double-click interval deselects at the release (the deferred
     /// deselect is timed from the press, so it is due at once); a drag
     /// started before the release never deselects.
-    func testAnAccentRowHeldPastTheIntervalDeselectsAtReleaseUnlessDragged() {
+    func testAnActiveSelectedRowHeldPastTheIntervalDeselectsAtReleaseUnlessDragged() {
         var held = populated()
         held.handle(.rowClicked(key("a")))
         held.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1, pressedAt: 100))
@@ -380,7 +384,7 @@ final class CardDragTests: XCTestCase {
         XCTAssertEqual(dragged.selection?.key, key("a"))
     }
 
-    /// §4.5 "row double-click" / "row drag": click a blue row, press it
+    /// §4.5 "row double-click" / "row drag": click an active selected row, press it
     /// again within the interval and hold past it — the deselect does not
     /// run while the button is down; the release is the double-click.
     func testASecondPressHeldOnTheBlueRowCancelsThePendingDeselect() {
@@ -490,8 +494,6 @@ final class CardDragTests: XCTestCase {
         XCTAssertEqual(faded, [.running(target: "t1"), key("h1"), key("h2")])
         XCTAssertNil(heading(state, .starred)?.hint)
         XCTAssertEqual(heading(state, .recent)?.hint, "Drop here to unstar")
-        state.handle(.cardDragMoved(row("a", upper: true)))
-        XCTAssertFalse(frameEmphasized(state), "no frame emphasis for a Starred row")
         // Closing Recent (a click without a press record) keeps the hint.
         state.handle(.headingClicked(.recent))
         XCTAssertEqual(heading(state, .recent)?.isOpen, false)
@@ -501,29 +503,17 @@ final class CardDragTests: XCTestCase {
         XCTAssertTrue(state.headings.allSatisfy { $0.hint == nil })
     }
 
-    func testFadedRowsHintsAndFrameEmphasisWhileARecentRowIsDragged() {
+    func testFadedRowsAndHintsWhileARecentRowIsDragged() {
         var state = populated()
         startDrag(&state, "h1")
         let faded = state.visibleRows.filter(state.isRowDimmed).map(\.id)
         XCTAssertEqual(faded, [.running(target: "t1"), key("h2")], "not the dragged row, not Starred rows")
         XCTAssertEqual(heading(state, .starred)?.hint, "Drop here to star")
         XCTAssertNil(heading(state, .recent)?.hint)
-        XCTAssertFalse(frameEmphasized(state))
-        state.handle(.cardDragMoved(row("a", upper: false)))
-        XCTAssertTrue(frameEmphasized(state), "the line is shown: the Starred frame is emphasized")
-        state.handle(.cardDragMoved(.outside))
-        XCTAssertFalse(frameEmphasized(state))
 
         var closed = populated(collapsed: [.starred])
         startDrag(&closed, "h1")
         XCTAssertEqual(heading(closed, .starred)?.hint, "Drop here to star", "also while closed")
-    }
-
-    private func frameEmphasized(_ state: UnifiedListState) -> Bool {
-        state.blocks.contains { block in
-            if case .frame(let frame) = block { return frame.id == .starred && frame.isEmphasized }
-            return false
-        }
     }
 
     // MARK: - Drop (§4.5)
@@ -536,18 +526,19 @@ final class CardDragTests: XCTestCase {
 
     func testDropReordersStarred() {
         var state = populated()
-        XCTAssertEqual(drop(&state, "c", at: row("a", upper: false)), [.persistStars(["a", "c", "b"])])
+        XCTAssertEqual(drop(&state, "c", at: row("a", upper: false)), [.sendMark(.star(sessionID: "c", position: .before("b")))])
         XCTAssertEqual(state.starredRows.map(\.sessionID), ["a", "c", "b"])
         XCTAssertEqual(state.selection?.key, key("c"), "the moved row stays selected")
         XCTAssertNil(state.cardDrag)
         XCTAssertEqual(drop(&state, "a", at: .element(.heading(.starred), upperHalf: true)), [],
                        "to the top it already holds: nothing")
-        XCTAssertEqual(drop(&state, "a", at: row("b", upper: false)), [.persistStars(["c", "b", "a"])])
+        XCTAssertEqual(drop(&state, "a", at: row("b", upper: false)), [.sendMark(.star(sessionID: "a", position: .bottom))])
+        XCTAssertEqual(state.stars, ["c", "b", "a"])
     }
 
     func testDropFromRecentStarsAtThePlace() {
         var state = populated()
-        XCTAssertEqual(drop(&state, "h2", at: row("b", upper: true)), [.persistStars(["a", "h2", "b", "c"])])
+        XCTAssertEqual(drop(&state, "h2", at: row("b", upper: true)), [.sendMark(.star(sessionID: "h2", position: .before("b")))])
         XCTAssertEqual(state.starredRows.map(\.sessionID), ["a", "h2", "b", "c"])
         XCTAssertEqual(state.recentRows.map(\.sessionID), ["h1"])
         XCTAssertEqual(state.selection?.key, key("h2"))
@@ -555,14 +546,15 @@ final class CardDragTests: XCTestCase {
 
     func testDropOnRecentUnstars() {
         var state = populated()
-        XCTAssertEqual(drop(&state, "a", at: .element(.heading(.recent), upperHalf: true)), [.persistStars(["b", "c"])])
+        XCTAssertEqual(drop(&state, "a", at: .element(.heading(.recent), upperHalf: true)), [.sendMark(.unstar(sessionID: "a"))])
+        XCTAssertEqual(state.stars, ["b", "c"])
         XCTAssertEqual(state.recentRows.map(\.sessionID), ["h1", "a", "h2"], "at its newest-first place")
         XCTAssertEqual(state.selection?.key, key("a"))
     }
 
     func testDropOnAClosedRecentUnstarsAndDeselects() {
         var state = populated(collapsed: [.recent])
-        XCTAssertEqual(drop(&state, "a", at: .element(.heading(.recent), upperHalf: true)), [.persistStars(["b", "c"])])
+        XCTAssertEqual(drop(&state, "a", at: .element(.heading(.recent), upperHalf: true)), [.sendMark(.unstar(sessionID: "a"))])
         XCTAssertNil(state.selection, "the row is in a closed section")
     }
 
@@ -589,14 +581,17 @@ final class CardDragTests: XCTestCase {
     func testRunningConversationsKeepTheirPlaceInTheList() {
         var state = populated(stars: ["a", "s1", "b", "c"])
         XCTAssertEqual(state.starredRows.map(\.sessionID), ["a", "b", "c"])
-        XCTAssertEqual(drop(&state, "c", at: row("a", upper: true)), [.persistStars(["c", "a", "s1", "b"])])
-        XCTAssertEqual(drop(&state, "a", at: row("b", upper: false)), [.persistStars(["c", "s1", "b", "a"])])
+        XCTAssertEqual(drop(&state, "c", at: row("a", upper: true)), [.sendMark(.star(sessionID: "c", position: .before("a")))])
+        XCTAssertEqual(state.stars, ["c", "a", "s1", "b"])
+        XCTAssertEqual(drop(&state, "a", at: row("b", upper: false)), [.sendMark(.star(sessionID: "a", position: .bottom))])
+        XCTAssertEqual(state.stars, ["c", "s1", "b", "a"])
     }
 
     func testDropOnAClosedStarredGoesToTheEndAndDeselects() {
         var state = populated(collapsed: [.starred])
         XCTAssertEqual(drop(&state, "h1", at: .element(.heading(.starred), upperHalf: false)),
-                       [.persistStars(["a", "b", "c", "h1"])])
+                       [.sendMark(.star(sessionID: "h1", position: .bottom))])
+        XCTAssertEqual(state.stars, ["a", "b", "c", "h1"])
         XCTAssertNil(state.selection, "the row is in a closed section")
     }
 
@@ -620,7 +615,7 @@ final class CardDragTests: XCTestCase {
                  stars: ["a", "b", "c"]),
             Case(name: "a refetch without the row",
                  event: .historyDelivered(browse.filter { $0.sessionID != "b" }, isFiltered: false),
-                 stars: ["a", "c"]),
+                 stars: ["a", "b", "c"]),
         ]
         for c in cases {
             var state = populated()
@@ -635,7 +630,7 @@ final class CardDragTests: XCTestCase {
             let effects = state.handle(c.event)
             XCTAssertNil(state.cardDrag, c.name)
             XCTAssertEqual(state.stars, c.stars, c.name)
-            XCTAssertFalse(effects.contains(.persistStars(["a", "b", "c"])), c.name)
+            XCTAssertFalse(effects.contains { if case .sendMark = $0 { return true } else { return false } }, c.name)
             // (The row that left the list is no longer selectable.)
             if c.name.hasPrefix("the row started") || c.name.hasPrefix("a refetch") {
                 continue

@@ -16,7 +16,7 @@ public enum MessageTransient: Equatable, Sendable {
     /// Refresh finished: the search and the reconcile both succeeded.
     case refreshDone
     /// Refresh finished: the search succeeded and the reconcile failed with
-    /// an error other than TCC (exit 3).
+    /// an error other than the Automation (TCC) denial.
     case refreshFailed
 
     public var text: String {
@@ -35,25 +35,39 @@ public enum MessageTransient: Equatable, Sendable {
     public static let displaySeconds: Double = 2
 }
 
+/// The result of Refresh's `{"cmd":"reconcile"}` request to the daemon
+/// (DESIGN.md §4.5 "running reconcile", §4.6).
+public enum ReconcileRequestOutcome: Equatable, Sendable {
+    /// The daemon answered with the round's reconcile status.
+    case answered(ReconcileStatus)
+    /// No answer: the daemon could not be reached, the connection ended
+    /// without a response, or the response was an error or unreadable.
+    case failed
+}
+
 /// What a finished Refresh shows (DESIGN.md §4.6 "search field" table),
-/// from the results of its search and its `shiibar-cc reconcile`:
+/// from the results of its search and its reconcile request:
 ///
-/// | search  | reconcile         | shown                                    |
-/// |---------|-------------------|------------------------------------------|
-/// | success | exit 0            | `✓ Refresh done` (transient)             |
-/// | success | exit 3 (TCC)      | no transient; the TCC warning row        |
-/// | success | any other failure | `Refresh failed` (transient)             |
-/// | failure | any               | no transient (the search pipeline shows  |
-/// |         |                   | `Search failed`); also the TCC warning   |
-/// |         |                   | row when the reconcile exited 3          |
+/// | search  | reconcile                         | shown                         |
+/// |---------|-----------------------------------|-------------------------------|
+/// | success | answered, no error, no denial     | `✓ Refresh done` (transient)  |
+/// | success | answered with a denied terminal   | no transient; the TCC warning |
+/// |         |                                   | row                           |
+/// | success | a failed gather, or no answer     | `Refresh failed` (transient)  |
+/// | failure | any                               | no transient (the search      |
+/// |         |                                   | pipeline shows `Search        |
+/// |         |                                   | failed`); also the TCC        |
+/// |         |                                   | warning row on a denial       |
 ///
-/// The `Search failed` error itself is set by the search pipeline for every
-/// search trigger (§4.6), so it is not part of this decision.
+/// A round never has both a gather error and a denial: a failed gather
+/// scans no terminal. The `Search failed` error itself is set by the search
+/// pipeline for every search trigger (§4.6), so it is not part of this
+/// decision.
 public struct RefreshOutcome: Equatable, Sendable {
     /// The transient that replaces `Refreshing…`; nil = the line clears.
     public let transient: MessageTransient?
-    /// The reconcile hit the Automation permission error (exit 3): raise the
-    /// shared warning row (§4.5 "making failures visible").
+    /// The reconcile hit the Automation permission error: raise the shared
+    /// warning row (§4.5 "making failures visible").
     public let raisesAutomationWarning: Bool
 
     public init(transient: MessageTransient?, raisesAutomationWarning: Bool) {
@@ -61,17 +75,30 @@ public struct RefreshOutcome: Equatable, Sendable {
         self.raisesAutomationWarning = raisesAutomationWarning
     }
 
-    public static func decide(searchSucceeded: Bool, reconcileExitCode: Int32) -> RefreshOutcome {
-        let permissionDenied = reconcileExitCode == 3
-        guard searchSucceeded else {
-            return RefreshOutcome(transient: nil, raisesAutomationWarning: permissionDenied)
+    public static func decide(searchSucceeded: Bool, reconcile: ReconcileRequestOutcome) -> RefreshOutcome {
+        enum Reconcile { case succeeded, denied, failed }
+        let result: Reconcile
+        switch reconcile {
+        case .failed:
+            result = .failed
+        case .answered(let status):
+            if status.error != nil {
+                result = .failed
+            } else if !status.permissionDenied.isEmpty {
+                result = .denied
+            } else {
+                result = .succeeded
+            }
         }
-        switch reconcileExitCode {
-        case 0:
+        guard searchSucceeded else {
+            return RefreshOutcome(transient: nil, raisesAutomationWarning: result == .denied)
+        }
+        switch result {
+        case .succeeded:
             return RefreshOutcome(transient: .refreshDone, raisesAutomationWarning: false)
-        case 3:
+        case .denied:
             return RefreshOutcome(transient: nil, raisesAutomationWarning: true)
-        default:
+        case .failed:
             return RefreshOutcome(transient: .refreshFailed, raisesAutomationWarning: false)
         }
     }
@@ -135,17 +162,18 @@ public enum MessageLine {
     }
 }
 
-/// What the app does after a row verb's subprocess exits (§4.5 / §4.6).
+/// What the app does after a row verb's request ends (§4.5 / §4.6).
 public enum RowInvocationOutcome: Equatable, Sendable {
-    /// Exit 0: the popover closes (the window stays). Resume / Branch re-run
-    /// the search right after (`refetchHistory`); Jump does not.
+    /// Success: the popover closes (the window stays). Resume / Branch
+    /// re-run the search right after (`refetchHistory`); Jump does not.
     case succeeded(refetchHistory: Bool)
-    /// Jump exit 2 (no such tab): no error, the popover stays open.
+    /// Jump found no tab to move to: no error, the popover stays open.
     case targetNotFound
-    /// Exit 3 (TCC): the shared warning row; the popover stays open.
+    /// The Automation (TCC) permission was denied: the shared warning row;
+    /// the popover stays open.
     case permissionDenied
     /// Any other failure: show `error` on the message line; the popover stays
-    /// open. (The exit code and stderr go to os_log — app side.)
+    /// open. (The failure goes to os_log — app side.)
     case failed(MessageLineError)
 
     /// Whether the popover closes after this outcome.
@@ -154,15 +182,15 @@ public enum RowInvocationOutcome: Equatable, Sendable {
         return false
     }
 
-    public static func classify(_ invocation: RowInvocation, exitCode: Int32) -> RowInvocationOutcome {
-        switch (invocation, exitCode) {
-        case (.jump, 0):
+    public static func classify(_ invocation: RowInvocation, result: RowVerbResult) -> RowInvocationOutcome {
+        switch (invocation, result) {
+        case (.jump, .succeeded):
             return .succeeded(refetchHistory: false)
-        case (.resume, 0), (.branch, 0):
+        case (.resume, .succeeded), (.branch, .succeeded):
             return .succeeded(refetchHistory: true)
-        case (.jump, 2):
+        case (.jump, .notFound):
             return .targetNotFound
-        case (_, 3):
+        case (_, .permissionDenied):
             return .permissionDenied
         case (.jump, _):
             return .failed(.jumpFailed)

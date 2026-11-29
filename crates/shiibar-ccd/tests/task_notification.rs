@@ -2,36 +2,30 @@
 //! UserPromptSubmit whose prompt starts with `<task-notification>` (Claude
 //! Code's automatic wake-up delivering a background-agent completion to the
 //! parent session) still drives the status transition, but the previous
-//! `task` survives. The filtering happens in the shared report extraction
-//! (`build_report`), so this exercises the real pipeline: raw hook JSON ->
-//! extraction -> daemon -> subscribe output.
+//! `task` survives. The filtering happens in the daemon's extraction from
+//! the `hook` request (`report::build_report`), so this exercises the real
+//! pipeline: hook request -> extraction -> state machine -> subscribe
+//! output.
 
 mod support;
 
 use serde_json::json;
-use shiibar_cc_proto::{extract::{build_report, ControllingProcess, HookEnv}, HookEvent, Status, SubscribeEvent};
+use shiibar_cc_proto::{HookEnv, HookEvent, Status, SubscribeEvent};
 use shiibar_ccd::clock::SystemClock;
 use std::sync::Arc;
-use support::TestDaemon;
+use support::{hook_request, TestDaemon};
 
 const ITERM_SESSION_ID: &str = "w0t0p0:11111111-1111-1111-1111-111111111111";
 
-const ITERM_ENV: HookEnv<'static> = HookEnv {
-    term_program: Some("iTerm.app"),
-    term_program_version: None,
-    iterm_session_id: Some(ITERM_SESSION_ID),
-};
-
-/// The `claude` process the report's ancestor walk is assumed to have found.
-fn hook_process() -> ControllingProcess {
-    ControllingProcess { pid: 4242, tty: "/dev/ttys000".into() }
+fn iterm_env() -> HookEnv {
+    support::iterm_env(ITERM_SESSION_ID)
 }
 
+/// The `claude` process the hook's ancestor walk is assumed to have found.
+const HOOK_PROCESS: (u32, &str) = (4242, "/dev/ttys000");
+
 async fn send(daemon: &TestDaemon, event: HookEvent, raw: serde_json::Value) {
-    let payload = build_report(event, &raw, &ITERM_ENV, Some(&hook_process()), 1)
-        .expect("extraction should succeed")
-        .expect("must not be dropped");
-    daemon.report(payload).await;
+    daemon.hook(hook_request(event, raw, iterm_env(), Some(HOOK_PROCESS), 1)).await;
 }
 
 #[tokio::test]

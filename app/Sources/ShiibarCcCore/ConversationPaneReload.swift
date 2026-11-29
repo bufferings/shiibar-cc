@@ -1,7 +1,7 @@
 // The conversation pane reload (DESIGN.md §4.6 "conversation pane reload",
 // §8.65): the pure decisions behind it. Which agent-table update is a
 // status-change trigger, and how a newly fetched message list relates to
-// the one on screen. The model (`MainSurfaceModel`) runs the subprocesses
+// the one on screen. The model (`MainSurfaceModel`) sends the daemon requests
 // and applies the surface-visibility condition; the page draws what Swift
 // decided (§4.6 "rendering engine": the page never decides semantics).
 
@@ -13,9 +13,9 @@ public enum ConversationPaneReload {
     /// status notification).
     public static let followUpSeconds: Double = 2
 
-    /// The pane's index run: catch-up only, no progress stream (its output
-    /// is not shown — §4.6).
-    public static let indexArguments = ["conversations", "index"]
+    /// The pane's index run: the same catch-up as the index on open, whose
+    /// progress lines the pane does not show (§4.6).
+    public static let indexRequest = DaemonRequest.conversationsIndex
 
     /// Trigger 1 (§4.6): the session_id to reload when the agent-table
     /// update from `before` to `after` changed the `status` of the Running

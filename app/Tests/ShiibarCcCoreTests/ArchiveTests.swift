@@ -2,7 +2,7 @@ import XCTest
 
 @testable import ShiibarCcCore
 
-/// The archived list and its storage (DESIGN.md §4.6 "Archive" / "saving").
+/// The archived list (DESIGN.md §4.6 "Archive").
 final class ArchivedListTests: XCTestCase {
     private func summaries(_ ids: [String]) -> [ConversationSummary] { ids.map { UL.summary($0) } }
 
@@ -21,40 +21,10 @@ final class ArchivedListTests: XCTestCase {
         let list: ArchivedList = ["c", "a", "b"]
         XCTAssertEqual(list.unarchiving("a").sessionIDs, ["c", "b"])
         XCTAssertEqual(list.unarchiving("x").sessionIDs, ["c", "a", "b"], "not archived: unchanged")
-        XCTAssertEqual(list.removing(["c", "b"]).sessionIDs, ["a"])
     }
 
     func testARepeatedSessionIDKeepsItsFirstPosition() {
         XCTAssertEqual(ArchivedList(["a", "b", "a", "c", "b"]).sessionIDs, ["a", "b", "c"])
-    }
-
-    /// §4.6: a browse list prunes the session IDs it does not hold (the
-    /// transcript was deleted); nil when nothing changes.
-    func testPruningByTheBrowseList() {
-        let list: ArchivedList = ["c", "gone", "a"]
-        XCTAssertEqual(list.pruned(browseResults: summaries(["a", "b", "c"]))?.sessionIDs, ["c", "a"])
-        XCTAssertNil(ArchivedList(["a"]).pruned(browseResults: summaries(["a", "b"])))
-    }
-
-    func testStorage() {
-        let defaults = InMemoryDefaults()
-        XCTAssertEqual(ArchivedSessions.load(from: defaults), [], "nothing stored")
-        ArchivedSessions.save(["b", "a"], to: defaults)
-        XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.archivedSessionList) as? [String], ["b", "a"])
-        XCTAssertEqual(ArchivedSessions.load(from: defaults).sessionIDs, ["b", "a"])
-        let malformed: [(String, Any)] = [("a string", "a"), ("a number", 3), ("mixed array", ["a", 1]),
-                                          ("dictionary", ["a": "b"])]
-        for (name, value) in malformed {
-            defaults.set(value, forKey: MainSurfaceDefaultsKeys.archivedSessionList)
-            XCTAssertEqual(ArchivedSessions.load(from: defaults), [], name)
-        }
-        defaults.set(["a", "b", "a"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
-        XCTAssertEqual(ArchivedSessions.load(from: defaults).sessionIDs, ["a", "b"], "first of a repeated ID")
-    }
-
-    /// The key follows the stars' naming.
-    func testKeyName() {
-        XCTAssertEqual(MainSurfaceDefaultsKeys.archivedSessionList, "cc.shiibar.archivedSessionList")
     }
 }
 
@@ -80,11 +50,9 @@ final class ArchiveStateTests: XCTestCase {
         return state
     }
 
-    private func persistedArchive(_ effects: [UnifiedListEffect]) -> [String]? {
-        for effect in effects {
-            if case .persistArchive(let ids) = effect { return ids }
-        }
-        return nil
+    /// The changes the effects send to the daemon.
+    private func sentMarks(_ effects: [UnifiedListEffect]) -> [MarkChange] {
+        effects.compactMap { if case .sendMark(let change) = $0 { return change } else { return nil } }
     }
 
     private func frameRows(_ state: UnifiedListState, _ id: ListFrameID) -> [String]? {
@@ -110,20 +78,13 @@ final class ArchiveStateTests: XCTestCase {
         XCTAssertFalse(s.visibleRows.contains { ["c", "e"].contains($0.sessionID) })
     }
 
-    /// Stored values holding both a star and an archive: the star goes (an
-    /// archived conversation has none) and is persisted, so an Unarchive
-    /// never brings a hidden star back.
-    func testAnArchivedConversationWithAStarLosesTheStar() {
+    /// An archived conversation never shows in Starred, even when a list
+    /// holds both (the daemon removes the star when it archives).
+    func testAnArchivedConversationIsNotShownInStarred() {
         var s = UnifiedListState(home: UL.home, now: UL.now, stars: ["c", "a"], archived: ["c"])
-        let effects = s.handle(.historyDelivered(browse, isFiltered: false))
-        XCTAssertEqual(s.stars.sessionIDs, ["a"])
-        XCTAssertTrue(effects.contains(.persistStars(["a"])))
+        XCTAssertEqual(s.handle(.historyDelivered(browse, isFiltered: false)), [])
         XCTAssertEqual(s.starredRows.map(\.sessionID), ["a"])
         XCTAssertEqual(s.recentRows.map(\.sessionID), ["b", "d", "e"])
-        s.handle(.archivedMenuItemChosen)
-        s.handle(.unarchiveRequested(sessionID: "c"))
-        XCTAssertEqual(s.starredRows.map(\.sessionID), ["a"])
-        XCTAssertEqual(s.recentRows.map(\.sessionID), ["b", "c", "d", "e"])
     }
 
     func testSearchingLeavesArchivedConversationsOut() {
@@ -161,8 +122,7 @@ final class ArchiveStateTests: XCTestCase {
         let effects = s.handle(.archiveRequested(sessionID: "a"))
         XCTAssertEqual(s.archived.sessionIDs, ["a"])
         XCTAssertEqual(s.stars.sessionIDs, ["b"])
-        XCTAssertTrue(effects.contains(.persistStars(["b"])))
-        XCTAssertEqual(persistedArchive(effects), ["a"])
+        XCTAssertEqual(sentMarks(effects), [.archive(sessionID: "a")], "one request: the daemon removes the star")
         XCTAssertFalse(effects.contains(.refetchHistory), "no new search")
         XCTAssertEqual(s.starredRows.map(\.sessionID), ["b"])
         XCTAssertFalse(s.recentRows.contains { $0.sessionID == "a" })
@@ -172,7 +132,7 @@ final class ArchiveStateTests: XCTestCase {
         s.handle(.archiveRequested(sessionID: "c"))
         s.handle(.archivedMenuItemChosen)
         let back = s.handle(.unarchiveRequested(sessionID: "a"))
-        XCTAssertEqual(persistedArchive(back), ["c"])
+        XCTAssertEqual(sentMarks(back), [.unarchive(sessionID: "a")])
         XCTAssertEqual(s.stars.sessionIDs, ["b"], "the star does not come back")
         s.handle(.leaveArchiveView)
         XCTAssertEqual(s.recentRows.map(\.sessionID), ["a", "d", "e"])
@@ -239,36 +199,18 @@ final class ArchiveStateTests: XCTestCase {
         XCTAssertEqual(s.handle(.moreButtonClicked(key("b"))), [])
     }
 
-    // MARK: - The automatic unarchive (a state rule)
+    // MARK: - The automatic unarchive (the daemon's)
 
-    func testALiveConversationIsNeverArchived() {
-        struct Case {
-            let name: String
-            let agents: [Agent]
-            let results: [ConversationSummary]
-        }
-        let cases = [
-            Case(name: "the first list after launch: a Running row", agents: [UL.agent("t1", session: "a")],
-                 results: browse),
-            Case(name: "the search result reports it live", agents: [],
-                 results: [UL.summary("a", live: true), UL.summary("b")]),
-        ]
-        for c in cases {
-            var s = UnifiedListState(home: UL.home, now: UL.now, archived: ["a", "b"])
-            var effects: [UnifiedListEffect] = []
-            if !c.agents.isEmpty { effects += s.handle(.agentsUpdated(c.agents)) }
-            effects += s.handle(.historyDelivered(c.results, isFiltered: false))
-            XCTAssertEqual(s.archived.sessionIDs, ["b"], c.name)
-            XCTAssertNotNil(persistedArchive(effects), c.name)
-        }
-    }
-
-    func testARunningRowThatGainsItsSessionLaterUnarchives() {
-        var s = state(archived: ["a"], agents: [UL.agent("t1", session: "")])
-        XCTAssertEqual(s.archived.sessionIDs, ["a"])
-        let effects = s.handle(.agentsUpdated([UL.agent("t1", session: "a")]))
+    /// §4.6: the app does not unarchive a live conversation itself; the
+    /// daemon does, and its lists arrive with `.marksDelivered`.
+    func testTheAppLeavesTheAutomaticUnarchiveToTheDaemon() {
+        var s = UnifiedListState(home: UL.home, now: UL.now, archived: ["a", "b"])
+        var effects = s.handle(.agentsUpdated([UL.agent("t1", session: "a")]))
+        effects += s.handle(.historyDelivered([UL.summary("a"), UL.summary("b", live: true)], isFiltered: false))
+        XCTAssertEqual(s.archived.sessionIDs, ["a", "b"])
+        XCTAssertEqual(sentMarks(effects), [])
+        s.handle(.marksDelivered(starred: [], archived: []))
         XCTAssertEqual(s.archived.sessionIDs, [])
-        XCTAssertEqual(persistedArchive(effects), [])
     }
 
     /// A menu opened before the conversation became live: its `Archive`
@@ -501,6 +443,8 @@ final class ArchiveStateTests: XCTestCase {
         XCTAssertEqual(s.page, .list)
         XCTAssertTrue(s.isArchiveView)
         XCTAssertEqual(frameRows(s, .archived), ["d", "c"])
+        s.handle(.marksDelivered(starred: [], archived: ["d", "c"]))
+        XCTAssertTrue(s.isArchiveView)
         s.handle(.leaveArchiveView)
         XCTAssertEqual(s.runningRows.map(\.sessionID), ["a"])
     }
@@ -512,18 +456,19 @@ final class ArchiveStateTests: XCTestCase {
         XCTAssertFalse(s.isArchiveView)
         XCTAssertNil(s.selection, "deselected, although the row is now in Recent")
         XCTAssertTrue(effects.contains(.restoreListScroll))
-        XCTAssertEqual(persistedArchive(effects), [])
+        XCTAssertEqual(sentMarks(effects), [.unarchive(sessionID: "a")])
         XCTAssertEqual(s.recentRows.map(\.sessionID), ["a", "b", "c", "d", "e"])
     }
 
-    func testTheLastAutomaticUnarchiveOrPruneReturnsToTheNormalList() {
-        var live = archiveView(archived: ["a"])
-        live.handle(.agentsUpdated([UL.agent("t1", session: "a")]))
-        XCTAssertFalse(live.isArchiveView)
-        var pruned = archiveView(archived: ["a"])
-        pruned.handle(.historyDelivered([UL.summary("b")], isFiltered: false))
-        XCTAssertFalse(pruned.isArchiveView)
-        XCTAssertEqual(pruned.archived, [])
+    /// The daemon's automatic unarchive or drop of the last archived
+    /// conversation (an empty archived list delivered) returns to the
+    /// normal list.
+    func testTheLastAutomaticUnarchiveOrDropReturnsToTheNormalList() {
+        var s = archiveView(archived: ["a"])
+        let effects = s.handle(.marksDelivered(starred: [], archived: []))
+        XCTAssertFalse(s.isArchiveView)
+        XCTAssertTrue(effects.contains(.restoreListScroll))
+        XCTAssertEqual(s.archived, [])
     }
 
     func testEscDecisionInTheArchiveView() {
@@ -551,10 +496,12 @@ final class ArchiveStateTests: XCTestCase {
     // MARK: - The pane's show result
 
     func testShowOutcome() {
-        XCTAssertEqual(ConversationShowOutcome.classify(exitCode: 0, isRunningRow: true), .messages)
-        XCTAssertEqual(ConversationShowOutcome.classify(exitCode: 2, isRunningRow: true), .noConversation)
-        XCTAssertEqual(ConversationShowOutcome.classify(exitCode: 2, isRunningRow: false), .unavailable)
-        XCTAssertEqual(ConversationShowOutcome.classify(exitCode: 1, isRunningRow: true), .failed)
-        XCTAssertEqual(ConversationShowOutcome.classify(exitCode: 1, isRunningRow: false), .failed)
+        let found = ConversationShowResponse.conversation(
+            ConversationDetail(sessionID: "s", cwd: nil, title: nil, messages: []))
+        XCTAssertEqual(ConversationShowOutcome.classify(response: found, isRunningRow: true), .messages)
+        XCTAssertEqual(ConversationShowOutcome.classify(response: .notInIndex, isRunningRow: true), .noConversation)
+        XCTAssertEqual(ConversationShowOutcome.classify(response: .notInIndex, isRunningRow: false), .unavailable)
+        XCTAssertEqual(ConversationShowOutcome.classify(response: .failed, isRunningRow: true), .failed)
+        XCTAssertEqual(ConversationShowOutcome.classify(response: .failed, isRunningRow: false), .failed)
     }
 }

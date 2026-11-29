@@ -5,20 +5,21 @@ import XCTest
 
 /// Archive through the shared model (DESIGN.md §4.6 "Archive" / "Archive
 /// view" / "conversation pane", §4.5 "⌄ menu"): the more button's menu
-/// (never shown — a spy stands for it), the saved archived list, the
+/// (never shown — a spy stands for it), the changes sent to the daemon, the
 /// Archive view's search field and scroll requests, and the pane's `No
 /// conversation to show`. Every outward action is a spy; defaults are in
 /// memory.
 @MainActor
 final class ArchiveModelTests: XCTestCase {
+    @MainActor
     private final class Spy {
-        var searches: [(arguments: [String], completion: @MainActor (CLIRunResult) -> Void)] = []
-        var shows: [(arguments: [String], completion: @MainActor (CLIRunResult) -> Void)] = []
-        /// The index on open (`--json`).
-        var indexCompletions: [@MainActor (Int32) -> Void] = []
-        /// The conversation pane's own index runs (no `--json`).
-        var paneIndexCompletions: [@MainActor (Int32) -> Void] = []
-        var commands: [(arguments: [String], completion: @MainActor (Int32) -> Void)] = []
+        let requester = StubDaemonRequester()
+        var searches: [StubDaemonRequester.Sent] { requester.searches }
+        var shows: [StubDaemonRequester.Sent] { requester.shows }
+        /// The index on open.
+        var indexes: [StubDaemonRequester.Stream] { requester.openIndexes }
+        /// The conversation pane's own index runs.
+        var paneIndexes: [StubDaemonRequester.Stream] { requester.paneIndexes }
         var rowMenus: [(items: [RowMenuItem], completion: @MainActor (RowMenuCommand?) -> Void)] = []
     }
 
@@ -33,30 +34,11 @@ final class ArchiveModelTests: XCTestCase {
     private func makeModel() -> MainSurfaceModel {
         spy = Spy()
         let spy = self.spy
-        let launchers = ConversationsLaunchers(
-            search: { arguments, _, completion in
-                spy.searches.append((arguments, completion))
-                return ConversationsProcess(process: Process())
-            },
-            show: { arguments, _, completion in
-                spy.shows.append((arguments, completion))
-                return ConversationsProcess(process: Process())
-            },
-            index: { arguments, _, _, completion in
-                if arguments.contains("--json") {
-                    spy.indexCompletions.append(completion)
-                } else {
-                    spy.paneIndexCompletions.append(completion)
-                }
-                return ConversationsProcess(process: Process())
-            }
-        )
         let model = MainSurfaceModel(
             home: "/Users/example",
             defaults: defaults,
             textSize: TextSizeStore(defaults: defaults),
-            launchers: launchers,
-            runCommand: { arguments, completion in spy.commands.append((arguments, completion)) },
+            requester: spy.requester,
             schedule: { _, _ in },
             markReadSchedule: { _, _ in }
         )
@@ -71,18 +53,18 @@ final class ArchiveModelTests: XCTestCase {
         return #"{"conversations":[\#(items.joined(separator: ","))]}"#
     }
 
-    private func ok(_ stdout: String) -> CLIRunResult { CLIRunResult(exitCode: 0, stdout: stdout, stderr: "") }
 
     private func openPopover(_ model: MainSurfaceModel, delivering ids: [String]) {
         model.surfaceDidShow(.popover)
-        spy.indexCompletions.last?(0)
-        spy.searches.last?.completion(ok(resultJSON(ids)))
+        spy.indexes.last?.finish(succeeded: true)
+        spy.searches.last?.reply(resultJSON(ids))
     }
 
     private func key(_ id: String) -> UnifiedRowKey { .conversation(sessionID: id) }
 
-    private func storedArchive() -> [String]? {
-        defaults.object(forKey: MainSurfaceDefaultsKeys.archivedSessionList) as? [String]
+    /// The changes sent to the daemon, in order.
+    private func sentMarks() -> [DaemonRequest] {
+        spy.requester.sent.map(\.request).filter { if case .mark = $0 { return true } else { return false } }
     }
 
     // MARK: - The more button's menu
@@ -97,7 +79,7 @@ final class ArchiveModelTests: XCTestCase {
         XCTAssertNil(model.list.selection, "the click selects nothing")
         spy.rowMenus[0].completion(.archive)
         XCTAssertNil(model.openRowMenuKey)
-        XCTAssertEqual(storedArchive(), ["a"])
+        XCTAssertEqual(sentMarks(), [.mark(.archive(sessionID: "a"))])
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["b"])
         XCTAssertEqual(spy.searches.count, searches, "shown at once, without a new search")
     }
@@ -108,15 +90,15 @@ final class ArchiveModelTests: XCTestCase {
         model.moreButtonClicked(key("a"), anchor: NSView())
         spy.rowMenus[0].completion(nil)
         XCTAssertNil(model.openRowMenuKey)
-        XCTAssertNil(storedArchive())
+        XCTAssertEqual(sentMarks(), [])
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a"])
     }
 
     func testALiveRowsMenuHasADisabledArchive() {
         let model = makeModel()
         model.surfaceDidShow(.popover)
-        spy.indexCompletions.last?(0)
-        spy.searches.last?.completion(ok(resultJSON(["a"], live: ["a"])))
+        spy.indexes.last?.finish(succeeded: true)
+        spy.searches.last?.reply(resultJSON(["a"], live: ["a"]))
         model.moreButtonClicked(key("a"), anchor: NSView())
         XCTAssertEqual(spy.rowMenus.first?.items, [RowMenuItem(command: .archive, title: "Archive", isEnabled: false)])
     }
@@ -132,8 +114,8 @@ final class ArchiveModelTests: XCTestCase {
     // MARK: - The Archive view through the model
 
     func testTheArchiveViewKeepsTheQueryAndSwitchesThePlaceholder() {
-        defaults.set(["b"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["b"]))
         openPopover(model, delivering: ["a", "b"])
         model.query = "x"
         XCTAssertEqual(model.list.searchPlaceholder, "Search (2+ characters)")
@@ -148,35 +130,36 @@ final class ArchiveModelTests: XCTestCase {
     }
 
     func testUnarchiveFromTheArchiveViewMenu() {
-        defaults.set(["b", "a"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["b", "a"]))
         openPopover(model, delivering: ["a", "b", "c"])
         model.archivedMenuItemChosen()
         model.moreButtonClicked(key("a"), anchor: NSView())
         XCTAssertEqual(spy.rowMenus.first?.items, [RowMenuItem(command: .unarchive, title: "Unarchive", isEnabled: true)])
         spy.rowMenus[0].completion(.unarchive)
-        XCTAssertEqual(storedArchive(), ["b"])
+        XCTAssertEqual(sentMarks(), [.mark(.unarchive(sessionID: "a"))])
         XCTAssertEqual(model.list.archivedRows.map(\.sessionID), ["b"])
     }
 
-    /// §4.6: the archived list survives a relaunch (a new model on the same
-    /// defaults).
-    func testArchivedConversationsSurviveARelaunch() {
+    /// §4.2: the daemon keeps the archived list; the app stores nothing,
+    /// and a relaunched model shows the list the daemon sends.
+    func testTheArchivedListComesFromTheDaemonAfterARelaunch() {
         let first = makeModel()
         openPopover(first, delivering: ["a", "b"])
         first.moreButtonClicked(key("a"), anchor: NSView())
         spy.rowMenus[0].completion(.archive)
         let relaunched = makeModel()
         openPopover(relaunched, delivering: ["a", "b"])
-        XCTAssertEqual(relaunched.list.archived.sessionIDs, ["a"])
+        XCTAssertEqual(relaunched.list.archived.sessionIDs, [])
+        relaunched.marksDelivered(MarkLists(archived: ["a"]))
         XCTAssertEqual(relaunched.list.recentRows.map(\.sessionID), ["b"])
     }
 
     /// §4.6 "Archive view": not remembered — closing the popover, and a
     /// switch to the window, show the normal list next time.
     func testClosingTheSurfaceReturnsToTheNormalList() {
-        defaults.set(["a"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["a"]))
         openPopover(model, delivering: ["a", "b"])
         model.archivedMenuItemChosen()
         model.surfaceDidHide(.popover)
@@ -191,8 +174,8 @@ final class ArchiveModelTests: XCTestCase {
     /// scroll position returns. Until the list has scrolled for the switch,
     /// no scroll position is recorded over the one just set.
     func testScrollRequestsAroundTheArchiveView() {
-        defaults.set(["a"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["a"]))
         openPopover(model, delivering: ["a", "b", "c"])
         let normal = ListScrollAnchor(key: key("c"), offset: 12)
         model.listScrollAnchor = normal
@@ -215,8 +198,8 @@ final class ArchiveModelTests: XCTestCase {
     /// position, or its row left the normal list: the top, not the Archive
     /// view's offset.
     func testReturningWithoutAUsableAnchorScrollsToTheTop() {
-        defaults.set(["a"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["a"]))
         openPopover(model, delivering: ["a", "b", "c"])
         model.archivedMenuItemChosen()
         model.listScrollAnchor = ListScrollAnchor(key: key("a"), offset: 3)
@@ -230,7 +213,7 @@ final class ArchiveModelTests: XCTestCase {
         // While the Archive view is shown, a new browse result no longer
         // holds the anchor's conversation.
         model.refresh()
-        spy.searches.last?.completion(ok(resultJSON(["a", "b"])))
+        spy.searches.last?.reply(resultJSON(["a", "b"]))
         model.archivedMenuItemChosen()
         XCTAssertFalse(model.list.isArchiveView)
         XCTAssertEqual(model.scrollToTopRequest, 4, "its row left the normal list: the top")
@@ -282,7 +265,7 @@ final class ArchiveModelTests: XCTestCase {
               cwd: "/Users/example/demo", task: nil, message: nil, createdAt: 1, since: 0, lastSeen: 0)
     }
 
-    func testARunningRowsShowExitTwoShowsNoConversationAndReruns() {
+    func testARunningRowsShowNotInIndexShowsNoConversationAndReruns() {
         let model = makeModel()
         model.agentsUpdated([agent("iterm2:T1", session: "s1")])
         openPopover(model, delivering: ["a"])
@@ -290,10 +273,10 @@ final class ArchiveModelTests: XCTestCase {
         model.viewClicked()
         // A Running row's conversation: index first, then show (§4.6).
         XCTAssertTrue(spy.shows.isEmpty)
-        XCTAssertEqual(spy.paneIndexCompletions.count, 1)
-        spy.paneIndexCompletions[0](0)
-        XCTAssertEqual(spy.shows.map(\.arguments), [["conversations", "show", "s1", "--json"]])
-        spy.shows[0].completion(CLIRunResult(exitCode: 2, stdout: "", stderr: ""))
+        XCTAssertEqual(spy.paneIndexes.count, 1)
+        spy.paneIndexes[0].finish(succeeded: true)
+        XCTAssertEqual(spy.shows.map(\.request), [.conversationsShow(sessionID: "s1")])
+        spy.shows[0].reply(StubReply.notInIndex)
         XCTAssertTrue(model.paneShowsNoConversation)
         XCTAssertNil(model.paneLoadError, "not the one-line error")
         XCTAssertEqual(ConversationPaneModel.noMessagesText, "No conversation to show")
@@ -305,21 +288,21 @@ final class ArchiveModelTests: XCTestCase {
         model.refresh()
         XCTAssertEqual(spy.searches.count, searches + 1)
         XCTAssertEqual(spy.shows.count, 1, "not before the search result")
-        spy.searches.last?.completion(ok(resultJSON(["a", "s1"])))
+        spy.searches.last?.reply(resultJSON(["a", "s1"]))
         XCTAssertEqual(spy.shows.count, 2, "after the search result")
-        XCTAssertEqual(spy.shows[1].arguments, ["conversations", "show", "s1", "--json"])
+        XCTAssertEqual(spy.shows[1].request, .conversationsShow(sessionID: "s1"))
         XCTAssertTrue(model.paneShowsNoConversation, "kept while reloading")
-        spy.shows[1].completion(CLIRunResult(exitCode: 2, stdout: "", stderr: ""))
+        spy.shows[1].reply(StubReply.notInIndex)
         XCTAssertTrue(model.paneShowsNoConversation)
         XCTAssertNil(model.paneLoadError)
 
         // Choosing the row again runs index and show again.
         model.backClicked()
         model.viewClicked()
-        XCTAssertEqual(spy.paneIndexCompletions.count, 2)
-        spy.paneIndexCompletions[1](0)
+        XCTAssertEqual(spy.paneIndexes.count, 2)
+        spy.paneIndexes[1].finish(succeeded: true)
         XCTAssertEqual(spy.shows.count, 3)
-        spy.shows[2].completion(ok(#"{"session_id":"s1","cwd":"/Users/example/demo","title":"t","messages":[]}"#))
+        spy.shows[2].reply(StubReply.show(#"{"session_id":"s1","cwd":"/Users/example/demo","title":"t","messages":[]}"#))
         XCTAssertFalse(model.paneShowsNoConversation)
         XCTAssertNil(model.paneLoadError)
     }
@@ -333,46 +316,46 @@ final class ArchiveModelTests: XCTestCase {
         openPopover(model, delivering: ["a"])
         model.rowClicked(.running(target: "iterm2:T1"))
         model.viewClicked()
-        spy.paneIndexCompletions.last?(0)
-        spy.shows[0].completion(CLIRunResult(exitCode: 2, stdout: "", stderr: ""))
+        spy.paneIndexes.last?.finish(succeeded: true)
+        spy.shows[0].reply(StubReply.notInIndex)
         XCTAssertTrue(model.paneShowsNoConversation)
         model.agentsUpdated([])
         XCTAssertEqual(spy.shows.count, 1, "awaiting the refetch: still the Running row")
-        spy.searches.last?.completion(ok(resultJSON(["s1", "a"])))
+        spy.searches.last?.reply(resultJSON(["s1", "a"]))
         XCTAssertEqual(model.list.selection?.key, key("s1"))
         XCTAssertEqual(spy.shows.count, 2)
-        XCTAssertEqual(spy.shows[1].arguments, ["conversations", "show", "s1", "--json"])
+        XCTAssertEqual(spy.shows[1].request, .conversationsShow(sessionID: "s1"))
         XCTAssertFalse(model.paneShowsNoConversation)
     }
 
-    func testAHistoryRowsShowExitTwoKeepsTheErrorLine() {
+    func testAHistoryRowsShowNotInIndexKeepsTheErrorLine() {
         let model = makeModel()
         openPopover(model, delivering: ["a"])
         model.rowClicked(key("a"))
         model.viewClicked()
-        spy.shows[0].completion(CLIRunResult(exitCode: 2, stdout: "", stderr: ""))
+        spy.shows[0].reply(StubReply.notInIndex)
         XCTAssertEqual(model.paneLoadError, MainSurfaceModel.unavailableText)
         XCTAssertFalse(model.paneShowsNoConversation)
         // Refresh reloads a History row's conversation too (§4.6 trigger 3);
         // a reload that fails keeps the error line.
         model.refresh()
         XCTAssertEqual(spy.shows.count, 1, "not before the search result")
-        spy.searches.last?.completion(ok(resultJSON(["a"])))
+        spy.searches.last?.reply(resultJSON(["a"]))
         XCTAssertEqual(spy.shows.count, 2)
         XCTAssertEqual(model.paneLoadError, MainSurfaceModel.unavailableText, "kept while reloading")
-        spy.shows[1].completion(CLIRunResult(exitCode: 2, stdout: "", stderr: ""))
+        spy.shows[1].reply(StubReply.notInIndex)
         XCTAssertEqual(model.paneLoadError, MainSurfaceModel.unavailableText)
         XCTAssertFalse(model.paneShowsNoConversation)
     }
 
-    func testAnArchiveViewRowsShowExitTwoKeepsTheErrorLine() {
-        defaults.set(["a"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
+    func testAnArchiveViewRowsShowNotInIndexKeepsTheErrorLine() {
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["a"]))
         openPopover(model, delivering: ["a"])
         model.archivedMenuItemChosen()
         model.rowClicked(key("a"))
         model.viewClicked()
-        spy.shows[0].completion(CLIRunResult(exitCode: 2, stdout: "", stderr: ""))
+        spy.shows[0].reply(StubReply.notInIndex)
         XCTAssertEqual(model.paneLoadError, MainSurfaceModel.unavailableText)
         XCTAssertFalse(model.paneShowsNoConversation)
     }
