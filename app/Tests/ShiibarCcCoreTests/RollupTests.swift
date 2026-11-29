@@ -44,7 +44,7 @@ final class RollupTests: XCTestCase {
     }
 
     /// DESIGN.md §4.5 "visual source of truth": the corner dot is orange
-    /// while any agent is waiting, else the accent color while any agent is
+    /// while any agent is waiting, else blue while any agent is
     /// unreviewed, else absent — whatever the glyph.
     func testCornerDotPrefersWaitingOverUnreviewed() {
         struct Case {

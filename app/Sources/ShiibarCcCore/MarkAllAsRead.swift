@@ -1,6 +1,6 @@
 // The ⌄ menu's `Mark all as read` (DESIGN.md §4.5 "⌄ menu", §8.24): clears
 // the unreviewed flag of every session by sending `seen` to the daemon once
-// per unreviewed target. It clears the accent-color dots only; a
+// per unreviewed target. It clears the blue unreviewed dots only; a
 // waiting session's orange stays until it stops waiting (§3.1). Delivered
 // Notification Center notifications are not touched (§8.24).
 

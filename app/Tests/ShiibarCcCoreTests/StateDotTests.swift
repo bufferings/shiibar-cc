@@ -2,7 +2,7 @@ import XCTest
 @testable import ShiibarCcCore
 
 /// DESIGN.md §3.1: one dot standing for several sessions is orange when any
-/// is waiting, else the accent color when any is unreviewed, else absent.
+/// is waiting, else blue when any is unreviewed, else absent.
 final class StateDotTests: XCTestCase {
     func testWaitingTakesPriorityOverUnreviewed() {
         let cases: [(hasWaiting: Bool, hasUnreviewed: Bool, expected: StateDot?)] = [

@@ -1242,7 +1242,7 @@ final class MainSurfaceModelTests: XCTestCase {
             let expectDeselect: Bool
         }
         let cases = [
-            Case(name: "accent at the press", surfaceWasKey: true, searchFieldFocused: false, expectDeselect: true),
+            Case(name: "active at the press", surfaceWasKey: true, searchFieldFocused: false, expectDeselect: true),
             Case(name: "search field focus at the press", surfaceWasKey: true, searchFieldFocused: true, expectDeselect: false),
             Case(name: "not key at the press", surfaceWasKey: false, searchFieldFocused: false, expectDeselect: false),
         ]
@@ -1273,7 +1273,7 @@ final class MainSurfaceModelTests: XCTestCase {
 
     /// §4.5 "row double-click" through the model: a double-click runs Jump
     /// (Running row) or Resume (History row) with the spy, in the popover and
-    /// in the window, from any row look; a single click on an accent row
+    /// in the window, from any row look; a single click on an active selected row
     /// deselects only when the injected scheduler fires, after the system
     /// double-click interval counted from the press.
     func testDoubleClickRunsJumpOrResume() {
@@ -1315,7 +1315,7 @@ final class MainSurfaceModelTests: XCTestCase {
                 XCTAssertEqual(spy.commands.map(\.request), [testCase.expected], name)
                 XCTAssertEqual(model.list.selection?.key, testCase.key, name)
                 XCTAssertEqual(spy.focusListSurfaces, [testCase.surface, testCase.surface], name)
-                // The first click's deselect (preselected = accent) is off.
+                // The first click's deselect (preselected = active) is off.
                 spy.scheduled.forEach { $0.action() }
                 XCTAssertEqual(model.list.selection?.key, testCase.key, "\(name): never deselected")
                 // A third click does not run it again.

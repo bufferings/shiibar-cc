@@ -1,5 +1,5 @@
 /// A dot color resolved to concrete sRGB components (0...1). The tray
-/// resolves `systemOrange` / `controlAccentColor` against the status item
+/// resolves `systemOrange` / `systemBlue` against the status item
 /// button's appearance before it draws, and the same value is both drawn and
 /// compared here (DESIGN.md §4.5 "visual source of truth": resolving at
 /// drawing time could draw a color other than the one compared).

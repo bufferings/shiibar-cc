@@ -5,10 +5,10 @@
 // "blinking Claude" counterpart of the still, dim idle ✻) / outlined speech
 // bubble + bold "!" = waiting, in orange (`systemOrange`, whether reviewed
 // or not — DESIGN.md §3.1). Working and idle carry no color. Unreviewed
-// rows get an accent-color dot (with a light halo, the same idea as the
-// tray's dot) on the symbol's top-right shoulder; a waiting unreviewed row
-// shows both. The same colors are used on a selected row (pale blue or pale
-// gray ground). The glyph and path coordinates below come from
+// rows get a blue dot (fixed `systemBlue`, with a light halo, the same idea
+// as the tray's dot) on the symbol's top-right shoulder; a waiting
+// unreviewed row shows both. The same colors are used on a selected row
+// (a pale label-color ground). The glyph and path coordinates below come from
 // window-design.html's 20-unit-box SVG symbols.
 //
 // `AgentStatus -> RowSymbolKind` selection is the pure, tested part

@@ -351,14 +351,14 @@ final class CardDragTests: XCTestCase {
         state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2))
         let next = state.handle(.rowClicked(key("b")))
         XCTAssertFalse(next.contains { if case .invoke = $0 { return true } else { return false } })
-        XCTAssertNotNil(state.pendingDeselect, "a single click on the accent row")
+        XCTAssertNotNil(state.pendingDeselect, "a single click on the active selected row")
     }
 
-    /// §4.5 "row drag": an accent selected Starred / Recent row held past
+    /// §4.5 "row drag": an active selected Starred / Recent row held past
     /// the double-click interval deselects at the release (the deferred
     /// deselect is timed from the press, so it is due at once); a drag
     /// started before the release never deselects.
-    func testAnAccentRowHeldPastTheIntervalDeselectsAtReleaseUnlessDragged() {
+    func testAnActiveSelectedRowHeldPastTheIntervalDeselectsAtReleaseUnlessDragged() {
         var held = populated()
         held.handle(.rowClicked(key("a")))
         held.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1, pressedAt: 100))
@@ -380,7 +380,7 @@ final class CardDragTests: XCTestCase {
         XCTAssertEqual(dragged.selection?.key, key("a"))
     }
 
-    /// §4.5 "row double-click" / "row drag": click a blue row, press it
+    /// §4.5 "row double-click" / "row drag": click an active selected row, press it
     /// again within the interval and hold past it — the deselect does not
     /// run while the button is down; the release is the double-click.
     func testASecondPressHeldOnTheBlueRowCancelsThePendingDeselect() {

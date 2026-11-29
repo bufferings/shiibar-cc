@@ -382,7 +382,7 @@ final class AppState: ObservableObject {
 
     /// ⌄ menu "Mark all as read" (§4.5/§8.24): sends `seen` to the daemon
     /// for every currently-unreviewed target. No feedback UI on
-    /// success — the accent-color dots disappearing (via the subscribe
+    /// success — the blue unreviewed dots disappearing (via the subscribe
     /// stream's `status_changed` events, same path as any other state
     /// change) IS the feedback; a waiting session's orange stays until it
     /// stops waiting (§3.1). Only the unreviewed flag is touched; delivered

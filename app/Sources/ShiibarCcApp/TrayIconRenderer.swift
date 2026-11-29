@@ -1,8 +1,8 @@
 // AppKit renderer for the tray icon (the tray section of menubar-design.html,
 // DESIGN.md §4.5 / M24 T1's "window + one glyph" geometry): draws the
 // rounded window frame + one emblem-slot glyph (+ three dots while
-// working, + the corner dot: orange while a session is waiting, else the
-// accent color while one is unreviewed) into an NSImage, redrawn when what
+// working, + the corner dot: orange while a session is waiting, else blue
+// while one is unreviewed) into an NSImage, redrawn when what
 // it depicts changes.
 // Every state, `working` included, is a static image: each change of the
 // status item's image makes AppKit re-snapshot the status item on the main
@@ -26,7 +26,7 @@
 //               light halo. This is the spec's sanctioned fallback
 //               (appearance-observed non-template compositing).
 //
-// The dot's color (`systemOrange` or `controlAccentColor`) arrives already
+// The dot's color (`systemOrange` or `systemBlue`) arrives already
 // resolved to sRGB components against the status item button's appearance
 // (`TrayDotColor.resolve`): the drawing handler runs under whatever
 // appearance is current when AppKit draws the image, so a dynamic color
@@ -220,7 +220,7 @@ enum TrayIconRenderer {
 }
 
 /// The corner dot's color (DESIGN.md §4.5 "visual source of truth", §9
-/// "state colors"): `systemOrange` for waiting, `controlAccentColor` for
+/// "state colors"): `systemOrange` for waiting, `systemBlue` for
 /// unreviewed, resolved to sRGB components under the status item button's
 /// appearance before the image is made.
 enum TrayDotColor {
@@ -252,9 +252,9 @@ enum TrayDotColor {
 /// truth", §8.51): only when what the image depicts — the state, whether
 /// the menu bar is dark, and the dot's resolved color — differs from the
 /// last image set. The dot color is resolved once per refresh and that same
-/// value is compared and drawn. A change of the system colors (the accent
-/// color setting, `NSColor.systemColorsDidChangeNotification`) refreshes
-/// too, so the dot follows the new accent color.
+/// value is compared and drawn. A change of the system colors
+/// (`NSColor.systemColorsDidChangeNotification`) refreshes too, so the dot
+/// follows the new value.
 @MainActor
 final class TrayImageUpdater {
     typealias Render = (TrayIconState, Bool, ResolvedRGBA?) -> NSImage

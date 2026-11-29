@@ -256,7 +256,7 @@ final class MainSurfaceModel: ObservableObject {
     private var seenRequests = SeenRequestTracker()
     /// The system double-click interval (`NSEvent.doubleClickInterval`) and
     /// the system uptime clock the press times use (`NSEvent.timestamp`):
-    /// a single click's deselect of an accent row waits for the interval
+    /// a single click's deselect of an active selected row waits for the interval
     /// after its press (§4.5 "row double-click"). Injected for tests.
     private let doubleClickInterval: () -> TimeInterval
     private let uptime: () -> TimeInterval
@@ -698,7 +698,7 @@ final class MainSurfaceModel: ObservableObject {
     }
 
     /// The surface's window became key or stopped being key (§4.5 "row
-    /// selection": the selection is gray while the surface is not key).
+    /// selection": the selection is inactive while the surface is not key).
     /// Reports from a surface that is not on screen are ignored.
     func surfaceKeyChanged(surface: MainSurface, isKey: Bool) {
         guard visibleSurface == surface, list.isSurfaceKey != isKey else { return }

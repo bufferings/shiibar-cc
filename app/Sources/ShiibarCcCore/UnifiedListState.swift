@@ -32,7 +32,8 @@ public struct RowSelection: Equatable, Sendable {
 
 /// The mouse press that a row click belongs to (`.pointerDown`).
 public struct PointerPress: Equatable, Sendable {
-    /// The selection was shown active (accent) as the button went down.
+    /// The selection was active (the keys acted on the list) as the button
+    /// went down.
     public let selectionActive: Bool
     /// The system's click count of the press (`NSEvent.clickCount`): 2 for
     /// the second press of a double-click.
@@ -52,7 +53,7 @@ public struct PointerPress: Equatable, Sendable {
     }
 }
 
-/// A click on a selected row shown in accent that deselects it once it is
+/// A click on the active selected row that deselects it once it is
 /// certain no double-click follows (§4.5 "row double-click").
 public struct PendingDeselect: Equatable, Sendable {
     /// Matches `.deferredDeselectDue(id:)` to the schedule that set it.
@@ -106,8 +107,8 @@ public enum UnifiedListEvent: Equatable, Sendable {
     case clockTicked(now: Int64)
     /// A click on a row outside its star (§4.5 "row click"): selects the row, in one column and in two, and moves focus
     /// to the list. A click on the selected row deselects it only when the
-    /// selection was shown active (accent) as the mouse button went down
-    /// (`.pointerDown`); a click on a gray selected row keeps it and only
+    /// selection was active as the mouse button went down
+    /// (`.pointerDown`); a click on an inactive selected row keeps it and only
     /// moves focus. Never opens the detail page.
     ///
     /// The press's click count tells the clicks of a double-click apart
@@ -116,7 +117,7 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// Resume) like Enter with list focus — or Branch like ⌘Enter when ⌘ is
     /// held at that second press; further clicks of the same sequence do
     /// not run either again. Because a double-click never deselects,
-    /// the deselect of a single click on an accent row waits until no
+    /// the deselect of a single click on an active selected row waits until no
     /// second click can follow (`.scheduleDeferredDeselect`). Without a
     /// press (no `.pointerDown`) no second click can follow, so it
     /// deselects at once.
@@ -169,7 +170,7 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// search field had focus at that moment. AppKit can make the window key
     /// or move the first responder before a row's click action runs, so
     /// the row click that follows decides from this snapshot (§4.5 "row
-    /// click": only a row shown in accent deselects).
+    /// click": only an active selected row deselects).
     ///
     /// `clickCount` is the system's click count of the press, `pressedAt`
     /// its own time (`NSEvent.timestamp`) and `commandKey` whether ⌘ was
@@ -579,7 +580,7 @@ public struct UnifiedListState: Equatable, Sendable {
     /// "the list has focus" — §4.5 "key operations").
     public private(set) var isSearchFieldFocused = false
     /// The visible surface is the key window (§4.5 "row selection": the
-    /// selection is gray while it is not).
+    /// selection is inactive while it is not).
     public private(set) var isSurfaceKey = true
     /// The last mouse press on the surface (`.pointerDown`); consumed by
     /// the next `.rowClicked`. nil = no pending press (the current look
@@ -737,7 +738,7 @@ public struct UnifiedListState: Equatable, Sendable {
 
     /// The Running mark (§4.5 "collapsing sections"): while Running is
     /// closed — not while searching, not in the Archive view — orange when
-    /// a row is waiting, else the accent color when a row is unreviewed,
+    /// a row is waiting, else blue when a row is unreviewed,
     /// else none (`StateDot`, the tray dot's priority).
     public var runningAttentionMark: StateDot? {
         guard !isArchiveView, !isSectionShown(.running) else { return nil }
@@ -946,9 +947,11 @@ public struct UnifiedListState: Equatable, Sendable {
         return "\(count) more \u{2014} \(hint)"
     }
 
-    /// The selected row's look (§4.5 "row selection"): accent while the
-    /// keys act on the list — the surface is key and the list has focus —
-    /// and gray while the search field has focus or the surface is not key.
+    /// Whether the selection is active (§4.5 "row selection"): the keys act
+    /// on the list — the surface is key and the list has focus. Inactive
+    /// while the search field has focus or the surface is not key. The
+    /// selected row looks the same either way; a click on the selected row
+    /// deselects it only while active (§4.5 "row click").
     public var isSelectionActive: Bool { isSurfaceKey && !isSearchFieldFocused }
 
     /// The list's key hints (§4.5 "key hints"): the two-column left
@@ -1128,7 +1131,7 @@ public struct UnifiedListState: Equatable, Sendable {
 
         case .rowClicked(let key):
             // §4.5 "row click": select; the selected row deselects only when
-            // it was shown in accent at the press — a gray selected row keeps
+            // it was active at the press — an inactive selected row keeps
             // its selection and only gains focus. The detail page opens with
             // View or → (§4.5 "opening the detail page").
             let press = pointerPress
@@ -1154,8 +1157,8 @@ public struct UnifiedListState: Equatable, Sendable {
             switch clickOrdinal(on: key, clickCount: press?.clickCount ?? 1) {
             case 1:
                 if selection?.key == key {
-                    // §4.5: a click on the selected row that keeps it (gray)
-                    // counts as selecting it again; the accent row's click
+                    // §4.5: a click on the selected row that keeps it (inactive)
+                    // counts as selecting it again; the active row's click
                     // deselects it, so the mark-read timer stops.
                     markReadTrigger = wasActive ? .deselectClick : .userSelection
                     if wasActive {
@@ -1568,7 +1571,7 @@ public struct UnifiedListState: Equatable, Sendable {
         }
         // An operation on the selected row that keeps it selected cancels
         // it too: the user acted on the row after the click, so the click's
-        // deselect would undo that (selecting it again — a gray click,
+        // deselect would undo that (selecting it again — an inactive click,
         // Enter showing the conversation, a notification click — its menu,
         // its star).
         if markReadTrigger == .userSelection || operatedOnSelectedRow {

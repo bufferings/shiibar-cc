@@ -6,8 +6,9 @@ import XCTest
 
 /// The two state colors in the list (DESIGN.md §3.1, §4.5 "Running rows",
 /// §9 "state colors"): the waiting symbol is `systemOrange`, working and
-/// idle carry no color, the unreviewed dot is `controlAccentColor`; the
-/// Running mark uses the same two colors.
+/// idle carry no color, the unreviewed dot is a fixed `systemBlue` (not the
+/// user's accent color); the Running mark and the tray dot use the same two
+/// colors.
 @MainActor
 final class StateColorTests: XCTestCase {
     func testWaitingSymbolIsOrangeAndTheOthersHaveNoColor() {
@@ -16,15 +17,15 @@ final class StateColorTests: XCTestCase {
         XCTAssertNil(RowSymbolView.statusTintNSColor(for: .idle))
     }
 
-    func testUnreviewedDotIsTheAccentColor() {
-        XCTAssertEqual(RowSymbolView.unreviewedDotNSColor, NSColor.controlAccentColor)
+    func testUnreviewedDotIsSystemBlue() {
+        XCTAssertEqual(RowSymbolView.unreviewedDotNSColor, NSColor.systemBlue)
     }
 
     func testRunningMarkAndTrayDotUseTheStateColors() {
         XCTAssertEqual(SurfaceColors.stateDot(.waiting), Color(nsColor: .systemOrange))
-        XCTAssertEqual(SurfaceColors.stateDot(.unreviewed), Color(nsColor: .controlAccentColor))
+        XCTAssertEqual(SurfaceColors.stateDot(.unreviewed), Color(nsColor: .systemBlue))
         XCTAssertEqual(TrayDotColor.nsColor(for: .waiting), NSColor.systemOrange)
-        XCTAssertEqual(TrayDotColor.nsColor(for: .unreviewed), NSColor.controlAccentColor)
+        XCTAssertEqual(TrayDotColor.nsColor(for: .unreviewed), NSColor.systemBlue)
     }
 
     /// The tray dot's color resolves to concrete sRGB components under the

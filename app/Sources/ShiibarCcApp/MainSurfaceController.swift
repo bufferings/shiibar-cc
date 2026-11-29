@@ -849,7 +849,7 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
     /// "Focus the list": the search field resigns first responder (the
     /// window itself takes it), so the field shows no caret. Keys keep
     /// arriving at the key monitor. A surface that is not key becomes key
-    /// (§4.5 "row click" on a gray selected row).
+    /// (§4.5 "row click" on an inactive selected row).
     private func focusList(on surface: MainSurface) {
         guard let window = surfaceWindow(surface) else { return }
         if !window.isKeyWindow, window.canBecomeKey {

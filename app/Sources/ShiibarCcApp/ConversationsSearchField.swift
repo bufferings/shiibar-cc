@@ -290,7 +290,7 @@ final class SearchFieldView: NSView {
             let shape = NSBezierPath(roundedRect: ground, xRadius: Self.cornerRadius - 0.5, yRadius: Self.cornerRadius - 0.5)
             SurfaceColors.cardNSColor.setFill()
             shape.fill()
-            SurfaceColors.cardBorderNSColor.setStroke()
+            SurfaceColors.lineNSColor.setStroke()
             shape.lineWidth = 1
             shape.stroke()
 

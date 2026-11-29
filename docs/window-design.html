@@ -6,18 +6,20 @@
 <title>shiibar-cc ポップオーバーとウィンドウ確定デザイン</title>
 <style>
   :root { --bg:#ececf0; --text:#1d1d1f; --text2:#6e6e73; --line:#d9d9de; --accent:#b45309;
-    --menu-text2:#7c7c82; --sel:#3478f6; --tint:#dce7f7; --link:#0a5fc2;
-    --graytint:#ebebec;
+    --menu-text2:#7c7c82; --sel:#3478f6; --link:#0a5fc2;
+    --ink:rgba(0,0,0,.85); --seltint:rgba(0,0,0,.10); --on:rgba(142,142,147,.32); --text3:rgba(0,0,0,.26);
+    --cardouter:rgba(0,0,0,.20);
     --hl:rgba(255,213,0,.45); --hlcur:rgba(255,166,0,.75);
     --card:rgba(127,127,127,.09); --codebg:rgba(127,127,127,.1);
     --cardsbg:#f4f4f4; --band:#e8e8e8; --cardbg:#ffffff; --cardline:#e3e3e6; --panebg:#ffffff;
-    --wait:#ff9500; --unread:var(--sel); --star:#f5b400; --star-line:#d39700;
+    --wait:#ff9500; --unread:#0088ff; --star:#f5b400; --star-line:#d39700;
     --tipbg:#1d1d1f; --tipfg:#ffffff; --floatshadow:0 8px 22px rgba(0,0,0,.22);
     --shadow:0 12px 36px rgba(0,0,0,.20), 0 0 0 .5px rgba(0,0,0,.14); }
   @media (prefers-color-scheme: dark) {
     :root { --bg:#141416; --text:#ededf0; --text2:#9b9ba3; --line:#38383d; --accent:#e8a10e;
-      --menu-text2:#a5a5ad; --tint:#1f3a5c; --link:#4c9bff; --wait:#ff9f0a;
-      --graytint:#474749;
+      --menu-text2:#a5a5ad; --link:#4c9bff; --wait:#ff9f0a;
+      --ink:rgba(255,255,255,.85); --seltint:rgba(255,255,255,.10); --text3:rgba(255,255,255,.25); --on:rgba(152,152,157,.32);
+      --cardouter:rgba(255,255,255,.24); --unread:#0091ff;
       --hl:rgba(255,213,0,.28); --hlcur:rgba(255,166,0,.55);
       --card:rgba(255,255,255,.055); --codebg:rgba(255,255,255,.07);
       --cardsbg:#1e1f23; --band:#27282c; --cardbg:#343539; --cardline:#3a3b40; --panebg:#2b2b2f;
@@ -97,8 +99,10 @@
   .search.dis { opacity:.5; }
   .caret { display:inline-block; width:1px; height:12px; background:var(--text); margin-left:1px; vertical-align:-2px; }
   .hb { width:24px; height:24px; flex:none; border-radius:7px; display:flex; align-items:center; justify-content:center; color:var(--menu-text2); }
-  .hb.on { color:var(--sel); background:color-mix(in srgb, var(--sel) 16%, transparent); }
-  .hb.on.prs { background:color-mix(in srgb, var(--sel) 24%, transparent); }
+  /* 切り替えのボタン(ピン): OFF(.tg)は背景なしで三次色の記号。ON(.on)は systemGray の 32% の背景と labelColor の記号で、
+     ホバーと押している間も背景を変えない */
+  .hb.tg { color:var(--text3); }
+  .hb.on, .hb.on.prs, .hb.on.hov { color:var(--ink); background:var(--on); }
   .hb.on .ic { fill:currentColor; }
   .hb.chip { background:rgba(127,127,127,.10); }
   .hb.chip.hov, .hb.hov { background:rgba(127,127,127,.16); }
@@ -135,43 +139,45 @@
   /* 検索中の Running と History の見出し(.plain)は、帯の形のままで、山形と Running の印を表示しない */
   /* Archive の一覧の先頭の帯(.arch): 左から、左向きの山形(14px の枠に 12px の線画)、名前、行数。右端の山形は無い */
   .rows .sec .chev.back { margin-left:0; }
-  /* 見出しの案内(.hint。行のドラッグ中): 山形の左に、行数と同じ 11px・セミボールド・アクセントカラーで表示する */
-  .rows .sec .hint { margin-left:auto; font-weight:600; color:var(--sel); white-space:nowrap; }
+  /* 見出しの案内(.hint。行のドラッグ中): 山形の左に、行数と同じ 11px・セミボールド・labelColor で表示する */
+  .rows .sec .hint { margin-left:auto; font-weight:600; color:var(--ink); white-space:nowrap; }
   .rows .sec .hint + .chev { margin-left:0; }
-  /* 見出しの強調(.over。行のドラッグの移動先。文字と線の見出し): 選択中の行と同じ淡い青の地 + 内側にアクセントカラーの 2px の枠(角丸 6px)。
+  /* 見出しの強調(.over。行のドラッグの移動先。文字と線の見出し): 選択中の行と同じ淡い地 + 内側に labelColor の 2px の枠(角丸 6px)。
      強調している間も、見出しの線は表示する */
-  .rows .sec.over { background:var(--tint); box-shadow:inset 0 0 0 2px var(--sel); border-radius:6px; }
+  .rows .sec.over { background:var(--seltint); box-shadow:inset 0 0 0 2px var(--ink); border-radius:6px; }
   /* 行の枠(.group): 角丸 10px・1px の枠線・地。行と行の間に隙間は無い。
      行(.row)の内側は、上 8px・下 9px・左 11px・右 8px(枠線の内側からの値)。
      区切り線: 2 行目以降の行の、上端の 1px の範囲に描画する線(行の高さに加算しない)。
-     左端は行の文字の左端(枠線の内側から 11px)、右端は枠線の内側。色は枠線と同じ */
-  .group { background:var(--cardbg); border:1px solid var(--cardline); border-radius:10px; }
+     左端は行の文字の左端(枠線の内側から 11px)、右端は枠線の内側。色は区切り線の色(separatorColor)。
+     選択中の行に接する区切り線(その行の上と下)は、左端を枠線の内側にする(選択中の地の左端とそろえる)。
+     枠線(外側の線)は、区切り線より濃い色(ライトは黒の 20%、ダークは白の 24%) */
+  .group { background:var(--cardbg); border:1px solid var(--cardouter); border-radius:10px; }
   .row { position:relative; display:flex; align-items:stretch; gap:8px; padding:8px 8px 9px 11px; }
   .row + .row::before { content:""; position:absolute; left:11px; right:0; top:0; height:1px; background:var(--cardline); }
+  .row.sel + .row::before, .row + .row.sel::before { left:0; }
   /* 枠の最初の行と最後の行の地は、枠の角丸の内側(半径 9px)に収める */
   .row:first-child { border-radius:9px 9px 0 0; }
   .row:last-child { border-radius:0 0 9px 9px; }
   .row:only-child { border-radius:9px; }
   /* ホバー中の行(.hov): 行の全体に淡い灰色の地(灰色の 9%)。
-     選択中の行(.sel): 行の全体に淡い青の地。検索欄にフォーカスがある間とウィンドウが key でない間(.inact)は、淡い灰色の地。
+     選択中の行(.sel): 行の全体に、labelColor の 10% の地。キーの操作対象が一覧であるかどうかに関係なく同じ色である。
      どちらも行ごとの枠は付けない。区切り線は、ホバー中の行と選択中の行でも表示する */
   .row.hov { background:rgba(127,127,127,.09); }
-  .row.sel { background:var(--tint); }
-  .row.sel.inact { background:var(--graytint); }
+  .row.sel { background:var(--seltint); }
   /* 行のドラッグ: 元の行(.lift)は不透明度 0.35、挿入位置にならない行(.dim)は不透明度 0.4。
      ポインタに追従する画像(.ghost)は、ドラッグ中の行だけを含む行の枠と同じ形(同じ幅・角丸 10px・1px の枠線・地)で、
      不透明度 0.92 と影で表示する(選択の地は付けない)。
-     移動先の線(.dropline)は、太さ 2px のアクセントカラーで、行の境界(区切り線の位置)を中心にして描画する。
+     移動先の線(.dropline)は、太さ 2px の labelColor で、行の境界(区切り線の位置)を中心にして描画する。
      左端は行の枠の左端より 3px 左で、外径 8px の輪(線 2px・中は一覧の地の色)を付ける。右端は行の枠の右端。
-     行の枠の強調(.group.over)は、アクセントカラーの 2px の枠(枠線の 1px と、その外側の 1px) */
+     行の枠の強調(.group.over)は、labelColor の 2px の枠(枠線の 1px と、その外側の 1px) */
   .row.lift { opacity:.35; }
   .row.dim { opacity:.4; }
   .ghost { position:absolute; z-index:3; left:10px; right:10px; opacity:.92; background:var(--cardbg);
-    border:1px solid var(--cardline); border-radius:10px; box-shadow:var(--floatshadow); }
-  .dropline { position:absolute; z-index:2; left:-4px; right:-1px; top:-1px; height:2px; background:var(--sel); border-radius:1px; }
+    border:1px solid var(--cardouter); border-radius:10px; box-shadow:var(--floatshadow); }
+  .dropline { position:absolute; z-index:2; left:-4px; right:-1px; top:-1px; height:2px; background:var(--ink); border-radius:1px; }
   .dropline::before { content:""; position:absolute; left:-3px; top:-3px; width:8px; height:8px; box-sizing:border-box;
-    border-radius:50%; border:2px solid var(--sel); background:var(--cardsbg); }
-  .group.over { border-color:var(--sel); box-shadow:0 0 0 1px var(--sel); }
+    border-radius:50%; border:2px solid var(--ink); background:var(--cardsbg); }
+  .group.over { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink); }
   /* ドラッグできない理由の表示(.tip): 12px の文字、内側は上下 4px・左右 9px、角丸 6px、影。
      地は濃い色、文字は明るい色(ダークでは、明るい地に濃い文字)。左上の角を、ポインタの位置の右 12px・下 16px に配置する */
   .tip { position:absolute; z-index:4; background:var(--tipbg); color:var(--tipfg); font-size:12px; padding:4px 9px;
@@ -320,7 +326,7 @@
   /* 行を選択していない間: ボタンの場所を空けたまま表示しない(パネルの高さとボタンの位置を保つ) */
   .actions .ph { visibility:hidden; }
   /* Resume / Jump は同幅(長い方 = Resume に揃えて固定。DESIGN.md §4.6 / §8.48) */
-  .btn { background:var(--sel); color:#fff; border-radius:6px; padding:5px 14px; min-width:97px;
+  .btn { background:var(--text); color:var(--panebg); border-radius:6px; padding:5px 14px; min-width:97px;
     text-align:center; font-size:13px; font-weight:600; flex:none; }
   .btn.dis { background:rgba(127,127,127,.18); color:rgba(127,127,127,.75); }
   /* Branch は副ボタン(枠線のみ・内容サイズ) */
@@ -354,7 +360,7 @@
   <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
   <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
   <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></symbol>
-  <!-- 状態記号(20 単位のボックス): waiting の吹き出し(使用する側でオレンジを指定する)/ working・idle の ✻ / 未確認の点(アクセントカラー) -->
+  <!-- 状態記号(20 単位のボックス): waiting の吹き出し(使用する側でオレンジを指定する)/ working・idle の ✻ / 未確認の点(systemBlue) -->
   <symbol id="s-wait" viewBox="0 0 20 20" overflow="visible"><path d="M 3.2 1.6 h 13.6 a 2.6 2.6 0 0 1 2.6 2.6 v 8.2 a 2.6 2.6 0 0 1 -2.6 2.6 h -8.1 l -3.6 3.4 a 0.62 0.62 0 0 1 -1.05 -0.45 v -2.95 h -0.85 a 2.6 2.6 0 0 1 -2.6 -2.6 v -8.2 a 2.6 2.6 0 0 1 2.6 -2.6 z" fill="none" stroke="currentColor" stroke-width="1.7"/><text x="10" y="12.3" font-size="10.5" font-weight="800" text-anchor="middle" fill="currentColor" stroke="none">!</text></symbol>
   <symbol id="s-glyph" viewBox="0 0 20 20" overflow="visible"><text x="10" y="15.4" font-size="15.5" text-anchor="middle" fill="currentColor" stroke="none">&#x273B;&#xFE0E;</text></symbol>
   <symbol id="s-badge" viewBox="0 0 20 20" overflow="visible"><circle cx="16.4" cy="3.6" r="4.5" style="fill:var(--unread)"/><circle cx="16.4" cy="3.6" r="4.5" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="1.05"/></symbol>
@@ -372,8 +378,10 @@
   <h2>デザイン原則</h2>
   <ul>
     <li><strong>色</strong>: <strong>オレンジ = waiting</strong>(状態記号と、閉じている Running の印)、<strong>黄 = スター専用</strong>。
-      <strong>青(アクセントカラー)</strong>は、未確認(unreviewed)の点・閉じている Running の印(waiting の行が無いとき)・選択・<code>You</code> のラベル・ピンの ON・主ボタン・
-      テキストボタン・行のドラッグの移動先の表示(線、強調の枠、見出しの案内)に使用する。
+      <strong>青(固定の <code>systemBlue</code>)</strong>は、未確認(unreviewed)の点・閉じている Running の印(waiting の行が無いとき)に使用し、利用者のアクセントカラーに従わない。
+      選択・ピンの ON・行のドラッグの移動先の表示(線、強調の枠、見出しの案内)は、アクセントカラーを使用せず、<code>labelColor</code> と灰色で示す
+      (アクセントカラーが緑や赤のときに、状態の色と区別しにくくなるため。DESIGN.md §4.5「一覧の画面の色」)。
+      <code>You</code> のラベルは <code>systemBlue</code>、<code>Show full message</code> / <code>Show less</code> のテキストボタンは固定の青、主ボタン(Jump / Resume)は、背景が <code>labelColor</code>、文字が <code>textBackgroundColor</code> である。
       working と idle には色を使用しない — 記号と濃度で表す(DESIGN.md §3.1)</li>
     <li><strong>レイアウトは 1 種類</strong>: ポップオーバー、細いウィンドウ、広いウィンドウは、
       同じ構成要素(見出し行・一覧・会話ペイン・フッター)を表示する。幅によって変化するのは列の数だけである</li>
@@ -430,8 +438,8 @@
       その下に上向きの矢印がある角丸の四角のアイコン。大きさ、線の太さ、背景の表示は、Open in window と同じである
       (どちらのボタンも、表示の形を変更する。DESIGN.md §4.5「表示の形」)</li>
     <li><strong>ピン</strong>(ツールチップ <code>Keep on top</code>): 斜めに傾いた画びょう(16 の格子・線の太さ 1.2)。
-      <strong>OFF = 輪郭だけ・二次色 /
-      ON = アクセントカラーの塗り + ボタンの背景(アクセントカラーの 16%。押している間は 24%。ホバーでは変更しない)</strong>
+      <strong>OFF = 輪郭だけ・三次色(<code>tertiaryLabelColor</code>)。ホバーと押している間の背景は、ほかの見出し行のボタンと同じ /
+      ON = <code>labelColor</code> の塗り + ボタンの背景(<code>systemGray</code> の 32%。ホバーと押している間も変更しない)</strong>
       (DESIGN.md §4.5「ピン」)</li>
     <li><strong>⌄</strong>: 常に表示するチップ(正方形 24×24・角丸 7px)を背景に持つ。
       前景色ベースで 通常 10% / ホバー 16% / プレス 24%。グリフの色は変更しない。
@@ -453,14 +461,14 @@
         <span class="search"><svg class="ic s13"><use href="#i-search"/></svg>Search (2+ characters)</span>
         <span class="hb"><svg class="ic"><use href="#i-refresh"/></svg></span>
         <span class="hb"><svg class="ic"><use href="#i-popover"/></svg></span>
-        <span class="hb"><svg class="ic"><use href="#i-pin"/></svg></span>
+        <span class="hb tg"><svg class="ic"><use href="#i-pin"/></svg></span>
         <span class="hb chip"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
       </div></div>
       <figcaption>ウィンドウの見出し行</figcaption>
     </figure>
     <figure>
       <div class="app strip side" style="width:auto"><div class="hrow" style="padding:10px">
-        <span class="hb"><svg class="ic"><use href="#i-pin"/></svg></span>
+        <span class="hb tg"><svg class="ic"><use href="#i-pin"/></svg></span>
         <span class="hb on"><svg class="ic"><use href="#i-pin"/></svg></span>
         <span class="hb on prs"><svg class="ic"><use href="#i-pin"/></svg></span>
         <span style="width:20px"></span>
@@ -468,7 +476,7 @@
         <span class="hb chip hov"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
         <span class="hb chip prs"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
       </div></div>
-      <figcaption>ピン(左から OFF: 輪郭 / ON: アクセントカラーの塗りと背景 / ON を押している間)と ⌄ のチップ(通常 / ホバー / プレス)</figcaption>
+      <figcaption>ピン(左から OFF: 三次色の輪郭 / ON: labelColor の塗りと灰色の背景 / ON を押している間: ON と同じ)と ⌄ のチップ(通常 / ホバー / プレス)</figcaption>
     </figure>
     <figure>
       <div class="app strip" style="width:240px; gap:4px">
@@ -533,13 +541,13 @@
     <li><strong>Starred または Recent に残る実行中の会話</strong>: 1 行目(ラベル)の末尾に <code>· running</code>。
       選択中は、下部パネルの主ボタンが <strong>disabled の Jump</strong>(ボタンの行の上に、理由
       <code>Running in a terminal Shiibar CC can't drive</code> を表示する)になり、Branch は通常の表示</li>
-    <li><strong>未確認(unreviewed)= 状態記号の右肩の、アクセントカラーの点</strong>(明色ハロー付き。
+    <li><strong>未確認(unreviewed)= 状態記号の右肩の、青の点</strong>(<code>systemBlue</code>。明色ハロー付き。
       トレイアイコンの「窓の右肩の点」と同じ文法 — menubar-design.html)。タイトルの太さでは未確認を示さない。
       行の右端には未確認の印を配置しない。未確認の点は、利用者が選択した行の選択が 1 秒続いた時点、Jump の成功、<code>Mark all as read</code> で消える
       (選択中の行が未確認になった場合は、点を表示する。その行を選択し直す操作の 1 秒後に消える。会話ペインの中の操作では消えない。DESIGN.md §4.5「未確認を下ろす操作」)</li>
     <li><strong>クリック</strong>: スターと三点リーダー以外の部分をクリックすると、その行を選択する。
-      青で表示している選択中の行をクリックすると、選択を解除する(選択なしになる)。
-      灰色で表示している選択中の行をクリックしたときは、選択を解除せず、一覧にフォーカスを移す
+      キーの操作対象が一覧である間に、選択中の行をクリックすると、選択を解除する(選択なしになる)。
+      キーの操作対象が一覧でない間(検索欄にフォーカスがある間と、ウィンドウが key でない間)に、選択中の行をクリックしたときは、選択を解除せず、一覧にフォーカスを移す
       (ウィンドウが key でなかった場合は、key にする)。クリックでは詳細ページを開かない。
       行のクリックは、一覧にフォーカスを移す(検索欄のカーソルは消える。
       DESIGN.md §4.5「行のクリック」「キー操作」)</li>
@@ -547,19 +555,18 @@
       その行を選択し、一覧にフォーカスを移して、Jump(Running の行)または Resume(History の行)を実行する。
       ⌘ を押しながらダブルクリックすると、Jump / Resume の代わりに Branch を実行する
       (⌘ を押しているかどうかは、2 回目のクリックの時点で判定する)。
-      対応するボタンが disabled のときは、選択とフォーカスの移動だけを行う。行の状態(未選択・青・灰色)による違いは無い。
-      ダブルクリックでは選択を解除しない。そのため、青で表示している選択中の行のクリックによる選択の解除は、
+      対応するボタンが disabled のときは、選択とフォーカスの移動だけを行う。行の状態(未選択・選択中)と、キーの操作対象が一覧であるかどうかによる違いは無い。
+      ダブルクリックでは選択を解除しない。そのため、キーの操作対象が一覧である間の、選択中の行のクリックによる選択の解除は、
       マウスのボタンを押してからシステムのダブルクリックの間隔が経過した時点で実行する
       (History の行でボタンを押したままの場合は、ボタンを離した時点 — DESIGN.md §4.5「行のドラッグ」)。
       3 回以上の連続したクリックは、Jump / Resume を再実行しない(DESIGN.md §4.5「行のダブルクリック」)</li>
     <li><strong>ホバーと選択</strong>: どちらも、<strong>行の全体の地の色</strong>で示す(行ごとの枠は付けない)。
       ホバー中の行は<strong>淡い灰色の地</strong>にする(どの区画の行も同じ。行のドラッグ中は付けない。DESIGN.md §4.5「行のクリック」)。
-      選択中の行は、キーの操作対象が一覧である間(ポップオーバーまたはウィンドウが key で、かつ一覧に
-      フォーカスがある間)は<strong>淡い青の地</strong>、検索欄にフォーカスがある間と、
-      ウィンドウが key でない間(他のアプリを操作している間など)は<strong>淡い灰色の地</strong>にする
-      (キーの操作対象が一覧かどうかを、色で区別する。DESIGN.md §4.5「行の選択」)。ホバーの地は、灰色の選択の地より淡い色にする。
+      選択中の行は<strong><code>labelColor</code> の 10% の地</strong>にする。キーの操作対象が一覧であるかどうか
+      (検索欄にフォーカスがある間と、ウィンドウが key でない間を含む)に関係なく、同じ色である(DESIGN.md §4.5「行の選択」)。ホバーの地は、選択の地より淡い色にする。
       選択中の行は、ホバーしても地の色を変更しない。枠の最初の行と最後の行の地は、枠の角丸の内側に収める。
-      区切り線は、ホバー中の行と選択中の行でも表示する。文字・経過時間・状態記号・スターの色は、
+      区切り線は、ホバー中の行と選択中の行でも表示する。選択中の行に接する区切り線(その行の上と下)は、枠の内側の左端から引く
+      (選択中の地の左端とそろえ、区切り線の左端に切れ込みが見えないようにする)。文字・経過時間・状態記号・スターの色は、
       選択中も変更しない。選択している行は 0 行または 1 行で、
       利用者が行を選択するまでは、どの行も選択していない(DESIGN.md §4.5「行の選択」)。見出しとフッターにはホバーの表示を付けない</li>
     <li><strong>固定フッター</strong>(スクロールに含めない): 上から警告行、メッセージ行、<strong>下部パネル</strong>。
@@ -618,7 +625,7 @@
           </div>
           <div class="sec plain"><b>History</b><span>3</span></div>
           <div class="group">
-            <div class="row sel inact"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Filter tasks in the menu</span><span class="lp">複数のタグを同時に指定できる? 一覧が長くなってきたので絞り込みたい</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">3h</span></span></div>
+            <div class="row sel"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Filter tasks in the menu</span><span class="lp">複数のタグを同時に指定できる? 一覧が長くなってきたので絞り込みたい</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">3h</span></span></div>
             <div class="row"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">検索の応答が遅い件</span><span class="lp">遅いクエリのログを見せて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">2d</span></span></div>
             <div class="row"><span class="rt"><span class="lb">example/infra</span><span class="tt">Docker image naming</span><span class="lp">Keep the registry prefix as it is</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">1w</span></span></div>
           </div>
@@ -630,7 +637,7 @@
         山形を表示しない。History の見出しの下の 1 つの枠の中に、Starred の行(利用者が決めた順序)、Recent の行(新しい順)の順に表示し、
         Starred と Recent の見出しは表示しない。見出しの行数は、表示している行の数である(History は、Starred の行と Recent の行の合計)。
         スター付きの行を選択している。検索欄にフォーカスがあるので、
-        選択中の行は灰色で、キーの案内は <code>↩ List</code> だけで、下部パネルのボタンを表示しない</figcaption>
+        キーの案内は <code>↩ List</code> だけで、下部パネルのボタンを表示しない(選択中の行の地は、一覧にフォーカスがある間と同じである)</figcaption>
     </figure>
   </div>
 
@@ -654,9 +661,8 @@
       Claude が利用者に話しかけて返事を待っている)。<strong>waiting の状態記号は、輪郭と ! の両方をオレンジ(<code>systemOrange</code>)で表示する</strong>
       (未確認かどうかに関係しない)。working と idle の状態記号には、色を付けない。選択中の行でも、同じ色である。
       モックは静止画のため、working は循環の 1 コマ(✻)を示す(idle との差は濃度のみ)</li>
-    <li><strong>未確認の点</strong>: 状態記号の右肩に表示する、アクセントカラー(<code>controlAccentColor</code>)の塗りの円 + 細い明色のフチ(ハロー)。
-      状態記号の種類によらず同じ位置。waiting で未確認の行は、オレンジの状態記号と、アクセントカラーの点の両方を表示する。
-      本ページの色は、既定のアクセントカラー(青)の例である</li>
+    <li><strong>未確認の点</strong>: 状態記号の右肩に表示する、固定の青(<code>systemBlue</code>。利用者のアクセントカラーに従わない)の塗りの円 + 細い明色のフチ(ハロー)。
+      状態記号の種類によらず同じ位置。waiting で未確認の行は、オレンジの状態記号と、青の点の両方を表示する</li>
     <li><strong>スター</strong>(記号と時間の列の上・16px。状態記号より小さい。Starred と Recent の行):
       三点リーダーの枠の左の、20px の枠の中心に表示する。クリックに反応する範囲は、20px の枠である。
       線の太さは、輪郭だけの星が 1.1px、塗りの星が 0.7px である。3 状態 —
@@ -686,12 +692,12 @@
           <div class="row hov"><span class="rt"><span class="lb">example/infra</span><span class="tt">Docker image naming</span><span class="lp">Keep the registry prefix as it is</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">1w</span></span></div>
           <div class="row"><span class="rt"><span class="lb">example/infra</span><span class="tt">Docker image naming</span><span class="lp">Keep the registry prefix as it is</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">1w</span></span></div>
           <div class="row sel"><span class="rt"><span class="lb">example/infra</span><span class="tt">Docker image naming</span><span class="lp">Keep the registry prefix as it is</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">1w</span></span></div>
-          <div class="row sel inact"><span class="rt"><span class="lb">example/infra</span><span class="tt">Docker image naming</span><span class="lp">Keep the registry prefix as it is</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">1w</span></span></div>
+          <div class="row sel"><span class="rt"><span class="lb">example/infra</span><span class="tt">Docker image naming</span><span class="lp">Keep the registry prefix as it is</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">1w</span></span></div>
         </div>
       </div>
-      <figcaption>行の 5 つの表示を、1 つの枠の中に並べた図(上から: 通常・スターなし / ホバー中: 淡い灰色の地・輪郭の星 /
-        スター付き / 選択中・キーの操作対象が一覧である間: 淡い青の地 /
-        選択中・検索欄にフォーカスがある間またはウィンドウが key でない間: 淡い灰色の地)。行と行の間は区切り線で、行ごとの枠は無い。
+      <figcaption>行の表示を、1 つの枠の中に並べた図(上から: 通常・スターなし / ホバー中: 淡い灰色の地・輪郭の星 /
+        スター付き / 選択中: <code>labelColor</code> の 10% の地(キーの操作対象が一覧であるかどうかに関係なく同じ)/ 通常)。行と行の間は区切り線で、行ごとの枠は無い。
+        選択中の行の上と下の区切り線は、枠の内側の左端から引く。
         右端の記号と時間の列の上が、左からスター、三点リーダー、下が経過時間</figcaption>
     </figure>
   </div>
@@ -719,7 +725,7 @@
     <li><strong>閉じている見出し</strong>: 見出しだけを表示し、名前を二次色にする。行数は、開いているときと同じ値を表示する。開閉にアニメーションは無い。
       History を閉じている間は、History の見出しだけを表示し、Starred と Recent の見出しと行を表示しない</li>
     <li><strong>Running の印</strong>: Running を閉じている間、名前の前に直径 7px の点を表示する。waiting の行があるときは、オレンジの点
-      (waiting の状態記号と同じ色)、waiting の行が無くて未確認の行があるときは、アクセントカラーの点(未確認の点と同じ色)である。
+      (waiting の状態記号と同じ色)、waiting の行が無くて未確認の行があるときは、青の点(未確認の点と同じ色)である。
       どちらの行も無いときは、表示しない</li>
     <li><strong>検索中の見出し</strong>: Running と History の見出しは、帯の形のままで、山形と Running の印を表示しない。
       Starred と Recent の見出しは表示しない。
@@ -728,22 +734,22 @@
     <li><strong>文字の大きさとの連動</strong>: 帯の高さ(上端と下端の線を除く)、文字と線の見出しの上下の間隔と内側の上下、山形、Running の印、行の内側の上下は、文字の大きさに比率で連動する。
       帯の上と下の間隔(8px)、左右の余白、見出しの中の要素の左右の間隔、角丸、枠線と区切り線の太さは固定である(DESIGN.md §4.5「文字の大きさ」)</li>
     <li><strong>ドラッグ中の行</strong>: 元の行は、その場に残して不透明度 0.35 で表示する。ドラッグの開始で行を選択するので、
-      元の行の地は、選択中の行の淡い青である。挿入位置にならない行(Running と Recent の行。ドラッグ中の行を除く)は、不透明度 0.4 で表示する。
+      元の行の地は、選択中の行の淡い地である。挿入位置にならない行(Running と Recent の行。ドラッグ中の行を除く)は、不透明度 0.4 で表示する。
       ほかの行は移動しない。ドラッグ中は、どの行にもホバーの表示を付けない</li>
     <li><strong>ポインタに追従する画像</strong>: ドラッグ中の行だけを含む行の枠と同じ形(同じ幅・角丸 10px・1px の枠線・地)で描画する
       (選択の地は付けない)。不透明度 0.92 で表示し、影を付ける。押した位置との相対位置を保って、ポインタに追従する</li>
     <li><strong>見出しの案内</strong>: Recent の行のドラッグ中は Starred の見出しに <code>Drop here to star</code> を、
       Starred の行のドラッグ中は Recent の見出しに <code>Drop here to unstar</code> を、山形の左(間隔 8px)に表示する。
-      行数と同じ 11px のセミボールドで、色はアクセントカラーである。見出しを閉じている間も表示する</li>
-    <li><strong>移動先の線</strong>(Starred の中): 太さ 2px のアクセントカラーの線を、行の境界を中心にして表示する。
+      行数と同じ 11px のセミボールドで、色は <code>labelColor</code> である。見出しを閉じている間も表示する</li>
+    <li><strong>移動先の線</strong>(Starred の中): 太さ 2px の <code>labelColor</code> の線を、行の境界を中心にして表示する。
       行と行の間では区切り線の位置、先頭では最初の行の上端、末尾では最後の行の下端である(先頭と末尾では、線の外側の 1px が、枠線の位置になる)。
       線は、行と見出しの配置を変更しない。線の左端は、行の枠の左端より 3px 左で、外径 8px の輪(線 2px・中は一覧の地の色)を付ける。
       右端は、行の枠の右端である。線の太さと輪の大きさは、文字の大きさに連動しない。並びが変化しない位置でも、線を表示する</li>
     <li><strong>行の枠の強調</strong>: Recent の行のドラッグ中に、移動先を線で示している間は、Starred の行の枠を、
-      アクセントカラーの 2px の枠で強調する(枠線の 1px をアクセントカラーにして、その外側に 1px を追加する。行と見出しの配置は変更しない)。
+      <code>labelColor</code> の 2px の枠で強調する(枠線の 1px を <code>labelColor</code> にして、その外側に 1px を追加する。行と見出しの配置は変更しない)。
       Starred の行のドラッグ中は、行の枠を強調しない</li>
-    <li><strong>見出しの強調</strong>(閉じている Starred への移動と、Recent への移動): 見出しの地を、選択中の行と同じ淡い青にし、
-      内側にアクセントカラーの 2px の枠を表示する(角丸 6px。範囲は、見出しのクリックの範囲と同じである。強調している間も、見出しの線は表示する)。
+    <li><strong>見出しの強調</strong>(閉じている Starred への移動と、Recent への移動): 見出しの地を、選択中の行と同じ淡い地にし、
+      内側に <code>labelColor</code> の 2px の枠を表示する(角丸 6px。範囲は、見出しのクリックの範囲と同じである。強調している間も、見出しの線は表示する)。
       強調の枠の太さは、文字の大きさに連動しない</li>
     <li><strong>ドラッグできない理由の表示</strong>: ドラッグを開始しない行(Running の行、検索中のすべての行、
       Starred に行が無い間の Recent の行)の上でマウスのボタンを押し、ドラッグの開始と同じ距離を移動した時点で、
@@ -764,7 +770,7 @@
         </div>
         <div class="sec sub closed"><b>Recent</b><span>first 100</span><span class="chev"><svg class="ic"><use href="#i-chev-r"/></svg></span></div>
       </div></div>
-      <figcaption>Running と Recent を閉じた状態。Running の名前の前のオレンジの点は、waiting の行があることを示す(waiting の行が無くて、未確認の行があるときは、アクセントカラーの点になる)。閉じている見出しの名前は二次色、山形は右向き。Recent の行が上限を超えている間の <code>first 100</code> は、閉じている間も表示する</figcaption>
+      <figcaption>Running と Recent を閉じた状態。Running の名前の前のオレンジの点は、waiting の行があることを示す(waiting の行が無くて、未確認の行があるときは、青の点になる)。閉じている見出しの名前は二次色、山形は右向き。Recent の行が上限を超えている間の <code>first 100</code> は、閉じている間も表示する</figcaption>
     </figure>
     <figure>
       <div class="app strip side"><div class="rows" style="overflow:visible; padding-bottom:10px">
@@ -937,7 +943,7 @@
   <h2>固定フッター: 警告行・メッセージ行・キーの案内</h2>
   <ul>
     <li><strong>警告行</strong>(表示する条件は DESIGN.md §4.5「異常の可視化」):
-      <strong>モノクロ(二次色)+ ⚠ 記号</strong>・12px。色は使用しない(状態の色のオレンジとアクセントカラーは、状態記号、未確認の点、閉じている Running の印だけに使用する)。
+      <strong>モノクロ(二次色)+ ⚠ 記号</strong>・12px。色は使用しない(状態の色のオレンジと青は、状態記号、未確認の点、閉じている Running の印だけに使用する)。
       クリックの動作は無い</li>
     <li><strong>メッセージ行</strong>(二次色 11px・クリック不可): 表示する内容があるときだけ、
       キーの案内の上に 1 行で表示する(内容と優先順位は DESIGN.md §4.6「メッセージ行」)。
@@ -1124,7 +1130,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       (しきい値と幅は DESIGN.md §9)。列の境界は 1px の区切り線で、左右にドラッグすると、左の列の幅を
       変更できる(境界のダブルクリックで既定の幅に戻す。DESIGN.md §4.5「幅による切り替え」)</li>
     <li>ウィンドウの幅を変更して 1 列と 2 列が切り替わっても、キーの操作対象は変化しない。
-      一覧にフォーカスがある状態で切り替わった場合は、選択中の行は青のままで、下部パネルのボタンも表示したままである。
+      一覧にフォーカスがある状態で切り替わった場合は、一覧にフォーカスを保持し、下部パネルのボタンも表示したままである。
       検索欄にフォーカスがある状態で切り替わった場合は、検索欄にフォーカスを保持する
       (DESIGN.md §4.5「幅による切り替え」の「幅を変更したとき」)</li>
     <li>右の列のヘッダは<strong>フォルダとタイトルだけ</strong>を表示する(1 行目 = フォルダラベル · 経過時間、2 行目 = タイトル。タイトルは 15px)。
@@ -1161,7 +1167,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
             </div>
             <div class="sec plain"><b>History</b><span>3</span></div>
             <div class="group">
-              <div class="row sel inact"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Filter tasks in the menu</span><span class="lp">複数のタグを同時に指定できる? 一覧が長くなってきたので絞り込みたい</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">3h</span></span></div>
+              <div class="row sel"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Filter tasks in the menu</span><span class="lp">複数のタグを同時に指定できる? 一覧が長くなってきたので絞り込みたい</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">3h</span></span></div>
               <div class="row"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">検索の応答が遅い件</span><span class="lp">遅いクエリのログを見せて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">2d</span></span></div>
               <div class="row"><span class="rt"><span class="lb">example/infra</span><span class="tt">Docker image naming</span><span class="lp">Keep the registry prefix as it is</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">1w</span></span></div>
             </div>
@@ -1200,7 +1206,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       <figcaption>ウィンドウ · 2 列 ·「tag」で検索中。
         左の列は、検索中の一覧である(Running と History の帯は山形を表示せず、最初の帯は上端の線を引かない。History の見出しの下の 1 つの枠の中に、
         Starred の行、Recent の行の順に表示する)。
-        検索欄にフォーカスがあるので、選択中の行は灰色で、左の列のフッターのキーの案内は <code>↩ List</code> だけで、
+        検索欄にフォーカスがあるので、左の列のフッターのキーの案内は <code>↩ List</code> だけで、
         右の列の下部パネルにボタンを表示しない(一覧にフォーカスがある間は、<code>↑↓ Move</code> とボタンを表示する)。
         見出し行は 2 つの列にまたがり、検索欄は、会話の中のヒットのカウンタと ‹ › の直前まで伸びる(カウンタを表示していない間は、Refresh のボタンの直前まで)。検索欄と Refresh のボタンの間に、会話の中のヒットのカウンタと ‹ › を表示する</figcaption>
     </figure>
@@ -1505,9 +1511,15 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       メッセージ面の CSS(ラベル・帯・コードブロック・表・ハイライト)は紙面の例示であると同時に、
       実装のスタイルシートの元になる。会話ペインのヘッダ・検索バー行・下部パネル・一覧はネイティブ</li>
     <li>本ページの色の CSS 値(選択の地・行の枠の地と枠線・区切り線・ハイライト色・帯の明度・ホバーの濃度・ドラッグできない理由の表示の地と文字を含む)は
-      紙面上の例示で、実装はシステムの色に追従させる(ライトとダークの両方で、行の枠・区切り線・選択中の行(青と灰色)・
-      ホバー中の行・見出しの帯・一覧の地を判別できる値にする。アクセントカラーはシステムの設定に従う)。
-      例外はスターの黄色で、本ページの値を使用する。waiting のオレンジは <code>systemOrange</code>、未確認の点は <code>controlAccentColor</code> である(DESIGN.md §9「状態の色」)</li>
+      紙面上の例示で、実装はシステムの色に追従させる(ライトとダークの両方で、行の枠・区切り線・選択中の行・
+      ホバー中の行・見出しの帯・一覧の地を判別できる値にする)。
+      例外はスターの黄色で、本ページの値を使用する。waiting のオレンジは <code>systemOrange</code>、未確認の点は <code>systemBlue</code> である(DESIGN.md §9「状態の色」)。
+      一覧の画面(ポップオーバーとウィンドウ。会話ペインを含む)の選択・切り替えのボタン・ドラッグの印は、利用者のアクセントカラーを使用しない(値は下記の項目と DESIGN.md §9「一覧の画面の色」)。
+      Settings ウィンドウは、アクセントカラーに従う。本ページの Settings ウィンドウの図とメニューの選択中の項目(macOS が描く)の青(<code>--sel</code>)は、既定のアクセントカラーの例である。テキストボタンの青も同じ値を使うが、こちらは固定の青である</li>
+    <li><strong>選択・切り替えのボタン・ドラッグの印・行の枠の外側の線の色の規則</strong>: 選択中の行の地と見出しの強調の地は、<code>labelColor</code> を不透明度 0.10 で重ねた色である
+      (外観ごとに <code>labelColor</code> を sRGB に変換してから、不透明度を付ける)。ピンの ON は、<code>systemGray</code> を不透明度 0.32 で重ねた背景と <code>labelColor</code> の記号、
+      OFF は、背景なしで <code>tertiaryLabelColor</code> の記号である。行のドラッグの印(移動先の線と輪、見出しと行の枠の強調の枠、見出しの案内)は <code>labelColor</code> である。
+      行の枠の外側の線は、ライトでは黒を不透明度 0.20、ダークでは白を不透明度 0.24 で重ねた色である。枠の中の区切り線は <code>separatorColor</code> である</li>
     <li><strong>一覧の地・行の枠の地・帯の地の色の規則</strong>: 一覧の地は、ライトでは <code>controlBackgroundColor</code> に <code>systemGray</code> を 10% 混ぜた色、
       ダークでは <code>windowBackgroundColor</code> に黒を 30% 混ぜた色である。行の枠の地は、ライトでは <code>controlBackgroundColor</code>、
       ダークでは、一覧の地に白を不透明度 0.10 で重ねた色である。見出しの帯の地は、一覧の地に <code>systemGray</code> を、ライトでは不透明度 0.12、

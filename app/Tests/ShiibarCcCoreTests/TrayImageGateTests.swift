@@ -73,7 +73,7 @@ final class TrayImageGateTests: XCTestCase {
     }
 
     /// The dot's kind is part of what the image depicts: waiting (orange)
-    /// and unreviewed (accent color) are different images.
+    /// and unreviewed (blue) are different images.
     func testDotKindChangeRenders() {
         var gate = TrayImageGate()
         let waiting = TrayIconState(glyph: .waiting, dim: Rollup.normalDim, dot: .waiting)
@@ -84,9 +84,9 @@ final class TrayImageGateTests: XCTestCase {
         XCTAssertFalse(gate.shouldRender(state: unreviewed, darkMenuBar: false, dotColor: blue))
     }
 
-    /// The resolved color is compared too: a change of the accent color
-    /// setting with the same dot kind is a new image; the same resolved
-    /// value is not.
+    /// The resolved color is compared too: a change of the resolved color
+    /// (a system color change) with the same dot kind is a new image; the
+    /// same resolved value is not.
     func testResolvedColorChangeRenders() {
         var gate = TrayImageGate()
         let dotted = TrayIconState(glyph: .idle, dim: Rollup.idleDim, dot: .unreviewed)

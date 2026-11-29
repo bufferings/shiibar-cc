@@ -167,8 +167,7 @@ public struct RowButton: Equatable, Sendable {
 /// view's rows. The star is smaller than the status symbol and centered in
 /// a box of the same size (§9).
 public enum RowColumnSymbol: Equatable, Sendable {
-    /// Running row: status symbol, plus the accent-color dot when
-    /// unreviewed.
+    /// Running row: status symbol, plus the blue dot when unreviewed.
     case status(RowSymbolKind, unreviewed: Bool)
     /// Starred row (`isStarred`): a filled yellow star, always visible.
     /// Recent row: an outline star shown only while the row is hovered.
@@ -387,9 +386,9 @@ public struct ListHeadingModel: Equatable, Identifiable, Sendable {
     public let isCollapsible: Bool
     /// The Running mark before the name (Running only, while it is closed
     /// and has a waiting or unreviewed row): orange when a row is waiting,
-    /// else the accent color (§4.5 "collapsing sections"). Nil = no mark.
+    /// else blue (§4.5 "collapsing sections"). Nil = no mark.
     public let attentionMark: StateDot?
-    /// The accent hint left of the chevron during a row drag (`Drop here to
+    /// The hint left of the chevron during a row drag (`Drop here to
     /// star` / `Drop here to unstar`).
     public let hint: String?
     /// The heading is emphasized as the row drag's drop target.
@@ -468,6 +467,23 @@ public struct ListFrameModel: Equatable, Identifiable, Sendable {
         self.id = id
         self.rows = rows
         self.isEmphasized = isEmphasized
+    }
+
+    /// Whether the divider drawn at the top of the row at `index` starts at
+    /// the frame's inner left edge instead of at the rows' text: it touches
+    /// the selected row (the row at `index` or the one above it), so it
+    /// lines up with the selection ground, which spans the row's whole
+    /// width (§4.5 "the list has three sections"). The first row has no
+    /// divider.
+    public func dividerStartsAtFrameEdge(at index: Int, selection: UnifiedRowKey?) -> Bool {
+        Self.dividerStartsAtFrameEdge(keys: rows.map(\.id), at: index, selection: selection)
+    }
+
+    /// `dividerStartsAtFrameEdge(at:selection:)` for the frame's row keys
+    /// in order.
+    public static func dividerStartsAtFrameEdge(keys: [UnifiedRowKey], at index: Int, selection: UnifiedRowKey?) -> Bool {
+        guard let selection, index > 0, index < keys.count else { return false }
+        return keys[index] == selection || keys[index - 1] == selection
     }
 }
 

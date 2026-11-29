@@ -271,16 +271,16 @@ struct HeaderRowView: View {
             .foregroundStyle(SurfaceColors.secondary)
             .help(button.tooltip ?? "")
         case .pin:
-            // §4.5 "pin": OFF = the outline in the secondary color with
-            // the other header buttons' hover / press grounds; ON = the
-            // accent fill on an accent ground (window-design.html
+            // §4.5 "pin": OFF = the outline in the tertiary label color
+            // with the other header buttons' hover / press grounds; ON =
+            // the label-color fill on a gray ground (window-design.html
             // `i-pin`, `.hb.on`).
             Button { model.keepOnTopClicked() } label: {
                 SurfaceIconView(icon: .pin, size: scale.headerIcon, lineWidth: scale.pinIconLine, filled: model.keepOnTop)
                     .frame(width: scale.headerButton, height: scale.headerButton)
             }
-            .buttonStyle(HoverChipButtonStyle(onTint: model.keepOnTop ? Color.accentColor : nil))
-            .foregroundStyle(model.keepOnTop ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(SurfaceColors.secondary))
+            .buttonStyle(HoverChipButtonStyle(isOn: model.keepOnTop))
+            .foregroundStyle(model.keepOnTop ? SurfaceColors.control : SurfaceColors.toggleOff)
             .help(button.tooltip ?? "")
         case .menu:
             Button {
@@ -1068,8 +1068,8 @@ struct SectionHeaderView: View {
     /// Starred and Recent (`.sec.sub`): the name, the count, a 1pt line in
     /// the separator color across the width left (up to the drag's hint
     /// while it shows), and the chevron. As the row drag's drop target it
-    /// gets the selection's pale accent ground and a 2pt accent border in
-    /// a rounded shape, the line still drawn (`.sec.over`).
+    /// gets the selection's ground and a 2pt label-color border in a
+    /// rounded shape, the line still drawn (`.sec.over`).
     private var subHeading: some View {
         let shape = RoundedRectangle(cornerRadius: SurfaceMetrics.subHeadingRadius)
         return HStack(alignment: .center, spacing: SurfaceMetrics.sectionBandSpacing) {
@@ -1082,7 +1082,7 @@ struct SectionHeaderView: View {
             if let hint = heading.hint {
                 Text(hint)
                     .font(.system(size: scale.sectionCountFont, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(SurfaceColors.control)
                     .fixedSize()
             }
             chevron
@@ -1094,7 +1094,7 @@ struct SectionHeaderView: View {
         .background(shape.fill(heading.isDropTarget ? SurfaceColors.selectionTint : .clear))
         .overlay {
             if heading.isDropTarget {
-                shape.strokeBorder(Color.accentColor, lineWidth: SurfaceMetrics.dropHeaderBorder)
+                shape.strokeBorder(SurfaceColors.control, lineWidth: SurfaceMetrics.dropHeaderBorder)
             }
         }
         .contentShape(Rectangle())
@@ -1169,7 +1169,7 @@ struct ArchiveHeaderView: View {
 /// window-design.html `.group`): a rounded 1pt border and the frame's
 /// ground, the rows touching each other with a divider between two rows.
 /// While a Recent row is dragged and the drop is shown by a line, the
-/// Starred frame's border is 2pt accent (`.group.over`).
+/// Starred frame's border is 2pt label color (`.group.over`).
 struct RowFrameView: View {
     let frame: ListFrameModel
     @ObservedObject var model: MainSurfaceModel
@@ -1178,13 +1178,14 @@ struct RowFrameView: View {
         let list = model.list
         let shape = RoundedRectangle(cornerRadius: SurfaceMetrics.rowFrameRadius)
         let border = SurfaceMetrics.rowFrameBorder
+        let selection = list.selection?.key
         VStack(spacing: 0) {
             ForEach(Array(frame.rows.enumerated()), id: \.element.id) { index, row in
                 RowView(
                     row: row,
                     position: RowView.Position(isFirst: index == 0, isLast: index == frame.rows.count - 1),
-                    isSelected: list.selection?.key == row.id,
-                    isSelectionActive: list.isSelectionActive,
+                    isSelected: selection == row.id,
+                    dividerStartsAtFrameEdge: frame.dividerStartsAtFrameEdge(at: index, selection: selection),
                     isLifted: list.cardDrag?.key == row.id,
                     isDimmed: list.isRowDimmed(row),
                     showsHover: list.cardDrag == nil,
@@ -1197,11 +1198,11 @@ struct RowFrameView: View {
         }
         .padding(border)
         .background(shape.fill(SurfaceColors.card))
-        .overlay(shape.strokeBorder(frame.isEmphasized ? Color.accentColor : SurfaceColors.cardBorder, lineWidth: border))
+        .overlay(shape.strokeBorder(frame.isEmphasized ? SurfaceColors.control : SurfaceColors.cardBorder, lineWidth: border))
         .overlay {
             if frame.isEmphasized {
                 RoundedRectangle(cornerRadius: SurfaceMetrics.rowFrameRadius + border)
-                    .strokeBorder(Color.accentColor, lineWidth: border)
+                    .strokeBorder(SurfaceColors.control, lineWidth: border)
                     .padding(-border)
             }
         }
@@ -1280,7 +1281,6 @@ private struct CardDragGhostView: View {
                 row: row,
                 position: RowView.Position(isFirst: true, isLast: true),
                 isSelected: false,
-                isSelectionActive: model.list.isSelectionActive,
                 showsHover: false,
                 spinning: model.isSpinnerActive,
                 model: model,
@@ -1298,8 +1298,9 @@ private struct CardDragGhostView: View {
     }
 }
 
-/// The drop line (window-design.html `.dropline`): a 2pt accent line with
-/// an 8pt ring at its left end, the ring filled with the list's ground.
+/// The drop line (window-design.html `.dropline`): a 2pt label-color line
+/// with an 8pt ring at its left end, the ring filled with the list's
+/// ground.
 private struct DropLineView: View {
     @ObservedObject var overlay: ListDragOverlay
 
@@ -1308,12 +1309,12 @@ private struct DropLineView: View {
             let ring = SurfaceMetrics.dropRingDiameter
             ZStack(alignment: .topLeading) {
                 Capsule()
-                    .fill(Color.accentColor)
+                    .fill(SurfaceColors.control)
                     .frame(width: max(0, line.maxX - line.minX), height: SurfaceMetrics.dropLineWidth)
                     .offset(x: line.minX, y: line.y - SurfaceMetrics.dropLineWidth / 2)
                 Circle()
                     .fill(SurfaceColors.listBackground)
-                    .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: SurfaceMetrics.dropRingLine))
+                    .overlay(Circle().strokeBorder(SurfaceColors.control, lineWidth: SurfaceMetrics.dropRingLine))
                     .frame(width: ring, height: ring)
                     .offset(x: line.minX - SurfaceMetrics.dropLineLeadOut, y: line.y - ring / 2)
             }
@@ -1389,9 +1390,11 @@ struct RowView: View {
     let row: UnifiedListRow
     let position: Position
     let isSelected: Bool
-    /// The surface is key and the list has focus: the selected row is
-    /// accent; otherwise gray (§4.5 "row selection").
-    let isSelectionActive: Bool
+    /// The divider at the row's top touches the selected row (this row or
+    /// the one above it), so it starts at the frame's inner left edge,
+    /// level with the selection ground (§4.5 "the list has three
+    /// sections"); otherwise it starts at the rows' text.
+    var dividerStartsAtFrameEdge = false
     /// The row being dragged, left in place faded (§4.5 "row drag", §9).
     var isLifted = false
     /// A row that cannot be a drop position during a drag (§9).
@@ -1408,12 +1411,11 @@ struct RowView: View {
 
     private var isHovered: Bool { hovering && showsHover }
 
-    /// The row's ground: the selection tint (accent or gray), else the
-    /// hover gray; a selected row keeps its ground on hover.
+    /// The row's ground: the selection tint (the same whether the list has
+    /// the keys or not — §4.5 "row selection"), else the hover gray; a
+    /// selected row keeps its ground on hover.
     private var ground: Color {
-        if isSelected {
-            return isSelectionActive ? SurfaceColors.selectionTint : SurfaceColors.inactiveSelectionTint
-        }
+        if isSelected { return SurfaceColors.selectionTint }
         return isHovered ? SurfaceColors.rowHover : .clear
     }
 
@@ -1439,7 +1441,7 @@ struct RowView: View {
                     .truncationMode(.tail)
                     .frame(height: scale.rowLabelHeight)
                 // §4.5: the title is bold on every row; unreviewed is shown
-                // only by the accent-color dot on the status symbol.
+                // only by the blue dot on the status symbol.
                 Text(row.title)
                     .font(.system(size: scale.rowTitleFont, weight: .semibold))
                     .lineLimit(1)
@@ -1460,13 +1462,14 @@ struct RowView: View {
         .padding(.bottom, scale.rowBottom)
         .background(shape.fill(ground))
         .overlay(alignment: .top) {
-            // The divider: from the rows' text to the frame's right edge,
-            // drawn in the row's top 1pt (it adds no height).
+            // The divider: from the rows' text (or, touching the selected
+            // row, from the frame's inner left edge) to the frame's right
+            // edge, drawn in the row's top 1pt (it adds no height).
             if !position.isFirst {
                 Rectangle()
-                    .fill(SurfaceColors.cardBorder)
+                    .fill(SurfaceColors.line)
                     .frame(height: SurfaceMetrics.rowFrameBorder)
-                    .padding(.leading, SurfaceMetrics.rowLeading)
+                    .padding(.leading, dividerStartsAtFrameEdge ? 0 : SurfaceMetrics.rowLeading)
             }
         }
         .contentShape(Rectangle())

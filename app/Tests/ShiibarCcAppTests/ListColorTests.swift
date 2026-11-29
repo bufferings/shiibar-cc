@@ -46,6 +46,35 @@ final class ListColorTests: XCTestCase {
         }
     }
 
+    /// The row frame's outer border (black at 0.20 on light, white at 0.24
+    /// on dark), the selection ground (the label color at 0.10, resolved
+    /// for each appearance) and a toggle's ON ground (system gray at 0.32)
+    /// (DESIGN.md §4.5, window-design.html "implementation notes").
+    func testFrameBorderSelectionAndToggleColorsInLightAndDark() {
+        for (name, dark) in [(NSAppearance.Name.aqua, false), (.darkAqua, true)] {
+            let expectedBorder = dark
+                ? NSColor.white.withAlphaComponent(0.24).usingColorSpace(.sRGB)
+                : NSColor.black.withAlphaComponent(0.20).usingColorSpace(.sRGB)
+            assertSameColor(resolved(SurfaceColors.cardBorderNSColor, name), expectedBorder, "frame border \(name)")
+            assertSameColor(resolved(SurfaceColors.selectionNSColor, name),
+                            resolved(.labelColor, name)?.withAlphaComponent(0.10), "selection \(name)")
+            assertSameColor(resolved(SurfaceColors.toggleOnGroundNSColor, name),
+                            resolved(.systemGray, name)?.withAlphaComponent(0.32), "toggle on \(name)")
+            assertSameColor(resolved(SurfaceColors.lineNSColor, name), resolved(.separatorColor, name), "line \(name)")
+        }
+    }
+
+    /// The selection ground follows the appearance it is drawn in: one
+    /// color object resolves dark on light and light on dark (a
+    /// `withAlphaComponent` on the catalog label color would keep the
+    /// appearance it was made in).
+    func testSelectionGroundFollowsTheAppearance() throws {
+        let light = try XCTUnwrap(resolved(SurfaceColors.selectionNSColor, .aqua))
+        let dark = try XCTUnwrap(resolved(SurfaceColors.selectionNSColor, .darkAqua))
+        XCTAssertLessThan(light.redComponent, 0.5)
+        XCTAssertGreaterThan(dark.redComponent, 0.5)
+    }
+
     /// The popover paints its arrow (its whole ground) with the list
     /// ground's color, in both appearances.
     func testPopoverArrowUsesTheListGround() throws {

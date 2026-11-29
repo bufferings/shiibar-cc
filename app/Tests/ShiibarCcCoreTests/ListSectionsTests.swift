@@ -571,7 +571,7 @@ final class ListSectionsTests: XCTestCase {
     }
 
     /// §4.5 "collapsing sections": the closed Running mark is orange when
-    /// a row is waiting (reviewed or not), else the accent color when a
+    /// a row is waiting (reviewed or not), else blue when a
     /// row is unreviewed, else absent — waiting wins when both are present.
     func testRunningMarkColor() {
         struct Case {
