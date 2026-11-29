@@ -144,11 +144,12 @@ fn entry(target: &str, status: Status, unreviewed: bool, pid: Option<u32>) -> Ag
     }
 }
 
-fn removed(target: &str, reason: RemovalReason, to: Option<&str>) -> BroadcastEvent {
+fn removed(target: &str, pid: u32, reason: RemovalReason, to: Option<&str>) -> BroadcastEvent {
     BroadcastEvent::AgentRemoved {
         target: target.into(),
         reason,
         to: to.map(str::to_string),
+        pid: Some(pid),
     }
 }
 
@@ -156,7 +157,7 @@ fn status_changed_targets(events: &[BroadcastEvent]) -> Vec<String> {
     events
         .iter()
         .filter_map(|e| match e {
-            BroadcastEvent::StatusChanged(a) => Some(a.target.clone()),
+            BroadcastEvent::StatusChanged { agent: a, .. } => Some(a.target.clone()),
             _ => None,
         })
         .collect()
@@ -220,7 +221,7 @@ fn session_end_removes_only_the_entry_resolved_by_the_same_order() {
     assert_eq!(h.targets(), vec!["process:20".to_string()]);
     assert_eq!(
         h.events(),
-        vec![removed("iterm2:A", RemovalReason::SessionEnd, None)],
+        vec![removed("iterm2:A", 10, RemovalReason::SessionEnd, None)],
         "session_end for the resolved entry, and no rekey"
     );
 }
@@ -450,9 +451,9 @@ fn rekey_moves_the_entry_in_both_directions_and_carries_every_attribute() {
 
         let events = h.events();
         assert_eq!(events.len(), 2, "{old} -> {new}: {events:?}");
-        assert_eq!(events[0], removed(old, RemovalReason::Rekey, Some(new)));
+        assert_eq!(events[0], removed(old, 10, RemovalReason::Rekey, Some(new)));
         match &events[1] {
-            BroadcastEvent::StatusChanged(a) => {
+            BroadcastEvent::StatusChanged { agent: a, .. } => {
                 assert_eq!(a.target, new);
                 assert_eq!(a.status, Status::Waiting);
             }
@@ -477,7 +478,7 @@ fn the_status_changed_after_a_rekey_is_the_only_one_and_reflects_the_known_updat
     let events = h.events();
     assert_eq!(status_changed_targets(&events), vec!["iterm2:A".to_string()]);
     match &events[1] {
-        BroadcastEvent::StatusChanged(a) => {
+        BroadcastEvent::StatusChanged { agent: a, .. } => {
             assert_eq!(a.status, Status::Waiting);
             assert!(a.unreviewed, "a known transition to waiting raises the flag (§3.5)");
             assert_eq!(a.session_id, "s-new");
@@ -506,12 +507,12 @@ fn rekey_events_stay_adjacent_among_other_events_of_the_round() {
         .iter()
         .position(|e| matches!(e, BroadcastEvent::AgentRemoved { reason: RemovalReason::Rekey, .. }))
         .expect("a rekey event");
-    assert_eq!(events[at], removed("process:10", RemovalReason::Rekey, Some("iterm2:A")));
+    assert_eq!(events[at], removed("process:10", 10, RemovalReason::Rekey, Some("iterm2:A")));
     assert!(
-        matches!(&events[at + 1], BroadcastEvent::StatusChanged(a) if a.target == "iterm2:A"),
+        matches!(&events[at + 1], BroadcastEvent::StatusChanged { agent: a, .. } if a.target == "iterm2:A"),
         "the new target's status_changed follows immediately: {events:?}"
     );
-    assert!(events.contains(&removed("iterm2:gone", RemovalReason::Prune, None)));
+    assert!(events.contains(&removed("iterm2:gone", 1, RemovalReason::Prune, None)));
     assert_eq!(
         status_changed_targets(&events).iter().filter(|t| *t == "iterm2:A").count(),
         1
@@ -624,8 +625,8 @@ fn several_same_pid_entries_rekey_the_newest_last_seen_then_created_at() {
     h.insert(newer);
     h.reconcile(true, &[session("iterm2:A", Status::Idle, "s", Some(10))]);
     let events = h.events();
-    assert_eq!(events[0], removed("iterm2:B", RemovalReason::Rekey, Some("iterm2:A")));
-    assert!(events.contains(&removed("process:10", RemovalReason::Prune, None)));
+    assert_eq!(events[0], removed("iterm2:B", 10, RemovalReason::Rekey, Some("iterm2:A")));
+    assert!(events.contains(&removed("process:10", 10, RemovalReason::Prune, None)));
 
     let mut h = Harness::new();
     let mut first = entry("process:10", Status::Idle, false, Some(10));
@@ -635,7 +636,7 @@ fn several_same_pid_entries_rekey_the_newest_last_seen_then_created_at() {
     h.insert(second);
     h.insert(first);
     h.reconcile(true, &[session("iterm2:A", Status::Idle, "s", Some(10))]);
-    assert_eq!(h.events()[0], removed("iterm2:B", RemovalReason::Rekey, Some("iterm2:A")));
+    assert_eq!(h.events()[0], removed("iterm2:B", 10, RemovalReason::Rekey, Some("iterm2:A")));
 }
 
 #[test]
@@ -650,7 +651,7 @@ fn same_pid_entries_under_two_terminal_targets_are_not_merged_and_the_unscanned_
         .into_iter()
         .filter(|e| matches!(e, BroadcastEvent::AgentRemoved { .. }))
         .collect();
-    assert_eq!(removals, vec![removed("iterm2:A", RemovalReason::Prune, None)], "a prune, never a rekey");
+    assert_eq!(removals, vec![removed("iterm2:A", 10, RemovalReason::Prune, None)], "a prune, never a rekey");
 }
 
 #[test]
@@ -660,7 +661,7 @@ fn prune_judges_the_table_after_rekeys_and_removes_absent_process_entries() {
     h.insert(entry("process:99", Status::Idle, false, Some(99)));
     h.reconcile(true, &[session("ghostty:/dev/ttys004", Status::Idle, "s", Some(10))]);
     assert_eq!(h.targets(), vec!["ghostty:/dev/ttys004"], "the rekeyed entry survives prune");
-    assert!(h.events().contains(&removed("process:99", RemovalReason::Prune, None)));
+    assert!(h.events().contains(&removed("process:99", 99, RemovalReason::Prune, None)));
 }
 
 // ---------------------------------------------------------------------------
@@ -696,7 +697,7 @@ fn update_only_session_applies_the_known_rules_to_the_target_match_else_the_pid_
         assert!(h
             .events()
             .iter()
-            .all(|ev| matches!(ev, BroadcastEvent::StatusChanged(a) if a.target == entry_target)));
+            .all(|ev| matches!(ev, BroadcastEvent::StatusChanged { agent: a, .. } if a.target == entry_target)));
     }
 }
 

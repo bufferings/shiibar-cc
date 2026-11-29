@@ -3,12 +3,21 @@
 //! the daemon closes the connection or stdout can't be written. `--json`
 //! forwards each wire line verbatim; the default text form starts each line
 //! with the event name and separates the values with spaces.
+//!
+//! The request carries `exclude_pid` (§4.2): the pid of the first ancestor
+//! with a controlling terminal, found by the same ancestor walk the hook
+//! uses (§4.1). Run from a Claude Code session's Bash tool, that is the
+//! session's own `claude` process, so the session's own events are left
+//! out (§4.4). Run from a terminal, it is this `shiibar-cc` process itself
+//! (the walk starts here and it has the terminal), which no entry has as
+//! its pid, so nothing is left out.
 
 use crate::daemon::{self, Failure};
 use crate::exitcode;
 use shiibar_cc_client::ClientError;
 use shiibar_cc_client::connection::Subscription;
 use shiibar_cc_client::label::format_cwd_label_with_home;
+use shiibar_cc_proto::session::ControllingProcess;
 use shiibar_cc_proto::{RemovalReason, ReconcileStatus, SubscribeEvent, codec};
 use std::io::Write;
 use std::path::Path;
@@ -20,9 +29,17 @@ const PREFIX: &str = "shiibar-cc subscribe";
 /// connection is the daemon not running (§4.4). A stdout that can't be
 /// written ends it without a message, since the reader that closed the pipe
 /// (`| head`, for one) is gone and the reason is not an error to report.
-pub fn run_subscribe(socket_path: &Path, json: bool, mut out: impl Write) -> (i32, Option<String>) {
+/// `walk` is the ancestor walk (§4.1) whose pid is sent as `exclude_pid`;
+/// a walk that finds no controlling terminal sends none.
+pub fn run_subscribe(
+    socket_path: &Path,
+    json: bool,
+    walk: impl FnOnce() -> Option<ControllingProcess>,
+    mut out: impl Write,
+) -> (i32, Option<String>) {
     let home = std::env::var("HOME").ok();
-    let mut sub = match Subscription::open(socket_path) {
+    let exclude_pid = walk().map(|process| process.pid);
+    let mut sub = match Subscription::open(socket_path, exclude_pid) {
         Ok(s) => s,
         Err(e) => return report(daemon::failure(PREFIX, e)),
     };
@@ -144,7 +161,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for json in [false, true] {
             let mut out = Vec::new();
-            let (code, message) = run_subscribe(&dir.path().join("no-such-socket"), json, &mut out);
+            let (code, message) = run_subscribe(&dir.path().join("no-such-socket"), json, || None, &mut out);
             assert_eq!(code, exitcode::ERROR);
             assert_eq!(message.as_deref(), Some(daemon::DAEMON_NOT_RUNNING));
             assert!(out.is_empty());
@@ -166,14 +183,24 @@ mod tests {
         })
     }
 
-    /// Runs `subscribe` against a fake daemon sending `lines`; the request
-    /// sent, the exit code, the stderr line and stdout.
+    /// Runs `subscribe` against a fake daemon sending `lines`, with an
+    /// ancestor walk that finds no controlling terminal; the request sent,
+    /// the exit code, the stderr line and stdout.
     fn run_against(lines: &'static str, json: bool) -> (String, i32, Option<String>, String) {
+        run_against_with_walk(lines, json, None)
+    }
+
+    /// `run_against` with the ancestor walk's result injected.
+    fn run_against_with_walk(
+        lines: &'static str,
+        json: bool,
+        walk: Option<ControllingProcess>,
+    ) -> (String, i32, Option<String>, String) {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("shiibar-ccd.sock");
         let daemon = fake_daemon(&socket, lines);
         let mut out = Vec::new();
-        let (code, err) = run_subscribe(&socket, json, &mut out);
+        let (code, err) = run_subscribe(&socket, json, || walk, &mut out);
         (daemon.join().unwrap(), code, err, String::from_utf8(out).unwrap())
     }
 
@@ -182,9 +209,20 @@ mod tests {
     }
 
     #[test]
-    fn sends_the_subscribe_request() {
+    fn without_a_controlling_process_the_request_has_no_exclude_pid() {
         let (sent, _, _, _) = run_against("", false);
         assert_eq!(sent.trim_end(), r#"{"cmd":"subscribe"}"#);
+    }
+
+    #[test]
+    fn the_ancestor_walk_pid_is_sent_as_exclude_pid_in_both_forms() {
+        // The first ancestor with a controlling terminal: the `claude`
+        // process when run from a session's Bash tool (§4.1/§4.4).
+        for json in [false, true] {
+            let walk = Some(ControllingProcess { pid: 48213, tty: "/dev/ttys005".into() });
+            let (sent, _, _, _) = run_against_with_walk("", json, walk);
+            assert_eq!(sent.trim_end(), r#"{"cmd":"subscribe","exclude_pid":48213}"#, "json={json}");
+        }
     }
 
     #[test]

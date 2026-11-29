@@ -139,7 +139,8 @@ fn try_send(line: &str, socket_path: &Path) -> std::io::Result<()> {
 
 /// The ancestor walk from this process (§4.1): the first ancestor with a
 /// controlling terminal (the hook process and `report.sh`'s shell are
-/// detached from it — `??` in `ps`).
+/// detached from it — `??` in `ps`). `shiibar-cc subscribe` runs the same
+/// walk for its `exclude_pid` (§4.4).
 pub fn resolve_controlling_process() -> Option<ControllingProcess> {
     controlling_process_from_ancestor_walk(std::process::id() as i32, proc_info)
 }

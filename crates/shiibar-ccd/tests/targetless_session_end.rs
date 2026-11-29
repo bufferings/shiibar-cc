@@ -110,11 +110,12 @@ fn targetless_session_end(session_id: &str) -> ReportPayload {
     report(HookEvent::SessionEnd, None, session_id, None)
 }
 
-fn session_end_removal(target: &str) -> BroadcastEvent {
+fn session_end_removal(target: &str, pid: Option<u32>) -> BroadcastEvent {
     BroadcastEvent::AgentRemoved {
         target: target.into(),
         reason: RemovalReason::SessionEnd,
         to: None,
+        pid,
     }
 }
 
@@ -133,7 +134,7 @@ fn removes_the_entry_with_that_session_id_whatever_its_target_kind() {
         h.clock.advance(5);
         h.core.handle_report(targetless_session_end("s1"));
         assert!(h.core.agents.is_empty(), "{target}: entry removed");
-        assert_eq!(h.events(), vec![session_end_removal(target)], "{target}: one session_end removal");
+        assert_eq!(h.events(), vec![session_end_removal(target, Some(48213))], "{target}: one session_end removal");
     }
 }
 
@@ -160,7 +161,7 @@ fn removes_an_entry_rekeyed_by_reconcile_since_its_last_report() {
 
     h.core.handle_report(targetless_session_end("s1"));
     assert!(h.core.agents.is_empty());
-    assert_eq!(h.events(), vec![session_end_removal("process:48213")]);
+    assert_eq!(h.events(), vec![session_end_removal("process:48213", Some(48213))]);
 }
 
 #[test]
@@ -172,7 +173,7 @@ fn removes_an_entry_restored_from_state_json_with_an_unknown_pid() {
 
     h.core.handle_report(targetless_session_end("s1"));
     assert!(h.core.agents.is_empty());
-    assert_eq!(h.events(), vec![session_end_removal("apple-terminal:/dev/ttys004")]);
+    assert_eq!(h.events(), vec![session_end_removal("apple-terminal:/dev/ttys004", None)]);
 }
 
 #[test]
@@ -195,7 +196,7 @@ fn removes_every_entry_with_that_session_id_and_leaves_the_others() {
     assert_eq!(h.core.agents, others, "other entries untouched (incl. last_seen / last_report_at)");
     assert_eq!(
         h.events(),
-        vec![session_end_removal("iterm2:A"), session_end_removal("process:11")]
+        vec![session_end_removal("iterm2:A", Some(10)), session_end_removal("process:11", Some(11))]
     );
 }
 
@@ -298,7 +299,7 @@ fn a_hook_without_a_walk_result_applies_session_end_by_session_id() {
     h.clock.advance(5);
     h.core.handle_hook(hook_without_walk(HookEvent::SessionEnd, "s1"));
     assert!(h.core.agents.is_empty());
-    assert_eq!(h.events(), vec![session_end_removal("iterm2:A")]);
+    assert_eq!(h.events(), vec![session_end_removal("iterm2:A", Some(10))]);
     assert_eq!(h.core.handle_info().last_report_at, Some(START + 5));
 }
 
@@ -332,7 +333,7 @@ fn a_session_end_with_a_target_still_resolves_by_target_and_keeps_the_nested_ses
     h.register("iterm2:A", "s1", Some(10));
     h.core.handle_report(report(HookEvent::SessionEnd, Some("iterm2:A"), "s-other", Some(11)));
     assert!(h.core.agents.is_empty());
-    assert_eq!(h.events(), vec![session_end_removal("iterm2:A")]);
+    assert_eq!(h.events(), vec![session_end_removal("iterm2:A", Some(10))]);
 
     // ... while a nested session's SessionEnd (same pid, another session_id)
     // is still ignored.

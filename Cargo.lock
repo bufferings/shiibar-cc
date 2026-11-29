@@ -359,6 +359,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shiibar-cc-client",
+ "shiibar-cc-hook",
  "shiibar-cc-proto",
  "shiibar-ccd",
  "tempfile",

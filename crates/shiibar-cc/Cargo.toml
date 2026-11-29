@@ -7,6 +7,9 @@ license.workspace = true
 [dependencies]
 shiibar-cc-proto = { path = "../shiibar-cc-proto" }
 shiibar-cc-client = { path = "../shiibar-cc-client" }
+# The ancestor walk with its process lookup (DESIGN.md §4.1), for the
+# `exclude_pid` of `subscribe` (§4.4).
+shiibar-cc-hook = { path = "../shiibar-cc-hook" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }

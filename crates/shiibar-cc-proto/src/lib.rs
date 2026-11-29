@@ -265,7 +265,15 @@ impl ReconcileStatus {
 pub enum Request {
     Hook(HookRequest),
     List,
-    Subscribe,
+    /// Stream the agent events (§4.2). With `exclude_pid`, the entry whose
+    /// pid equals it is left out of this connection's snapshot `agents`,
+    /// `status_changed` and `agent_removed`; an entry with an unknown pid
+    /// is not. `shiibar-cc subscribe` sends its own `claude` process's pid
+    /// (§4.4); the app sends none.
+    Subscribe {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exclude_pid: Option<u32>,
+    },
     Remove { target: String },
     Seen { target: String },
     Info,
@@ -1008,6 +1016,21 @@ mod tests {
         let req: Request = serde_json::from_str(r#"{"cmd":"reconcile"}"#).unwrap();
         assert_eq!(req, Request::Reconcile);
         assert_eq!(serde_json::to_string(&Request::Reconcile).unwrap(), r#"{"cmd":"reconcile"}"#);
+    }
+
+    #[test]
+    fn subscribe_request_carries_exclude_pid_only_when_given() {
+        // §4.2: `exclude_pid` may be left out (the app sends none).
+        let bare: Request = serde_json::from_str(r#"{"cmd":"subscribe"}"#).unwrap();
+        assert_eq!(bare, Request::Subscribe { exclude_pid: None });
+        assert_eq!(
+            serde_json::to_string(&Request::Subscribe { exclude_pid: None }).unwrap(),
+            r#"{"cmd":"subscribe"}"#
+        );
+        let line = r#"{"cmd":"subscribe","exclude_pid":48213}"#;
+        let req: Request = serde_json::from_str(line).unwrap();
+        assert_eq!(req, Request::Subscribe { exclude_pid: Some(48213) });
+        assert_eq!(serde_json::to_string(&req).unwrap(), line);
     }
 
     #[test]

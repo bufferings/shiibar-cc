@@ -10,7 +10,7 @@
 //! successful `focus`) goes back through the lock.
 
 use crate::conversations::service::{ConversationsService, QUERY_TOO_SHORT_MESSAGE};
-use crate::core::{BroadcastEvent, Core, SWEEP_INTERVAL_SECS};
+use crate::core::{BroadcastEvent, Core, SWEEP_INTERVAL_SECS, is_excluded};
 use crate::doctor::DoctorEnv;
 use crate::logging::Logger;
 use crate::paths::StateDir;
@@ -222,8 +222,8 @@ async fn handle_connection(
             respond(&mut write_half, &AckResponse::default()).await;
             shutdown.notify_waiters();
         }
-        Request::Subscribe => {
-            handle_subscribe(reader, write_half, core, reconciler.clone(), shutdown).await;
+        Request::Subscribe { exclude_pid } => {
+            handle_subscribe(reader, write_half, core, reconciler.clone(), shutdown, exclude_pid).await;
         }
         Request::Reconcile => {
             // Answered after the first round that starts after this
@@ -410,6 +410,7 @@ async fn handle_subscribe(
     core: Arc<Mutex<Core>>,
     reconciler: Arc<Reconciler>,
     shutdown: Arc<Notify>,
+    exclude_pid: Option<u32>,
 ) {
     // The snapshot waits for the startup reconcile to be applied (§4.2), so
     // sessions that started waiting while no app was running are part of
@@ -419,7 +420,7 @@ async fn handle_subscribe(
     // that lands between the two is missed (§4.2).
     let (snapshot, reconcile, marks, mut rx) = {
         let core = core.lock().expect("core mutex poisoned");
-        (core.snapshot(), core.reconcile_status(), core.marks(), core.events_tx.subscribe())
+        (core.snapshot(exclude_pid), core.reconcile_status(), core.marks(), core.events_tx.subscribe())
     };
 
     let snapshot_event = SubscribeEvent::Snapshot {
@@ -437,12 +438,18 @@ async fn handle_subscribe(
             _ = shutdown.notified() => return,
             recv = rx.recv() => {
                 match recv {
-                    Ok(BroadcastEvent::StatusChanged(agent)) => {
+                    // The entry `exclude_pid` names is left out of this
+                    // connection's agent events, judged by the entry's pid
+                    // when the event was sent (§4.2 `subscribe`). The
+                    // reconcile status and the marks are always sent.
+                    Ok(BroadcastEvent::StatusChanged { pid, .. } | BroadcastEvent::AgentRemoved { pid, .. })
+                        if is_excluded(exclude_pid, pid) => {}
+                    Ok(BroadcastEvent::StatusChanged { agent, .. }) => {
                         if !write_event(&mut write_half, &SubscribeEvent::StatusChanged { agent }).await {
                             return;
                         }
                     }
-                    Ok(BroadcastEvent::AgentRemoved { target, reason, to }) => {
+                    Ok(BroadcastEvent::AgentRemoved { target, reason, to, .. }) => {
                         if !write_event(&mut write_half, &SubscribeEvent::AgentRemoved { target, reason, to }).await {
                             return;
                         }

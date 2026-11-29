@@ -356,10 +356,15 @@ impl TestDaemon {
     /// Open a `subscribe` connection and return a cursor over its event
     /// stream. Ordering is read directly off the stream (no sleeping).
     pub async fn subscribe(&self) -> SubscribeCursor {
+        self.subscribe_with(None).await
+    }
+
+    /// `subscribe` with the request's `exclude_pid` (§4.2).
+    pub async fn subscribe_with(&self, exclude_pid: Option<u32>) -> SubscribeCursor {
         let mut stream = UnixStream::connect(&self.sock_path)
             .await
             .expect("connect for subscribe");
-        let line = codec::encode_line(&Request::Subscribe).expect("encode subscribe");
+        let line = codec::encode_line(&Request::Subscribe { exclude_pid }).expect("encode subscribe");
         stream.write_all(line.as_bytes()).await.expect("write subscribe");
         SubscribeCursor {
             reader: BufReader::new(stream),

@@ -130,9 +130,11 @@ pub struct Subscription {
 }
 
 impl Subscription {
-    pub fn open(socket_path: &Path) -> Result<Self, ClientError> {
+    /// Connect and send the `subscribe` request. `exclude_pid` is sent as
+    /// the request's `exclude_pid` (§4.2) when given.
+    pub fn open(socket_path: &Path, exclude_pid: Option<u32>) -> Result<Self, ClientError> {
         let mut stream = connect(socket_path)?;
-        let line = codec::encode_line(&Request::Subscribe)
+        let line = codec::encode_line(&Request::Subscribe { exclude_pid })
             .map_err(|e| ClientError::Protocol(e.to_string()))?;
         stream.write_all(line.as_bytes()).map_err(ClientError::Io)?;
         Ok(Self {

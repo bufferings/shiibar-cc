@@ -366,7 +366,10 @@ flowchart LR
   `conversations search` (scripted search, above) and `subscribe`, which
   prints one line per event as it happens: a snapshot first, then each
   change (scripts and AI agents add `--json` to get the daemon's JSON lines
-  instead of text). The CLI needs the daemon, so
+  instead of text). Run from a Claude Code session, `subscribe` leaves out
+  that session's own events, so an agent that reacts to each line does not
+  react to its own work. Two sessions that both react to each other's
+  events can still keep triggering each other. The CLI needs the daemon, so
   open Shiibar CC first. The one exception is `setup` (installing or
   updating the hooks plugin, above), which runs the `claude` CLI itself and
   works without the daemon.
