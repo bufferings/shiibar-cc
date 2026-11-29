@@ -454,19 +454,15 @@ public struct ArchiveHeadingModel: Equatable, Sendable {
     public static let title = "Archived"
 }
 
-/// The rows of one section in one frame, separated by divider lines
-/// (§4.5 "the list has three sections").
+/// The rows of one section, each drawn as its own card (§4.5 "the list has
+/// three sections").
 public struct ListFrameModel: Equatable, Identifiable, Sendable {
     public let id: ListFrameID
     public let rows: [UnifiedListRow]
-    /// The frame's border is emphasized: a Recent row is dragged and the
-    /// drop target is shown by a line in this frame (§4.5 "row drag").
-    public let isEmphasized: Bool
 
-    public init(id: ListFrameID, rows: [UnifiedListRow], isEmphasized: Bool = false) {
+    public init(id: ListFrameID, rows: [UnifiedListRow]) {
         self.id = id
         self.rows = rows
-        self.isEmphasized = isEmphasized
     }
 
     /// Whether the divider drawn at the top of the row at `index` starts at

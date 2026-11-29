@@ -819,10 +819,7 @@ public struct UnifiedListState: Equatable, Sendable {
             hint: drag?.section == .recent ? ListHeadingModel.starHint : nil,
             isDropTarget: drag?.indicator == .heading(.starred))))
         if starredOpen {
-            var lineShown = false
-            if case .line = drag?.indicator { lineShown = true }
-            blocks.append(.frame(ListFrameModel(
-                id: .starred, rows: starredRows, isEmphasized: drag?.section == .recent && lineShown)))
+            blocks.append(.frame(ListFrameModel(id: .starred, rows: starredRows)))
         }
         if !recentRows.isEmpty {
             let recentOpen = isHeadingOpen(.recent)

@@ -523,7 +523,7 @@ struct SettingsTabBar: View {
 }
 
 /// A headed box (window-design.html `.sh` + `.box`): the heading, then the
-/// rows on the row frames' ground with a 1pt border, a 1pt line between
+/// rows on the list cards' ground with a 1pt border, a 1pt line between
 /// rows.
 struct SettingsBox<Content: View>: View {
     let title: String

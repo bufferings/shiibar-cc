@@ -138,7 +138,11 @@ final class CardDragTests: XCTestCase {
         startDrag(&state, "b")
         state.handle(.cardDragMoved(row("a", upper: true)))
         state.handle(.cardDragMoved(.gap(above: .heading(.starred), below: .row(key("a")))))
-        XCTAssertEqual(target(state), .starred(before: "a"), "Starred heading-frame gap: held")
+        XCTAssertEqual(target(state), .starred(before: "a"), "Starred heading-card gap: held")
+        state.handle(.cardDragMoved(row("a", upper: false)))
+        state.handle(.cardDragMoved(.gap(above: .row(key("a")), below: .row(key("b")))))
+        XCTAssertEqual(target(state), .starred(before: "b"), "the gap between two Starred cards: held")
+        state.handle(.cardDragMoved(row("a", upper: true)))
         state.handle(.cardDragMoved(.gap(above: .heading(.running), below: .row(.running(target: "t1")))))
         XCTAssertNil(target(state), "a gap inside Running is Running")
         state.handle(.cardDragMoved(row("a", upper: true)))
@@ -490,8 +494,6 @@ final class CardDragTests: XCTestCase {
         XCTAssertEqual(faded, [.running(target: "t1"), key("h1"), key("h2")])
         XCTAssertNil(heading(state, .starred)?.hint)
         XCTAssertEqual(heading(state, .recent)?.hint, "Drop here to unstar")
-        state.handle(.cardDragMoved(row("a", upper: true)))
-        XCTAssertFalse(frameEmphasized(state), "no frame emphasis for a Starred row")
         // Closing Recent (a click without a press record) keeps the hint.
         state.handle(.headingClicked(.recent))
         XCTAssertEqual(heading(state, .recent)?.isOpen, false)
@@ -501,29 +503,17 @@ final class CardDragTests: XCTestCase {
         XCTAssertTrue(state.headings.allSatisfy { $0.hint == nil })
     }
 
-    func testFadedRowsHintsAndFrameEmphasisWhileARecentRowIsDragged() {
+    func testFadedRowsAndHintsWhileARecentRowIsDragged() {
         var state = populated()
         startDrag(&state, "h1")
         let faded = state.visibleRows.filter(state.isRowDimmed).map(\.id)
         XCTAssertEqual(faded, [.running(target: "t1"), key("h2")], "not the dragged row, not Starred rows")
         XCTAssertEqual(heading(state, .starred)?.hint, "Drop here to star")
         XCTAssertNil(heading(state, .recent)?.hint)
-        XCTAssertFalse(frameEmphasized(state))
-        state.handle(.cardDragMoved(row("a", upper: false)))
-        XCTAssertTrue(frameEmphasized(state), "the line is shown: the Starred frame is emphasized")
-        state.handle(.cardDragMoved(.outside))
-        XCTAssertFalse(frameEmphasized(state))
 
         var closed = populated(collapsed: [.starred])
         startDrag(&closed, "h1")
         XCTAssertEqual(heading(closed, .starred)?.hint, "Drop here to star", "also while closed")
-    }
-
-    private func frameEmphasized(_ state: UnifiedListState) -> Bool {
-        state.blocks.contains { block in
-            if case .frame(let frame) = block { return frame.id == .starred && frame.isEmphasized }
-            return false
-        }
     }
 
     // MARK: - Drop (§4.5)

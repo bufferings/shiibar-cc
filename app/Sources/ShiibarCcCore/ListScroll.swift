@@ -91,25 +91,32 @@ public struct ListScrollAnchor: Equatable, Sendable {
 }
 
 /// §4.5 "row selection": when the selected row is outside the visible range,
-/// scroll by the minimum amount that brings the whole row into view. The
+/// scroll by the minimum amount that brings the whole row into view — its
+/// card and the selection ring outside it (`outset` on each side), so the
+/// ring is never cut at the list's visible edge. The
 /// first row of the whole list instead scrolls the list to its very top, even
 /// when the row is already visible, so the section header above it shows.
 public enum ListReveal {
     /// The new top offset, or nil when no scroll is needed. A row taller than
     /// the viewport aligns its top. `isFirstRow` marks the first row of the
     /// whole list (in display order): its target is the smallest valid top
-    /// offset, and nil only when the list is already there.
-    public static func revealTop(viewport: ListViewport, row: ListRowExtent, isFirstRow: Bool = false) -> Double? {
+    /// offset, and nil only when the list is already there. `outset`: how
+    /// far the selection ring reaches outside the row's card, above and
+    /// below.
+    public static func revealTop(viewport: ListViewport, row: ListRowExtent, isFirstRow: Bool = false,
+                                 outset: Double = 0) -> Double? {
         if isFirstRow {
             let top = viewport.clamped(0)
             return top == viewport.top ? nil : top
         }
+        let rowTop = row.top - outset
+        let rowBottom = row.bottom + outset
         let visibleBottom = viewport.top + viewport.height
         let target: Double
-        if row.top < viewport.top || row.bottom - row.top > viewport.height {
-            target = row.top
-        } else if row.bottom > visibleBottom {
-            target = row.bottom - viewport.height
+        if rowTop < viewport.top || rowBottom - rowTop > viewport.height {
+            target = rowTop
+        } else if rowBottom > visibleBottom {
+            target = rowBottom - viewport.height
         } else {
             return nil
         }

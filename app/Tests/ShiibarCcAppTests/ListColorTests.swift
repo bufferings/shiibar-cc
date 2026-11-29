@@ -39,25 +39,31 @@ final class ListColorTests: XCTestCase {
             let expectedCard: NSColor? = dark
                 ? NSColor.white.withAlphaComponent(0.10).usingColorSpace(.sRGB)
                 : resolved(NSColor.controlBackgroundColor, name)
-            assertSameColor(resolved(SurfaceColors.cardNSColor, name), expectedCard, "row frame \(name)")
+            assertSameColor(resolved(SurfaceColors.cardNSColor, name), expectedCard, "card \(name)")
             let band = NSColor(SurfaceColors.sectionBand)
             assertSameColor(resolved(band, name), resolved(NSColor.systemGray, name)?.withAlphaComponent(dark ? 0.08 : 0.12),
                             "band \(name)")
         }
     }
 
-    /// The row frame's outer border (black at 0.20 on light, white at 0.24
-    /// on dark), the selection ground (the label color at 0.10, resolved
-    /// for each appearance) and a toggle's ON ground (system gray at 0.32)
-    /// (DESIGN.md §4.5, window-design.html "implementation notes").
+    /// The card's border (black at 0.20 on light, white at 0.24 on dark),
+    /// the selected card's ground (the label color at 0.06, resolved for
+    /// each appearance), the drop-target heading's ground (the label color
+    /// at 0.10), a toggle's ON ground (system gray at 0.32) and an icon
+    /// button's hover ground (system gray at 0.16) (DESIGN.md §4.5,
+    /// window-design.html "implementation notes").
     func testFrameBorderSelectionAndToggleColorsInLightAndDark() {
         for (name, dark) in [(NSAppearance.Name.aqua, false), (.darkAqua, true)] {
             let expectedBorder = dark
                 ? NSColor.white.withAlphaComponent(0.24).usingColorSpace(.sRGB)
                 : NSColor.black.withAlphaComponent(0.20).usingColorSpace(.sRGB)
-            assertSameColor(resolved(SurfaceColors.cardBorderNSColor, name), expectedBorder, "frame border \(name)")
+            assertSameColor(resolved(SurfaceColors.cardBorderNSColor, name), expectedBorder, "card border \(name)")
             assertSameColor(resolved(SurfaceColors.selectionNSColor, name),
-                            resolved(.labelColor, name)?.withAlphaComponent(0.10), "selection \(name)")
+                            resolved(.labelColor, name)?.withAlphaComponent(0.06), "selection \(name)")
+            assertSameColor(resolved(SurfaceColors.dropTargetNSColor, name),
+                            resolved(.labelColor, name)?.withAlphaComponent(0.10), "drop target \(name)")
+            assertSameColor(resolved(SurfaceColors.iconButtonHoverNSColor, name),
+                            resolved(.systemGray, name)?.withAlphaComponent(0.16), "icon button hover \(name)")
             assertSameColor(resolved(SurfaceColors.toggleOnGroundNSColor, name),
                             resolved(.systemGray, name)?.withAlphaComponent(0.32), "toggle on \(name)")
             assertSameColor(resolved(SurfaceColors.lineNSColor, name), resolved(.separatorColor, name), "line \(name)")

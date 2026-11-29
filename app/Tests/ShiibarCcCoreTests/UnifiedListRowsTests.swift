@@ -432,34 +432,4 @@ final class UnifiedListRowsTests: XCTestCase {
             #"{"conversations":[{"session_id":"s","cwd":null,"title":null,"updated_at":5,"live":true}]}"#))
         XCTAssertNil(missing.conversations.first?.lastPrompt)
     }
-
-    // MARK: - Dividers touching the selected row (§4.5)
-
-    /// The divider at the top of a row starts at the frame's inner left
-    /// edge when it touches the selected row (the row itself or the one
-    /// above it); every other divider starts at the rows' text. The first
-    /// row has no divider.
-    func testDividerStartsAtFrameEdgeOnlyNextToTheSelectedRow() {
-        let keys: [UnifiedRowKey] = [.running(target: "a"), .running(target: "b"), .running(target: "c"), .running(target: "d")]
-        struct Case {
-            let name: String
-            let selection: UnifiedRowKey?
-            let expected: [Bool]
-        }
-        let cases = [
-            Case(name: "no selection", selection: nil, expected: [false, false, false, false]),
-            Case(name: "first row selected", selection: .running(target: "a"), expected: [false, true, false, false]),
-            Case(name: "middle row selected", selection: .running(target: "b"), expected: [false, true, true, false]),
-            Case(name: "last row selected", selection: .running(target: "d"), expected: [false, false, false, true]),
-            Case(name: "selection in another frame", selection: .running(target: "x"), expected: [false, false, false, false]),
-        ]
-        for c in cases {
-            let actual = keys.indices.map {
-                ListFrameModel.dividerStartsAtFrameEdge(keys: keys, at: $0, selection: c.selection)
-            }
-            XCTAssertEqual(actual, c.expected, c.name)
-        }
-        XCTAssertFalse(ListFrameModel.dividerStartsAtFrameEdge(keys: keys, at: 4, selection: .running(target: "d")),
-                       "out of range")
-    }
 }
