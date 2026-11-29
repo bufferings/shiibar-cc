@@ -159,6 +159,13 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// field takes focus instead. On the one-column detail page the page
     /// stays and the conversation pane takes focus.
     case openedByHotKey
+    /// `Open in window` opened the window or `Open in popover` opened the
+    /// popover (§4.5 "popover" / "window", §8.73): with a selection on the
+    /// list page (two columns count as the list page) the list takes focus,
+    /// so the bottom panel's buttons stay shown and Enter runs the primary
+    /// one; with no selection the search field does. On the one-column
+    /// detail page the conversation pane does. The selection never changes.
+    case openedBySurfaceSwitch
     /// The search field gained (true) or lost (false) keyboard focus on the
     /// visible surface.
     case searchFieldFocusChanged(Bool)
@@ -1252,6 +1259,16 @@ public struct UnifiedListState: Equatable, Sendable {
             if columns == .one && page == .detail {
                 effects.append(.focusConversationPane)
             } else if selection != nil || !visibleRows.isEmpty {
+                effects.append(.focusList)
+            } else {
+                effects.append(.focusSearchField)
+            }
+
+        case .openedBySurfaceSwitch:
+            // §4.5 "popover" / "window", §8.73: the selection never changes.
+            if columns == .one && page == .detail {
+                effects.append(.focusConversationPane)
+            } else if selection != nil {
                 effects.append(.focusList)
             } else {
                 effects.append(.focusSearchField)

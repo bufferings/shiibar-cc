@@ -99,7 +99,7 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         setUpKeyMonitor()
         setUpMouseDownMonitor()
         model.onClosePopover = { [weak self] in self?.closePopover() }
-        model.onOpenInWindow = { [weak self] in self?.openWindow() }
+        model.onOpenInWindow = { [weak self] in self?.openWindow(focus: .surfaceSwitch) }
         model.onCloseWindowForPopover = { [weak self] in self?.closeWindowForPopover() }
         model.onShowPopoverFromWindow = { [weak self] in self?.showPopoverFromWindow() }
         model.onPresentMenu = { [weak self] anchor, surface in self?.presentMenu(anchor: anchor, surface: surface) }
@@ -262,6 +262,8 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
             focusAfterHotKey()
         case .notification(let target):
             selectRowForNotification(target: target)
+        case .surfaceSwitch:
+            focusAfterSurfaceSwitch()
         case nil:
             break
         }
@@ -273,6 +275,14 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
     private func focusAfterHotKey() {
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated { self?.model.openedByHotKey() }
+        }
+    }
+
+    /// The focus after `Open in window` / `Open in popover` (§4.5 "popover"
+    /// / "window", §8.73). Deferred a turn, like the hotkey's.
+    private func focusAfterSurfaceSwitch() {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.model.openedBySurfaceSwitch() }
         }
     }
 
@@ -387,6 +397,8 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
             focusAfterHotKey()
         case .initial:
             model.requestInitialFocus()
+        case .surfaceSwitch:
+            focusAfterSurfaceSwitch()
         case nil:
             break
         }
@@ -458,7 +470,11 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         if let notificationTarget {
             pendingPurpose = .notification(target: notificationTarget)
         } else {
-            pendingPurpose = focus == .list ? .hotKey : nil
+            switch focus {
+            case .list: pendingPurpose = .hotKey
+            case .surfaceSwitch: pendingPurpose = .surfaceSwitch
+            case .initial, nil: pendingPurpose = nil
+            }
         }
         if let pendingPurpose {
             let id = pendingListFocus.opened(for: pendingPurpose, at: ProcessInfo.processInfo.systemUptime)
@@ -500,7 +516,7 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
     /// popover close would, so the app does not stay regular with neither
     /// surface shown.
     private func showPopoverFromWindow() {
-        showPopover(focus: .initial)
+        showPopover(focus: .surfaceSwitch)
         if !popover.isShown {
             state.notePopoverClosed()
         }
@@ -1101,7 +1117,8 @@ enum SurfaceToggleSource: Equatable {
 }
 
 /// Where the keyboard focus goes after a tray click or a hotkey press opens
-/// or raises a surface (§4.5 "popover" / "window" / "global hotkey").
+/// or raises a surface, or `Open in window` / `Open in popover` opens one
+/// (§4.5 "popover" / "window" / "global hotkey").
 enum SurfaceToggleFocus: Equatable {
     /// The focus of a surface opened by a tray click: the search field on
     /// the one-column list page and in two columns, the conversation pane on
@@ -1109,6 +1126,11 @@ enum SurfaceToggleFocus: Equatable {
     case initial
     /// The list (`MainSurfaceModel.openedByHotKey`).
     case list
+    /// The focus of a surface opened by `Open in window` / `Open in
+    /// popover`: the list when a row is selected on the list page, otherwise
+    /// as `initial` (`MainSurfaceModel.openedBySurfaceSwitch`, §8.73).
+    /// Never the result of `after(_:source:)`.
+    case surfaceSwitch
 
     /// The focus to request after `action`; nil = leave the focus as it is
     /// (a window raised by a tray click, or a surface that closes).

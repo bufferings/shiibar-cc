@@ -79,7 +79,7 @@ final class SurfaceActivationTests: XCTestCase {
     }
 
     func testRaiseOrCloseClearsThePendingFocus() {
-        for purpose in [PendingListFocus.Purpose.hotKey, .notification(target: "process:4242")] {
+        for purpose in [PendingListFocus.Purpose.hotKey, .notification(target: "process:4242"), .surfaceSwitch] {
             var pending = PendingListFocus()
             let id = pending.opened(for: purpose, at: 10)
             pending.clear()
@@ -124,6 +124,23 @@ final class SurfaceActivationTests: XCTestCase {
         XCTAssertEqual(pending.timeoutDue(id: id), .notification(target: target))
         XCTAssertNil(pending.timeoutDue(id: id), "once")
         XCTAssertNil(pending.windowBecameKey(at: 11.6))
+    }
+
+    /// `Open in window` (§8.73): the focus moves once the window has become
+    /// key within the limit; when it does not, the timeout runs it, since
+    /// the window opened with no other focus request.
+    func testSurfaceSwitchOpenRunsOnBecomeKeyOrAtTheTimeout() {
+        var onKey = PendingListFocus()
+        let keyID = onKey.opened(for: .surfaceSwitch, at: 10)
+        XCTAssertEqual(onKey.windowBecameKey(at: 10.1), .surfaceSwitch)
+        XCTAssertNil(onKey.timeoutDue(id: keyID), "the timeout finds nothing left")
+
+        var late = PendingListFocus()
+        let lateID = late.opened(for: .surfaceSwitch, at: 10)
+        XCTAssertNil(late.windowBecameKey(at: 11.5), "past the limit")
+        XCTAssertTrue(late.isPending, "kept for the timeout")
+        XCTAssertEqual(late.timeoutDue(id: lateID), .surfaceSwitch)
+        XCTAssertNil(late.timeoutDue(id: lateID), "once")
     }
 
     /// A newer open replaces the pending one: the older timeout runs

@@ -66,9 +66,10 @@ public struct RegularAppHold: Equatable, Sendable {
     public var allowsDeferredActivation: Bool { holder == .window }
 }
 
-/// The list focus owed to a window opened from closed by the hotkey, or by
-/// a notification click on a session the app cannot jump to (§4.5 "global
-/// hotkey", "notification click"). The focus moves once the window has
+/// The list focus owed to a window opened from closed by the hotkey, by
+/// a notification click on a session the app cannot jump to, or by
+/// `Open in window` (§4.5 "global hotkey", "notification click", "window",
+/// §8.73). The focus moves once the window has
 /// become key, so it acts on the first responder the window has after
 /// being ordered in and made key rather than on a window that is still
 /// being shown. Only the next become-key within `validSeconds` of the open
@@ -76,7 +77,10 @@ public struct RegularAppHold: Equatable, Sendable {
 ///
 /// A notification click's row selection is part of the owed work, so it
 /// is not dropped when the window does not become key in time: the
-/// timeout (`timeoutDue`) runs it then.
+/// timeout (`timeoutDue`) runs it then. The same holds for `Open in
+/// window`: the window opens with no other focus request, so its focus
+/// (the list, the search field or the conversation pane) still moves at
+/// the timeout.
 public struct PendingListFocus: Equatable, Sendable {
     /// How long after the open a become-key still counts as the open's own:
     /// the switch to a regular app activates the app about 0.1 seconds after
@@ -91,6 +95,9 @@ public struct PendingListFocus: Equatable, Sendable {
         /// A notification click: select the row and focus the list
         /// (`notificationClicked(target:)`).
         case notification(target: String)
+        /// `Open in window`: the focus rule for a switch of the surface
+        /// form (`openedBySurfaceSwitch`).
+        case surfaceSwitch
     }
 
     private struct Pending: Equatable, Sendable {
@@ -123,8 +130,8 @@ public struct PendingListFocus: Equatable, Sendable {
 
     /// The window became key at `now`: what to run, or nil. Used at most
     /// once. Past `validSeconds` the key change is the user's own: a
-    /// hotkey's pending focus is dropped, and a notification click's stays
-    /// for its timeout.
+    /// hotkey's pending focus is dropped, and a notification click's and an
+    /// `Open in window`'s stay for their timeout.
     public mutating func windowBecameKey(at now: TimeInterval) -> Purpose? {
         guard let current = pending else { return nil }
         if now - current.openedAt <= Self.validSeconds {
@@ -136,12 +143,13 @@ public struct PendingListFocus: Equatable, Sendable {
     }
 
     /// `validSeconds` passed since the open with this id: a notification
-    /// click still pending runs now (the window did not become key in
-    /// time); a hotkey's pending focus is dropped without running.
+    /// click or an `Open in window` still pending runs now (the window did
+    /// not become key in time); a hotkey's pending focus is dropped without
+    /// running.
     public mutating func timeoutDue(id: Int) -> Purpose? {
         guard let current = pending, current.id == id else { return nil }
         pending = nil
-        if case .notification = current.purpose { return current.purpose }
-        return nil
+        if case .hotKey = current.purpose { return nil }
+        return current.purpose
     }
 }

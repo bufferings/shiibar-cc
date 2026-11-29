@@ -742,6 +742,14 @@ final class MainSurfaceModel: ObservableObject {
         send(.openedByHotKey)
     }
 
+    /// `Open in window` opened the window or `Open in popover` opened the
+    /// popover (§4.5 "popover" / "window", §8.73): with a selection on the
+    /// list page the list takes focus instead of the search field (Core
+    /// decides — `UnifiedListEvent.openedBySurfaceSwitch`).
+    func openedBySurfaceSwitch() {
+        send(.openedBySurfaceSwitch)
+    }
+
     // MARK: - Unreviewed flag (§4.5 "operations that lower the unreviewed flag")
 
     /// Send `seen` for the target (the lasting selection, and `Mark all as

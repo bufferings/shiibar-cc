@@ -25,6 +25,11 @@ final class SettingsWindowTests: XCTestCase {
     private var checkRuns = 0
     /// The installed apps the Terminal row's lookup sees, by bundle id.
     private var installedApps: [String: InstalledTerminalApp] = [:]
+    /// The windows whose focus the model cleared, in order (a spy for
+    /// `SettingsFocus.clear`).
+    private var focusCleared: [NSWindow] = []
+    /// The windows the model sees as key.
+    private var keyWindows: [NSWindow] = []
 
     override func setUp() {
         super.setUp()
@@ -32,6 +37,8 @@ final class SettingsWindowTests: XCTestCase {
         defaults = InMemoryDefaults()
         center = NotificationCenter()
         checkRuns = 0
+        focusCleared = []
+        keyWindows = []
         installedApps = ["com.googlecode.iterm2": InstalledTerminalApp(shortVersion: "3.7.6")]
     }
 
@@ -51,7 +58,9 @@ final class SettingsWindowTests: XCTestCase {
             setupCheck: SetupCheckViewModel(performChecks: { [weak self] _ in self?.checkRuns += 1 }),
             resumeTerminal: ResumeTerminalSetting(
                 defaults: defaults, lookup: { [weak self] in self?.installedApps[$0] }, center: center),
-            center: center)
+            center: center,
+            clearFocus: { [weak self] in self?.focusCleared.append($0) },
+            isKey: { [weak self] window in self?.keyWindows.contains { $0 === window } ?? false })
     }
 
     /// A window with the Settings window's title, never shown.
@@ -331,5 +340,109 @@ final class SettingsWindowTests: XCTestCase {
         let setupCheck = fittingSize(model)
         XCTAssertEqual(setupCheck.width, 600)
         XCTAssertNotEqual(setupCheck.height, general.height)
+    }
+
+    // MARK: - Focus on open (§4.5)
+
+    /// Settings… while the window is not key clears the focus when the
+    /// Settings window next becomes key, once: another window becoming key
+    /// does not count, and the window becoming key again on its own (back
+    /// from another app) keeps its focus.
+    func testOpenClearsTheFocusWhenTheWindowBecomesKey() {
+        let model = makeModel()
+        let window = settingsWindow()
+        model.open { _ in }
+        XCTAssertTrue(focusCleared.isEmpty, "nothing before the window is key")
+
+        center.post(name: NSWindow.didBecomeKeyNotification, object: settingsWindow(title: "Shiibar CC"))
+        XCTAssertTrue(focusCleared.isEmpty, "another window becoming key")
+
+        center.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        XCTAssertEqual(focusCleared.count, 1)
+        XCTAssertTrue(focusCleared.first === window)
+
+        center.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        XCTAssertEqual(focusCleared.count, 1, "becoming key again without Settings…")
+    }
+
+    /// Settings… while the window is already key (⌘, in Settings) clears
+    /// the focus at once; it is not cleared again when the window next
+    /// becomes key.
+    func testOpenWhileKeyClearsTheFocusAtOnce() {
+        let model = makeModel()
+        let window = settingsWindow()
+        center.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        XCTAssertTrue(focusCleared.isEmpty, "becoming key without Settings…")
+        keyWindows = [window]
+
+        model.open { _ in }
+        XCTAssertEqual(focusCleared.count, 1)
+        XCTAssertTrue(focusCleared.first === window)
+
+        center.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        XCTAssertEqual(focusCleared.count, 1)
+    }
+
+    /// Bringing an open window that is not key to the front clears the
+    /// focus when it becomes key.
+    func testOpenWhileShownButNotKeyClearsOnKey() {
+        let model = makeModel()
+        let window = settingsWindow()
+        center.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        model.open { _ in }
+        XCTAssertTrue(focusCleared.isEmpty)
+        center.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        XCTAssertEqual(focusCleared.count, 1)
+    }
+
+    /// A close drops a pending clear and the window: the next open clears
+    /// the focus of the window that becomes key then.
+    func testCloseDropsThePendingClear() {
+        let model = makeModel()
+        let first = settingsWindow()
+        center.post(name: NSWindow.didBecomeKeyNotification, object: first)
+        model.open { _ in }
+        center.post(name: NSWindow.willCloseNotification, object: first)
+        center.post(name: NSWindow.didBecomeKeyNotification, object: first)
+        XCTAssertTrue(focusCleared.isEmpty, "the pending clear ended with the close")
+
+        let second = settingsWindow()
+        model.open { _ in }
+        center.post(name: NSWindow.didBecomeKeyNotification, object: second)
+        XCTAssertEqual(focusCleared.count, 1)
+        XCTAssertTrue(focusCleared.first === second)
+    }
+
+    /// Every tab switch clears the focus of the Settings window; choosing
+    /// the shown tab does nothing.
+    func testSwitchingTabsClearsTheFocus() {
+        let model = makeModel()
+        let window = settingsWindow()
+        center.post(name: NSWindow.didBecomeKeyNotification, object: window)
+
+        model.select(.general)
+        XCTAssertTrue(focusCleared.isEmpty, "the shown tab")
+        model.select(.setupCheck)
+        XCTAssertEqual(focusCleared.count, 1)
+        model.select(.general)
+        XCTAssertEqual(focusCleared.count, 2)
+        XCTAssertTrue(focusCleared.allSatisfy { $0 === window })
+    }
+
+    /// The focus clear on open is a focus loss for the Text size field: a
+    /// field showing the current value applies nothing and keeps its error
+    /// line as it is (DESIGN.md §4.5 "Text size").
+    func testFocusClearOfAnUneditedTextSizeAppliesNothing() {
+        let model = makeModel()
+        model.textSizeField.text = "40"
+        model.textSizeField.commit()
+        XCTAssertEqual(model.textSizeField.error, .outOfRange)
+        model.textSizeField.discardEdit()
+
+        model.textSizeField.commitIfEdited()
+
+        XCTAssertEqual(model.textSizeField.size.points, 13)
+        XCTAssertEqual(model.textSizeField.text, "13")
+        XCTAssertEqual(model.textSizeField.error, .outOfRange)
     }
 }

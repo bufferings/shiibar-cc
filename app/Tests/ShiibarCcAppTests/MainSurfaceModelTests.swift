@@ -1073,6 +1073,77 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(withRows.paneFocusRequests[.popover] ?? 0, paneRequests + 1)
     }
 
+    /// §4.5 "popover" / "window", §8.73: after `Open in window` (popover ->
+    /// window) and `Open in popover` (window -> popover), a selected row on
+    /// the list page gives the list focus on the surface just shown; no
+    /// selection gives the search field; the one-column detail page gives
+    /// the conversation pane. Two columns count as the list page.
+    func testOpenedBySurfaceSwitchFocusRuleInBothDirections() {
+        enum Direction { case toWindow, toPopover }
+        enum Expected { case list, searchField, pane }
+        struct Case {
+            let direction: Direction
+            let windowColumns: ColumnMode
+            let selected: Bool
+            let detailPage: Bool
+            let expected: Expected
+        }
+        let cases = [
+            Case(direction: .toWindow, windowColumns: .one, selected: true, detailPage: false, expected: .list),
+            Case(direction: .toWindow, windowColumns: .one, selected: false, detailPage: false, expected: .searchField),
+            Case(direction: .toWindow, windowColumns: .one, selected: true, detailPage: true, expected: .pane),
+            // The popover's detail page becomes the two-column list page.
+            Case(direction: .toWindow, windowColumns: .two, selected: true, detailPage: true, expected: .list),
+            Case(direction: .toWindow, windowColumns: .two, selected: true, detailPage: false, expected: .list),
+            Case(direction: .toWindow, windowColumns: .two, selected: false, detailPage: false, expected: .searchField),
+            Case(direction: .toPopover, windowColumns: .one, selected: true, detailPage: false, expected: .list),
+            Case(direction: .toPopover, windowColumns: .one, selected: false, detailPage: false, expected: .searchField),
+            Case(direction: .toPopover, windowColumns: .one, selected: true, detailPage: true, expected: .pane),
+            Case(direction: .toPopover, windowColumns: .two, selected: true, detailPage: false, expected: .list),
+            Case(direction: .toPopover, windowColumns: .two, selected: false, detailPage: false, expected: .searchField),
+        ]
+        let row = UnifiedRowKey.conversation(sessionID: "b")
+        for testCase in cases {
+            let name = "\(testCase)"
+            let model = makeModel()
+            model.windowColumnsChanged(testCase.windowColumns)
+            let from: MainSurface = testCase.direction == .toWindow ? .popover : .window
+            let to: MainSurface = testCase.direction == .toWindow ? .window : .popover
+            model.surfaceDidShow(from)
+            spy.indexes.last?.finish(succeeded: true)
+            spy.searches.last?.completion(ok(resultJSON(["a", "b"])))
+            if testCase.selected {
+                if testCase.detailPage {
+                    openDetailPage(model, row)
+                } else {
+                    model.rowClicked(row)
+                }
+            }
+            // The switch: the old surface hides, the new one shows, then
+            // the controller asks for the switch's focus.
+            model.surfaceDidHide(from)
+            model.surfaceDidShow(to)
+            let search = model.searchFocusRequests[to] ?? 0
+            let pane = model.paneFocusRequests[to] ?? 0
+            // A row click focuses the list itself; count only the switch's.
+            spy.focusListSurfaces.removeAll()
+            model.openedBySurfaceSwitch()
+            XCTAssertEqual(model.list.selection?.key, testCase.selected ? row : nil, "\(name): the selection stays")
+            switch testCase.expected {
+            case .list:
+                XCTAssertEqual(spy.focusListSurfaces, [to], name)
+                XCTAssertEqual(model.searchFocusRequests[to] ?? 0, search, name)
+            case .searchField:
+                XCTAssertTrue(spy.focusListSurfaces.isEmpty, name)
+                XCTAssertEqual(model.searchFocusRequests[to] ?? 0, search + 1, name)
+            case .pane:
+                XCTAssertTrue(spy.focusListSurfaces.isEmpty, name)
+                XCTAssertEqual(model.paneFocusRequests[to] ?? 0, pane + 1, name)
+                XCTAssertEqual(model.list.page, .detail, name)
+            }
+        }
+    }
+
     /// §4.5 "key operations" / §8.66: with list focus and no selection,
     /// Enter selects the first row (as Enter in the search field does) and
     /// ⌘Enter does nothing; with a selection, Enter / ⌘Enter do nothing

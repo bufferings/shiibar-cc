@@ -1065,6 +1065,50 @@ final class UnifiedListStateTests: XCTestCase {
         }
     }
 
+    /// §4.5 "popover" / "window", §8.73: opened by `Open in window` /
+    /// `Open in popover`, the list takes focus when a row is selected on
+    /// the list page (two columns count as the list page); with no
+    /// selection the search field does; the one-column detail page keeps
+    /// the conversation pane rule. The selection never changes.
+    func testOpenedBySurfaceSwitchFocusRule() {
+        struct Case {
+            let name: String
+            let columns: ColumnMode
+            let preselected: UnifiedRowKey?
+            let detailPage: Bool
+            let expectedPage: ListPage
+            let expectedEffects: [UnifiedListEffect]
+        }
+        let row = UnifiedRowKey.conversation(sessionID: "h2")
+        let cases = [
+            Case(name: "one column, list page, a selection", columns: .one, preselected: row, detailPage: false,
+                 expectedPage: .list, expectedEffects: [.focusList]),
+            Case(name: "one column, list page, no selection", columns: .one, preselected: nil, detailPage: false,
+                 expectedPage: .list, expectedEffects: [.focusSearchField]),
+            Case(name: "one column, detail page", columns: .one, preselected: row, detailPage: true,
+                 expectedPage: .detail, expectedEffects: [.focusConversationPane]),
+            Case(name: "two columns, a selection", columns: .two, preselected: row, detailPage: false,
+                 expectedPage: .list, expectedEffects: [.focusList]),
+            Case(name: "two columns, no selection", columns: .two, preselected: nil, detailPage: false,
+                 expectedPage: .list, expectedEffects: [.focusSearchField]),
+        ]
+        for testCase in cases {
+            var state = populated(columns: testCase.columns)
+            if let preselected = testCase.preselected {
+                if testCase.detailPage {
+                    state.openDetailPage(preselected)
+                } else {
+                    state.handle(.rowClicked(preselected))
+                }
+            }
+            state.handle(.searchFieldFocusChanged(false))
+            let effects = state.handle(.openedBySurfaceSwitch)
+            XCTAssertEqual(state.selection?.key, testCase.preselected, testCase.name)
+            XCTAssertEqual(state.page, testCase.expectedPage, testCase.name)
+            XCTAssertEqual(effects, testCase.expectedEffects, testCase.name)
+        }
+    }
+
     /// While a just-ended Running row awaits the refetch the selection
     /// stays (not listed): Enter in the search field only moves focus.
     func testEnterFromSearchFieldWhileAwaitingKeepsTheSelection() {
