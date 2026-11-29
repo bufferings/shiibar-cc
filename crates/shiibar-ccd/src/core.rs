@@ -37,17 +37,33 @@ pub const BROADCAST_CAPACITY: usize = 1024;
 /// per new subscriber from the current table, not broadcast.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BroadcastEvent {
-    StatusChanged(Agent),
+    /// `pid` is the entry's pid when the event is sent (`None` while it is
+    /// unknown — §3.6). It is not on the wire (§4.2): the subscribe
+    /// connection uses it only to leave out the entry its `exclude_pid`
+    /// names.
+    StatusChanged { agent: Agent, pid: Option<u32> },
     /// `to` is the new target, set only for `RemovalReason::Rekey` (§4.2).
+    /// `pid` is the removed (or rekeyed) entry's pid, as for
+    /// `StatusChanged`.
     AgentRemoved {
         target: String,
         reason: RemovalReason,
         to: Option<String>,
+        pid: Option<u32>,
     },
     /// A reconcile round's outcome changed (§4.2 `reconcile_status`).
     ReconcileStatus(ReconcileStatus),
     /// The starred or archived list changed (§4.2 `marks_changed`).
     MarksChanged(Marks),
+}
+
+/// Whether a subscribe connection with `exclude_pid` leaves out the entry
+/// whose pid is `entry_pid` (§4.2 `subscribe`): only when both are known
+/// and equal. An entry with an unknown pid (just after the daemon starts —
+/// §3.6) is never left out, and a connection without `exclude_pid` leaves
+/// out nothing.
+pub fn is_excluded(exclude_pid: Option<u32>, entry_pid: Option<u32>) -> bool {
+    exclude_pid.is_some() && entry_pid == exclude_pid
 }
 
 pub struct Core {
@@ -220,6 +236,7 @@ impl Core {
                 self.persist_state();
                 let _ = self.events_tx.send(BroadcastEvent::AgentRemoved {
                     target: previous.target,
+                    pid: previous.pid,
                     reason: RemovalReason::SessionEnd,
                     to: None,
                 });
@@ -261,7 +278,10 @@ impl Core {
                 if should_broadcast {
                     let _ = self
                         .events_tx
-                        .send(BroadcastEvent::StatusChanged(entry.to_wire()));
+                        .send(BroadcastEvent::StatusChanged {
+                agent: entry.to_wire(),
+                pid: entry.pid,
+            });
                 }
                 if let Some(session_id) = new_session_id {
                     self.unarchive_live_sessions(&[session_id]);
@@ -303,6 +323,7 @@ impl Core {
             );
             let _ = self.events_tx.send(BroadcastEvent::AgentRemoved {
                 target: entry.target,
+                pid: entry.pid,
                 reason: RemovalReason::SessionEnd,
                 to: None,
             });
@@ -326,7 +347,10 @@ impl Core {
             self.persist_state();
             let _ = self
                 .events_tx
-                .send(BroadcastEvent::StatusChanged(entry.to_wire()));
+                .send(BroadcastEvent::StatusChanged {
+                agent: entry.to_wire(),
+                pid: entry.pid,
+            });
         }
     }
 
@@ -339,6 +363,7 @@ impl Core {
             self.persist_state();
             let _ = self.events_tx.send(BroadcastEvent::AgentRemoved {
                 target: removed.target,
+                pid: removed.pid,
                 reason: RemovalReason::Remove,
                 to: None,
             });
@@ -417,6 +442,7 @@ impl Core {
                     // subscriber never loses the session (§3.6 "rekey").
                     broadcasts.push(BroadcastEvent::AgentRemoved {
                         target: old_target,
+                        pid: self.agents[i].pid,
                         reason: RemovalReason::Rekey,
                         to: Some(session.target.clone()),
                     });
@@ -448,6 +474,7 @@ impl Core {
                 );
                 broadcasts.push(BroadcastEvent::AgentRemoved {
                     target: removed.target,
+                    pid: removed.pid,
                     reason: RemovalReason::Prune,
                     to: None,
                 });
@@ -550,7 +577,10 @@ impl Core {
             None => self.agents.push(entry.clone()),
         }
         if should_broadcast {
-            broadcasts.push(BroadcastEvent::StatusChanged(entry.to_wire()));
+            broadcasts.push(BroadcastEvent::StatusChanged {
+                agent: entry.to_wire(),
+                pid: entry.pid,
+            });
         }
     }
 
@@ -572,6 +602,7 @@ impl Core {
                 );
                 let _ = self.events_tx.send(BroadcastEvent::AgentRemoved {
                     target: removed.target,
+                    pid: removed.pid,
                     reason: RemovalReason::Stale,
                     to: None,
                 });
@@ -598,9 +629,15 @@ impl Core {
         }
     }
 
-    /// Snapshot for a freshly-connected subscriber (§4.2).
-    pub fn snapshot(&self) -> Vec<Agent> {
-        self.agents.iter().map(AgentEntry::to_wire).collect()
+    /// Snapshot for a freshly-connected subscriber (§4.2), leaving out the
+    /// entry whose pid is the connection's `exclude_pid` (see
+    /// `is_excluded`).
+    pub fn snapshot(&self, exclude_pid: Option<u32>) -> Vec<Agent> {
+        self.agents
+            .iter()
+            .filter(|entry| !is_excluded(exclude_pid, entry.pid))
+            .map(AgentEntry::to_wire)
+            .collect()
     }
 
     pub fn logger(&self) -> &Logger {

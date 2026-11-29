@@ -488,6 +488,13 @@ Rust 製 daemon。tokio + Unix socket。
 
 // イベント購読(接続を保持し、1 行ずつ push)
 {"cmd":"subscribe"}
+{"cmd":"subscribe","exclude_pid":48213}
+// exclude_pid(数値)は省略できる。省略した場合は、下記のイベントを全部送る(アプリは送らない)。
+// exclude_pid を持つ接続には、pid がその値と一致するエントリ(§3.6 の属性 pid)について、snapshot の agents の、そのエントリと、
+// そのエントリの status_changed と agent_removed(reason が rekey のものを含む。付け替えの後の target のエントリも、pid が同じなので送らない)を送らない。
+// 判定は、配信する時点のエントリの pid で行う。pid が不明のエントリ(daemon の起動の後、report と reconcile がまだ pid を設定していないエントリ — §3.6)は除外しない
+// (次の hook の報告または reconcile が pid を設定するので、それ以降に配信する status_changed と agent_removed からは除外する)。
+// reconcile_status と marks_changed は、exclude_pid に関係なく送る。shiibar-cc subscribe が自分のセッションの除外に使う(§4.4)
 // → 最初に {"event":"snapshot","agents":[…],"reconcile":{…},"marks":{"starred":[…],"archived":[…]}} を 1 行 push(初期スナップショット)。
 //    reconcile は reconcile の状態(§4.2「reconcile の状態」。reconcile の応答の "reconcile" と同じ形)で、
 //    まだ完了した回が無い場合は null。marks はスターの一覧と Archive の一覧(下記「スターと Archive」。marks の応答と同じ 2 つの一覧)。
@@ -645,7 +652,7 @@ Rust 製 daemon。tokio + Unix socket。
   `process:`、クライアントが知らない prefix、空の target、`wNtNpN:` の後が空の target は、ジャンプできない。
   ジャンプできるかどうかを示す項目は、ワイヤに設けない(`target` は、`hook` の要求を除いて、どの要求と応答でも必須の文字列である。§8.66。
   `hook` の要求は `target` を持たない — target は daemon が判定する。§4.1)
-- **`pid` は、一覧と購読の応答には含めない**(エントリの `pid` は、daemon が統合に使用する値で、クライアントは使用しない)
+- **`pid` は、一覧と購読の応答には含めない**(エントリの `pid` は、daemon が統合に使用する値で、クライアントは使用しない)。`subscribe` の要求の `exclude_pid` は、クライアントが自分で求めた pid を送る項目で、daemon は、エントリの pid を応答に含めずに、除外の判定に使用する(上記 `subscribe`)
 - **付け替えの後の target**: reason が `rekey` の `agent_removed` の後は、古い target を指定した `seen` と `remove` は、未登録の target への要求と同じ結果になる
   (`ok` を返して、何も変更しない)
 - **アプリ、daemon、CLI、`shiibar-cc-hook` は、同じバージョンを一緒に配布する**(アプリのバンドルに同梱する)。アプリは、バージョンが異なる daemon に
@@ -719,7 +726,7 @@ Rust 製 daemon。tokio + Unix socket。
 ### 4.3 shiibar-cc-proto / shiibar-cc-client / daemon のターミナルモジュール
 
 - `shiibar-cc-proto`(`crates/shiibar-cc-proto`): メッセージ型(serde)と NDJSON codec。daemon / CLI / `shiibar-cc-hook` で共有。
-  `session` のモジュールに、祖先 walk(`shiibar-cc-hook` が使用する)、`sdk-cli` の判定(§4.1・§3.5・§4.6)、`process:` の target の生成と
+  `session` のモジュールに、祖先 walk(`shiibar-cc-hook` と `shiibar-cc subscribe` が使用する。プロセスの情報の取得は `shiibar-cc-hook` のライブラリに置き、`shiibar-cc` はそのライブラリに依存して使用する — §4.4)、`sdk-cli` の判定(§4.1・§3.5・§4.6)、`process:` の target の生成と
   Ghostty のバージョンの解釈(daemon の判定と、reconcile の gather と ghostty のターミナルモジュールが共有する)の純粋な関数も置く
   (メニューバーアプリは Swift なので共有しない。プロトコル = NDJSON 自体を安定境界とする)
 - `shiibar-cc-client`(`crates/shiibar-cc-client`): daemon の socket のクライアントだけを置く。socket の接続、要求と応答(ストリームの応答を含む)、
@@ -892,6 +899,11 @@ shiibar-cc setup [--marketplace <source>]  # hooks プラグインの導入と�
   `--json` 以外の引数は、usage を stderr に出力して exit 1 である。
   終了するのは、daemon が接続を閉じたとき、または出力に書き込めなくなったとき(読み手がパイプを閉じた場合など)で、どちらも exit 1 である。
   出力に書き込めなくなったときは、stderr に何も出力しない。テキストでは、イベントとしてデコードできない行を受け取ったときも exit 1 である(stderr に理由)。シグナルは特別に扱わない
+  - **自分のセッションの除外**: `shiibar-cc-hook` と同じ祖先 walk(制御端末を持つ最初の祖先 — §4.1)で pid を求め、見つかった場合は、subscribe の要求に `exclude_pid` として付ける
+    (見つからない場合は付けない)。Claude Code のセッションの Bash ツールから実行した場合は、そのシェルが制御端末を持たないので(§7-9)、求まる pid はそのセッションの `claude` のプロセスで、
+    daemon は、そのセッションのエントリを送らない(§4.2 の `subscribe`)。テキストの `agents=<エージェントの数>` も、除外した後の数になる。
+    ターミナルから直接実行した場合は、`shiibar-cc` のプロセス自身が制御端末を持つので、求まる pid は `shiibar-cc` 自身の pid で、どのエントリの pid とも一致せず、全部を出力する(この場合を判別する処理は無い)。
+    `--json` とテキストのどちらでも同じで、除外をやめるオプションは無い(§8.74)
   - **`--json`**: daemon から受け取った行を、受け取ったとおりに 1 行ずつ出力する(デコードして符号化し直さない。このビルドが知らないイベントと項目も、そのまま出力する)
   - **テキスト**: 行はイベント名で始め、値は空白で区切る。値の中の改行と連続する空白は、1 つの空白にする(1 イベントを 1 行に収める)。各イベントの行:
     - `snapshot agents=<エージェントの数> starred=<スターの一覧の件数> archived=<Archive の一覧の件数> <reconcile>`
@@ -4914,6 +4926,16 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
 - **あわせて変更した規則**: Settings ウィンドウを開いたときと、タブを切り替えたときは、どの欄にもキーのフォーカスを置かない(§4.5)。macOS は、開いたウィンドウの最初の入力欄にフォーカスを置くので、
   何もしなければ、Settings を開くだけで Text size の入力欄にフォーカスリングが表示される。姉妹のアプリの設定画面と同じ規則にする
 
+### 8.74 Claude Code のセッションから実行した subscribe に、そのセッション自身のイベントを送らない(M70)
+
+- **決定**: `shiibar-cc subscribe` は、`shiibar-cc-hook` と同じ祖先 walk で自分を実行している `claude` のプロセスの pid を求め、subscribe の要求に `exclude_pid` として付ける。
+  daemon は、その接続に、pid が一致するエントリの snapshot の行と `status_changed`・`agent_removed` を送らない(§4.2・§4.4)。除外をやめるオプションは置かない
+- **理由**: subscribe を出力の行ごとに AI を起こす形で実行すると、そのセッション自身の作業が `status_changed` を作り、AI がそれに反応して作業を始める、という繰り返しが止まらない。
+  AI が subscribe を使う目的(ほかのセッションの終了や許可待ちに反応する)では、そのセッション自身も一覧に含まれるので、特別な使い方をしなくても起きる。
+  自分の状態は、自分で分かっているので、自分のイベントを受け取る用途は無い
+- **棄却した案**: README に注意を書き、AI に自分の行を除外させる案は、AI が自分の target を知る手段が無いので、注意を読んでも避けられない。採用しない
+- **防げないもの**: 2 つのセッションが互いのイベントに反応し合う繰り返しは、この決定では防げない。README に注意を書く
+
 ## 9. 定数表
 
 | 定数                         | 値                   | 変更手段                 |
@@ -4930,7 +4952,7 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
 | 遅延通知                     | 3 秒(発火時に再確認) | 固定                     |
 | task(prompt)の切り詰め      | 先頭 80 文字         | 固定                     |
 | バージョンが異なる daemon の停止を待つ時間 | 3 秒(`shutdown` の送信から。停止したかどうかを 0.1 秒の間隔で確認する。停止しなければ、spawn せずに入れ替えを保留にする — §4.5「daemon のライフサイクル管理」) | 固定 |
-| 祖先 walk 上限               | 10 段(`shiibar-cc-hook` が実行する。上限まで、制御端末を持つプロセスが見つからなければ、`pid` と `tty` を持たない要求を送る。daemon は、SessionEnd だけを `target` を持たない report として適用し、ほかのイベントでは何もしない。§4.1) | 固定 |
+| 祖先 walk 上限               | 10 段(`shiibar-cc-hook` が実行する。上限まで、制御端末を持つプロセスが見つからなければ、`pid` と `tty` を持たない要求を送る。daemon は、SessionEnd だけを `target` を持たない report として適用し、ほかのイベントでは何もしない。§4.1。`shiibar-cc subscribe` も同じ上限で実行し、見つからなければ `exclude_pid` を付けない。§4.4) | 固定 |
 | Ghostty の最小のバージョン   | 1.4.0(AppleScript の `terminal` に `tty` があることを確認したバージョン。`v1.3.1` には無い。比較は、最初の `-` または `+` より前の部分で行う。これ未満の Ghostty のセッションは `process:` になり、Resume / Branch の開く先にできない。§4.1・§4.3・§7-8) | 固定 |
 | 対応ターミナルのバンドル ID  | iTerm2 = `com.googlecode.iterm2` / Terminal = `com.apple.Terminal` / Ghostty = `com.mitchellh.ghostty`(Settings の Terminal の、インストールの判定に使用する。§4.5) | 固定 |
 | Resume / Branch のターミナル | UserDefaults の `cc.shiibar.resumeTerminal`(`iterm2` / `apple-terminal` / `ghostty`)。最初の値の決め方は §4.5「Settings ウィンドウ」の Terminal | Settings ウィンドウ |

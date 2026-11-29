@@ -64,6 +64,7 @@ fn cmd_subscribe(args: &[String]) -> i32 {
     let (code, err) = shiibar_cc::subscribe_cmd::run_subscribe(
         &shiibar_cc_client::resolve_socket_path(),
         json,
+        shiibar_cc_hook::resolve_controlling_process,
         std::io::stdout(),
     );
     if let Some(e) = err {

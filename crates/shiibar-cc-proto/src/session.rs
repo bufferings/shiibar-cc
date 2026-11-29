@@ -4,6 +4,8 @@
 //! - The ancestor walk (§4.1) and the non-interactive entrypoint rule
 //!   (§8.67) are used by `shiibar-cc-hook`, which collects these values
 //!   inside the session, and by the daemon, which decides on them.
+//!   `shiibar-cc subscribe` runs the same walk (through `shiibar-cc-hook`'s
+//!   process lookup) for its `exclude_pid` (§4.4).
 //! - `process_target_for_pid`, `GHOSTTY_MIN_VERSION` and
 //!   `parse_version_triple` are shared by the daemon's target classification
 //!   (§4.1) and the reconcile gather / Ghostty module in `shiibar-cc-client`,
