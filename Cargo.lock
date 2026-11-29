@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "shiibar-cc"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "shiibar-cc-client"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -378,7 +378,7 @@ dependencies = [
 
 [[package]]
 name = "shiibar-cc-hook"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "libc",
  "serde_json",
@@ -388,7 +388,7 @@ dependencies = [
 
 [[package]]
 name = "shiibar-cc-proto"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "shiibar-ccd"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "libc",
