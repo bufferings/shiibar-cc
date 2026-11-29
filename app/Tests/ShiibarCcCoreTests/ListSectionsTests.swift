@@ -332,7 +332,7 @@ final class ListSectionsTests: XCTestCase {
 
         // A fresh single press after the heading click toggles as usual.
         state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
-        XCTAssertEqual(state.handle(.starToggled(sessionID: "h1")), [.persistStars(["c", "a", "b", "h1"])])
+        XCTAssertEqual(state.handle(.starToggled(sessionID: "h1")), [.sendMark(.star(sessionID: "h1", position: .bottom))])
     }
 
     /// The suppression belongs to the press: a star toggle that arrives
@@ -343,7 +343,7 @@ final class ListSectionsTests: XCTestCase {
         clickHeading(&state, .running, clickCount: 1)
         state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2))
         XCTAssertEqual(state.handle(.starToggled(sessionID: "c")), [])
-        XCTAssertEqual(state.handle(.starToggled(sessionID: "h1")), [.persistStars(["c", "a", "b", "h1"])])
+        XCTAssertEqual(state.handle(.starToggled(sessionID: "h1")), [.sendMark(.star(sessionID: "h1", position: .bottom))])
     }
 
     func testAHeadingClickInANonKeySurfaceMakesItKeyAndToggles() {

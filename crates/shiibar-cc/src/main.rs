@@ -162,16 +162,37 @@ fn cmd_resume(args: &[String]) -> i32 {
 
 fn cmd_conversations(args: &[String]) -> i32 {
     let usage = || {
-        eprintln!("usage: shiibar-cc conversations <index|search|show> ...");
+        eprintln!(
+            "usage: shiibar-cc conversations <index|search|show|star|unstar|archive|unarchive|starred|archived> ..."
+        );
         eprintln!("  conversations index [--json]");
         eprintln!("  conversations search [<query>] [--json]");
         eprintln!("  conversations show <session-id> [--json]");
+        eprintln!("  conversations star <session-id> [--top|--bottom|--before <session-id>]");
+        eprintln!("  conversations unstar <session-id>");
+        eprintln!("  conversations archive <session-id>");
+        eprintln!("  conversations unarchive <session-id>");
+        eprintln!("  conversations starred [--json]");
+        eprintln!("  conversations archived [--json]");
         1
     };
     let Some(verb) = args.first() else {
         return usage();
     };
     let rest = &args[1..];
+    if verb == "star" {
+        return match shiibar_cc::conversations_cmd::parse_star_args(rest) {
+            Ok(star) => shiibar_cc::conversations_cmd::run_mark(
+                &shiibar_cc_client::resolve_socket_path(),
+                &shiibar_cc::conversations_cmd::MarkCommand::Star(star),
+                &mut std::io::stderr(),
+            ),
+            Err(message) => {
+                eprintln!("{message}");
+                1
+            }
+        };
+    }
     let json = rest.iter().any(|a| a == "--json");
     let positional: Vec<&String> = rest.iter().filter(|a| a.as_str() != "--json").collect();
 
@@ -191,6 +212,21 @@ fn cmd_conversations(args: &[String]) -> i32 {
         ),
         "show" if positional.len() == 1 => {
             shiibar_cc::conversations_cmd::run_show(&socket, positional[0], json, &mut out, &mut err)
+        }
+        "unstar" | "archive" | "unarchive" if rest.len() == 1 && !rest[0].starts_with("--") => {
+            use shiibar_cc::conversations_cmd::MarkCommand;
+            let id = rest[0].clone();
+            let command = match verb.as_str() {
+                "unstar" => MarkCommand::Unstar(id),
+                "archive" => MarkCommand::Archive(id),
+                _ => MarkCommand::Unarchive(id),
+            };
+            shiibar_cc::conversations_cmd::run_mark(&socket, &command, &mut err)
+        }
+        "starred" | "archived" if positional.is_empty() => {
+            use shiibar_cc::conversations_cmd::MarkList;
+            let list = if verb == "starred" { MarkList::Starred } else { MarkList::Archived };
+            shiibar_cc::conversations_cmd::run_list_marks(&socket, list, json, &mut out, &mut err)
         }
         _ => usage(),
     }

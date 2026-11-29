@@ -275,14 +275,17 @@ final class AppState: ObservableObject {
 
     func handle(event: SubscribeEvent) {
         switch event {
-        case .snapshot(let snapshotAgents, let reconcile):
+        case .snapshot(let snapshotAgents, let reconcile, let marks):
             // A missing or null status (no round completed yet) is no
             // denial (§4.5 "making failures visible").
             automationWarning.observeReconcile(reconcile)
             agents = snapshotAgents
             notificationManager.observeSnapshot(agents: agents)
+            surface.marksDelivered(marks)
         case .reconcileStatus(let status):
             automationWarning.observeReconcile(status)
+        case .marksChanged(let marks):
+            surface.marksDelivered(marks)
         case .statusChanged(let agent):
             if let index = agents.firstIndex(where: { $0.target == agent.target }) {
                 agents[index] = agent

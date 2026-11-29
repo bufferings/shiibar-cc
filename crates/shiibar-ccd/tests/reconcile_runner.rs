@@ -237,7 +237,7 @@ async fn startup_holds_the_snapshot_and_list_until_the_startup_round_is_applied(
             {"sessionId":"s-2","cwd":"/Users/example/b","pid":222,"status":"busy"}]"#,
     );
 
-    let SubscribeEvent::Snapshot { agents, reconcile } = sub.next_any_event().await else {
+    let SubscribeEvent::Snapshot { agents, reconcile, .. } = sub.next_any_event().await else {
         panic!("expected the snapshot first")
     };
     let waiting = agents.iter().find(|a| a.target == "process:111").expect("the startup round's discovery");
@@ -265,7 +265,7 @@ async fn startup_hold_is_released_after_the_limit_and_the_round_still_applies() 
     assert!(tokio::time::timeout(HELD, sub.next_any_event()).await.is_err(), "held before the limit");
 
     assert_eq!(h.daemon.sleeper.fire(STARTUP_HOLD_LIMIT), 1);
-    let SubscribeEvent::Snapshot { agents, reconcile } = sub.next_any_event().await else {
+    let SubscribeEvent::Snapshot { agents, reconcile, .. } = sub.next_any_event().await else {
         panic!("expected the snapshot")
     };
     assert!(agents.is_empty(), "the state as it is when the limit passes");
@@ -298,7 +298,7 @@ async fn startup_hold_is_released_when_the_gather_fails() {
 
     let mut sub = h.daemon.subscribe().await;
     h.gate.release_failure();
-    let SubscribeEvent::Snapshot { agents, reconcile } = sub.next_any_event().await else {
+    let SubscribeEvent::Snapshot { agents, reconcile, .. } = sub.next_any_event().await else {
         panic!("expected the snapshot")
     };
     assert_eq!(agents.len(), 1, "a failed gather applies nothing");

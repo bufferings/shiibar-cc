@@ -5,7 +5,7 @@ import XCTest
 
 /// Archive through the shared model (DESIGN.md §4.6 "Archive" / "Archive
 /// view" / "conversation pane", §4.5 "⌄ menu"): the more button's menu
-/// (never shown — a spy stands for it), the saved archived list, the
+/// (never shown — a spy stands for it), the changes sent to the daemon, the
 /// Archive view's search field and scroll requests, and the pane's `No
 /// conversation to show`. Every outward action is a spy; defaults are in
 /// memory.
@@ -62,8 +62,9 @@ final class ArchiveModelTests: XCTestCase {
 
     private func key(_ id: String) -> UnifiedRowKey { .conversation(sessionID: id) }
 
-    private func storedArchive() -> [String]? {
-        defaults.object(forKey: MainSurfaceDefaultsKeys.archivedSessionList) as? [String]
+    /// The changes sent to the daemon, in order.
+    private func sentMarks() -> [DaemonRequest] {
+        spy.requester.sent.map(\.request).filter { if case .mark = $0 { return true } else { return false } }
     }
 
     // MARK: - The more button's menu
@@ -78,7 +79,7 @@ final class ArchiveModelTests: XCTestCase {
         XCTAssertNil(model.list.selection, "the click selects nothing")
         spy.rowMenus[0].completion(.archive)
         XCTAssertNil(model.openRowMenuKey)
-        XCTAssertEqual(storedArchive(), ["a"])
+        XCTAssertEqual(sentMarks(), [.mark(.archive(sessionID: "a"))])
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["b"])
         XCTAssertEqual(spy.searches.count, searches, "shown at once, without a new search")
     }
@@ -89,7 +90,7 @@ final class ArchiveModelTests: XCTestCase {
         model.moreButtonClicked(key("a"), anchor: NSView())
         spy.rowMenus[0].completion(nil)
         XCTAssertNil(model.openRowMenuKey)
-        XCTAssertNil(storedArchive())
+        XCTAssertEqual(sentMarks(), [])
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a"])
     }
 
@@ -113,8 +114,8 @@ final class ArchiveModelTests: XCTestCase {
     // MARK: - The Archive view through the model
 
     func testTheArchiveViewKeepsTheQueryAndSwitchesThePlaceholder() {
-        defaults.set(["b"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["b"]))
         openPopover(model, delivering: ["a", "b"])
         model.query = "x"
         XCTAssertEqual(model.list.searchPlaceholder, "Search (2+ characters)")
@@ -129,35 +130,36 @@ final class ArchiveModelTests: XCTestCase {
     }
 
     func testUnarchiveFromTheArchiveViewMenu() {
-        defaults.set(["b", "a"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["b", "a"]))
         openPopover(model, delivering: ["a", "b", "c"])
         model.archivedMenuItemChosen()
         model.moreButtonClicked(key("a"), anchor: NSView())
         XCTAssertEqual(spy.rowMenus.first?.items, [RowMenuItem(command: .unarchive, title: "Unarchive", isEnabled: true)])
         spy.rowMenus[0].completion(.unarchive)
-        XCTAssertEqual(storedArchive(), ["b"])
+        XCTAssertEqual(sentMarks(), [.mark(.unarchive(sessionID: "a"))])
         XCTAssertEqual(model.list.archivedRows.map(\.sessionID), ["b"])
     }
 
-    /// §4.6: the archived list survives a relaunch (a new model on the same
-    /// defaults).
-    func testArchivedConversationsSurviveARelaunch() {
+    /// §4.2: the daemon keeps the archived list; the app stores nothing,
+    /// and a relaunched model shows the list the daemon sends.
+    func testTheArchivedListComesFromTheDaemonAfterARelaunch() {
         let first = makeModel()
         openPopover(first, delivering: ["a", "b"])
         first.moreButtonClicked(key("a"), anchor: NSView())
         spy.rowMenus[0].completion(.archive)
         let relaunched = makeModel()
         openPopover(relaunched, delivering: ["a", "b"])
-        XCTAssertEqual(relaunched.list.archived.sessionIDs, ["a"])
+        XCTAssertEqual(relaunched.list.archived.sessionIDs, [])
+        relaunched.marksDelivered(MarkLists(archived: ["a"]))
         XCTAssertEqual(relaunched.list.recentRows.map(\.sessionID), ["b"])
     }
 
     /// §4.6 "Archive view": not remembered — closing the popover, and a
     /// switch to the window, show the normal list next time.
     func testClosingTheSurfaceReturnsToTheNormalList() {
-        defaults.set(["a"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["a"]))
         openPopover(model, delivering: ["a", "b"])
         model.archivedMenuItemChosen()
         model.surfaceDidHide(.popover)
@@ -172,8 +174,8 @@ final class ArchiveModelTests: XCTestCase {
     /// scroll position returns. Until the list has scrolled for the switch,
     /// no scroll position is recorded over the one just set.
     func testScrollRequestsAroundTheArchiveView() {
-        defaults.set(["a"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["a"]))
         openPopover(model, delivering: ["a", "b", "c"])
         let normal = ListScrollAnchor(key: key("c"), offset: 12)
         model.listScrollAnchor = normal
@@ -196,8 +198,8 @@ final class ArchiveModelTests: XCTestCase {
     /// position, or its row left the normal list: the top, not the Archive
     /// view's offset.
     func testReturningWithoutAUsableAnchorScrollsToTheTop() {
-        defaults.set(["a"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["a"]))
         openPopover(model, delivering: ["a", "b", "c"])
         model.archivedMenuItemChosen()
         model.listScrollAnchor = ListScrollAnchor(key: key("a"), offset: 3)
@@ -347,8 +349,8 @@ final class ArchiveModelTests: XCTestCase {
     }
 
     func testAnArchiveViewRowsShowNotInIndexKeepsTheErrorLine() {
-        defaults.set(["a"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["a"]))
         openPopover(model, delivering: ["a"])
         model.archivedMenuItemChosen()
         model.rowClicked(key("a"))

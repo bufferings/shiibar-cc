@@ -29,7 +29,7 @@ const DAEMON_NOT_RUNNING: &str = shiibar_cc::daemon::DAEMON_NOT_RUNNING;
 #[test]
 fn every_subcommand_but_doctor_exits_1_with_the_daemon_message_when_daemon_absent() {
     let dir = tempdir();
-    let commands: [&[&str]; 14] = [
+    let commands: [&[&str]; 20] = [
         &["list"],
         &["list", "--json"],
         &["subscribe"],
@@ -44,6 +44,12 @@ fn every_subcommand_but_doctor_exits_1_with_the_daemon_message_when_daemon_absen
         &["conversations", "search", "rust"],
         &["conversations", "show", "SESSION-1"],
         &["conversations", "index", "--json"],
+        &["conversations", "star", "SESSION-1"],
+        &["conversations", "unstar", "SESSION-1"],
+        &["conversations", "archive", "SESSION-1"],
+        &["conversations", "unarchive", "SESSION-1"],
+        &["conversations", "starred"],
+        &["conversations", "archived", "--json"],
     ];
     for args in commands {
         let out = shiibar_cc(dir.path(), args);
@@ -425,7 +431,7 @@ fn subscribe_prints_the_snapshot_then_each_event_as_one_text_line() {
 
     // The startup round of this daemon fails its gather (no `claude`).
     let snapshot = sub.next_text_line();
-    assert!(snapshot.starts_with("snapshot agents=0 complete=false error="), "{snapshot}");
+    assert!(snapshot.starts_with("snapshot agents=0 starred=0 archived=0 complete=false error="), "{snapshot}");
 
     let mut payload = iterm_hook_request(HookEvent::SessionStart, "t-sub", "/proj/k", 1);
     payload.payload["source"] = json!("startup");

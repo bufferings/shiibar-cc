@@ -23,6 +23,8 @@ final class MainSurfaceModelTests: XCTestCase {
         var paneIndexes: [StubDaemonRequester.Stream] = []
         /// The row verbs and `seen`.
         var commands: [StubDaemonRequester.Sent] = []
+        /// `marks` and the mark changes.
+        var marks: [StubDaemonRequester.Sent] = []
 
         /// Sort every request the model makes into the lists above.
         func attach() {
@@ -31,6 +33,7 @@ final class MainSurfaceModelTests: XCTestCase {
                 case .conversationsSearch: self.searches.append(sent)
                 case .conversationsShow: self.shows.append(sent)
                 case .focus, .openResumeWindow, .seen: self.commands.append(sent)
+                case .marks, .mark: self.marks.append(sent)
                 default: break
                 }
             }
@@ -1524,31 +1527,45 @@ final class MainSurfaceModelTests: XCTestCase {
 
     // MARK: - Stars, pin, message line
 
-    func testStarsPersistToTheInjectedDefaults() {
+    func testStarClicksAreShownAtOnceAndSentToTheDaemon() {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b", "c"])
         model.starClicked(sessionID: "c")
         model.starClicked(sessionID: "a")
-        XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.starredSessionList) as? [String], ["c", "a"],
-                       "the ordered list, a new star at the end")
-        XCTAssertNil(defaults.object(forKey: MainSurfaceDefaultsKeys.starredSessionIDs), "the unordered key is not written")
+        XCTAssertEqual(spy.marks.map(\.request), [
+            .mark(.star(sessionID: "c", position: .bottom)),
+            .mark(.star(sessionID: "a", position: .bottom)),
+        ])
         XCTAssertEqual(model.list.starredRows.map(\.sessionID), ["c", "a"])
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["b"])
         XCTAssertNil(model.list.selection)
-        // A new model reads the stars back, in order.
-        let reloaded = makeModel()
-        XCTAssertEqual(reloaded.list.stars, ["c", "a"])
+        // Accepted: nothing else is asked.
+        spy.marks[0].reply(#"{"ok":true}"#)
+        XCTAssertEqual(spy.marks.count, 2)
     }
 
-    func testUnorderedStarsAreSavedNewestFirstWithoutRemovingTheUnorderedValue() {
-        defaults.set(["b", "c"], forKey: MainSurfaceDefaultsKeys.starredSessionIDs)
+    func testARefusedChangePutsTheDaemonsListsBack() {
         let model = makeModel()
-        XCTAssertTrue(model.list.stars.isUnordered)
         openPopover(model, delivering: ["a", "b", "c"])
-        XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.starredSessionList) as? [String], ["b", "c"])
-        XCTAssertEqual(defaults.stringArray(forKey: MainSurfaceDefaultsKeys.starredSessionIDs), ["b", "c"],
-                       "the unordered value stays")
-        XCTAssertEqual(makeModel().list.stars, ["b", "c"])
+        model.starClicked(sessionID: "b")
+        XCTAssertEqual(model.list.starredRows.map(\.sessionID), ["b"])
+        spy.marks[0].completion(.failure(.errorResponse("archived")))
+        XCTAssertEqual(spy.marks.last?.request, .marks)
+        spy.marks.last?.reply(#"{"ok":true,"starred":[],"archived":["b"]}"#)
+        XCTAssertEqual(model.list.starredRows.map(\.sessionID), [])
+        XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a", "c"])
+        XCTAssertEqual(model.list.archived, ["b"])
+    }
+
+    func testTheDaemonsListsReplaceTheShownOnes() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a", "b", "c"])
+        model.marksDelivered(MarkLists(starred: ["c", "a"], archived: ["b"]))
+        XCTAssertEqual(model.list.starredRows.map(\.sessionID), ["c", "a"])
+        XCTAssertEqual(model.list.recentRows.map(\.sessionID), [])
+        model.marksDelivered(MarkLists(starred: ["a"], archived: []))
+        XCTAssertEqual(model.list.starredRows.map(\.sessionID), ["a"])
+        XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["b", "c"])
     }
 
     func testCollapsedSectionsPersistToTheInjectedDefaults() {
@@ -1612,7 +1629,7 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(spy.closePopoverCount, 1, "after the drag Esc closes the popover again")
     }
 
-    func testADropPersistsTheOrderAndASearchCancelsADrag() {
+    func testADropSendsTheOrderAndASearchCancelsADrag() {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b", "c"])
         model.starClicked(sessionID: "a")
@@ -1620,7 +1637,7 @@ final class MainSurfaceModelTests: XCTestCase {
         dragRow(model, .conversation(sessionID: "c"))
         model.cardDragMoved(.element(.row(.conversation(sessionID: "a")), upperHalf: true))
         model.cardDragEnded()
-        XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.starredSessionList) as? [String], ["c", "a", "b"])
+        XCTAssertEqual(spy.marks.last?.request, .mark(.star(sessionID: "c", position: .before("a"))))
         XCTAssertEqual(model.list.starredRows.map(\.sessionID), ["c", "a", "b"])
 
         dragRow(model, .conversation(sessionID: "b"))

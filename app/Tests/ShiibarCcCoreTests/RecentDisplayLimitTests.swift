@@ -228,17 +228,15 @@ final class RecentDisplayLimitTests: XCTestCase {
         XCTAssertEqual(s.selection?.key, .conversation(sessionID: "c10"))
     }
 
-    // MARK: - Display only: pruning and titles see the full result
+    // MARK: - Display only: the stars and titles see the full result
 
-    func testStarPruningSeesTheWholeResult() {
+    func testStarredRowsSeeTheWholeResult() {
         // Stars on conversations Recent would not show (beyond the cap)
-        // are in the result: a browse delivery keeps them and prunes only
-        // the missing session, the others keeping their order.
+        // are in the result: Starred shows them all, in the stars' order.
         let starred = (100..<150).reversed().map { "c\($0)" }
-        var s = UnifiedListState(home: UL.home, now: UL.now, stars: StarredList(["gone"] + starred))
+        var s = UnifiedListState(home: UL.home, now: UL.now, stars: StarredList(starred))
         let effects = s.handle(.historyDelivered(results(150), isFiltered: false))
-        XCTAssertEqual(effects, [.persistStars(starred)])
-        XCTAssertEqual(s.stars.sessionIDs, starred)
+        XCTAssertEqual(effects, [])
         XCTAssertEqual(s.starredRows.map(\.sessionID), starred)
         XCTAssertEqual(s.recentRows.map(\.sessionID), (0..<100).map { "c\($0)" })
         XCTAssertEqual(s.hiddenRecentCount, 0)

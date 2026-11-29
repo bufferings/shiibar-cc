@@ -12,11 +12,13 @@ use crate::logging::Logger;
 use crate::paths::StateDir;
 use crate::gather::GatherResult;
 use crate::report::{self, HookDecision, ReportPayload};
+use crate::conversations::IndexedSession;
+use crate::marks::{self, MarkError};
 use shiibar_cc_proto::{
-    Agent, HookEvent, HookRequest, InfoResponse, ListResponse, ReconcileSession, ReconcileStatus,
-    RemovalReason,
+    Agent, HookEvent, HookRequest, InfoResponse, ListResponse, Marks, ReconcileSession, ReconcileStatus,
+    RemovalReason, StarEdge, StarPosition,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::broadcast;
@@ -44,6 +46,8 @@ pub enum BroadcastEvent {
     },
     /// A reconcile round's outcome changed (§4.2 `reconcile_status`).
     ReconcileStatus(ReconcileStatus),
+    /// The starred or archived list changed (§4.2 `marks_changed`).
+    MarksChanged(Marks),
 }
 
 pub struct Core {
@@ -58,6 +62,9 @@ pub struct Core {
     /// status"). In memory only: `None` until a round completes after
     /// startup.
     reconcile_status: Option<ReconcileStatus>,
+    /// The starred and archived lists (§4.2), persisted to `marks_path`.
+    marks: Marks,
+    marks_path: PathBuf,
 }
 
 impl Core {
@@ -69,6 +76,20 @@ impl Core {
     ) -> anyhow::Result<Self> {
         let agents = state::load(&state_dir.state_json())?;
         let started_at = clock.now();
+        let marks_path = state_dir.conversation_marks();
+        let marks = match marks::load(&marks_path) {
+            marks::Loaded::Missing => Marks::default(),
+            marks::Loaded::Read(marks) => marks,
+            marks::Loaded::Invalid(reason) => {
+                // Both lists start empty; the next change overwrites the
+                // file (§4.2).
+                logger.error(format_args!(
+                    "ignored {}: {reason}",
+                    marks_path.display()
+                ));
+                Marks::default()
+            }
+        };
         Ok(Self {
             agents,
             clock,
@@ -78,6 +99,8 @@ impl Core {
             started_at,
             last_report_at: None,
             reconcile_status: None,
+            marks,
+            marks_path,
         })
     }
 
@@ -226,6 +249,10 @@ impl Core {
                     Some(_) => {}
                 }
 
+                let new_session_id = previous
+                    .as_ref()
+                    .is_none_or(|prev| prev.session_id != entry.session_id)
+                    .then(|| entry.session_id.clone());
                 match idx {
                     Some(i) => self.agents[i] = entry.clone(),
                     None => self.agents.push(entry.clone()),
@@ -235,6 +262,9 @@ impl Core {
                     let _ = self
                         .events_tx
                         .send(BroadcastEvent::StatusChanged(entry.to_wire()));
+                }
+                if let Some(session_id) = new_session_id {
+                    self.unarchive_live_sessions(&[session_id]);
                 }
             }
         }
@@ -338,6 +368,7 @@ impl Core {
         let now = self.clock.now();
         let mut broadcasts = Vec::new();
         let mut changed = false;
+        let mut new_session_ids = Vec::new();
         let live: HashSet<&str> = sessions.iter().map(|s| s.target.as_str()).collect();
 
         let (registered, remaining): (Vec<&ReconcileSession>, Vec<&ReconcileSession>) = sessions
@@ -346,21 +377,21 @@ impl Core {
 
         for session in registered {
             let idx = self.find(&session.target);
-            self.apply_reconcile_session_at(idx, session, now, false, &mut broadcasts);
+            self.apply_reconcile_session_at(idx, session, now, false, &mut broadcasts, &mut new_session_ids);
             changed = true;
         }
 
         for session in remaining {
             // A duplicate target earlier in this step may have registered it.
             if let Some(i) = self.find(&session.target) {
-                self.apply_reconcile_session_at(Some(i), session, now, false, &mut broadcasts);
+                self.apply_reconcile_session_at(Some(i), session, now, false, &mut broadcasts, &mut new_session_ids);
                 changed = true;
                 continue;
             }
             if session.update_only {
                 // Update-only: never create or rekey (§3.6).
                 if let Some(i) = merge::find_by_pid(&self.agents, session.pid, |_| true) {
-                    self.apply_reconcile_session_at(Some(i), session, now, false, &mut broadcasts);
+                    self.apply_reconcile_session_at(Some(i), session, now, false, &mut broadcasts, &mut new_session_ids);
                     changed = true;
                 }
                 continue;
@@ -389,13 +420,13 @@ impl Core {
                         reason: RemovalReason::Rekey,
                         to: Some(session.target.clone()),
                     });
-                    self.apply_reconcile_session_at(Some(i), session, now, true, &mut broadcasts);
+                    self.apply_reconcile_session_at(Some(i), session, now, true, &mut broadcasts, &mut new_session_ids);
                 }
                 Some(i) => {
-                    self.apply_reconcile_session_at(Some(i), session, now, false, &mut broadcasts);
+                    self.apply_reconcile_session_at(Some(i), session, now, false, &mut broadcasts, &mut new_session_ids);
                 }
                 None => {
-                    self.apply_reconcile_session_at(None, session, now, false, &mut broadcasts);
+                    self.apply_reconcile_session_at(None, session, now, false, &mut broadcasts, &mut new_session_ids);
                 }
             }
             changed = true;
@@ -430,6 +461,7 @@ impl Core {
         for event in broadcasts {
             let _ = self.events_tx.send(event);
         }
+        self.unarchive_live_sessions(&new_session_ids);
     }
 
     /// Apply one reconcile round's gather result (§3.5, §4.2 "running
@@ -476,6 +508,7 @@ impl Core {
         now: i64,
         force_broadcast: bool,
         broadcasts: &mut Vec<BroadcastEvent>,
+        new_session_ids: &mut Vec<String>,
     ) {
         let existing = idx.map(|i| &self.agents[i]);
         let Outcome::Updated { mut entry, previous } =
@@ -504,6 +537,9 @@ impl Core {
             Some(_) => {}
         }
 
+        if previous.as_ref().is_none_or(|prev| prev.session_id != entry.session_id) {
+            new_session_ids.push(entry.session_id.clone());
+        }
         let should_broadcast = force_broadcast
             || match &previous {
                 None => true,
@@ -569,5 +605,135 @@ impl Core {
 
     pub fn logger(&self) -> &Logger {
         &self.logger
+    }
+
+    // ---------- the starred and archived lists (§4.2, §4.6) ----------
+
+    /// The current lists, for `marks` and the `subscribe` snapshot.
+    pub fn marks(&self) -> Marks {
+        self.marks.clone()
+    }
+
+    /// Persist the lists and broadcast `marks_changed`, after a change.
+    fn marks_changed(&self, why: &str) {
+        log_info!(
+            self.logger,
+            "conversation marks changed ({why}): starred={} archived={}",
+            self.marks.starred.len(),
+            self.marks.archived.len()
+        );
+        if let Err(e) = marks::save(&self.marks_path, &self.marks) {
+            self.logger.error(format_args!("failed to persist {}: {e}", self.marks_path.display()));
+        }
+        let _ = self.events_tx.send(BroadcastEvent::MarksChanged(self.marks.clone()));
+    }
+
+    /// Whether the conversation is live (§4.2 "live judgement"): an entry
+    /// has its session id, or the index reports it live.
+    fn is_live(&self, session_id: &str, indexed: Option<&IndexedSession>) -> bool {
+        indexed.is_some_and(|s| s.live) || self.agents.iter().any(|a| a.session_id == session_id)
+    }
+
+    /// Archive auto-release (§4.6) for sessions that just became an entry's
+    /// session id: a live conversation is never archived.
+    fn unarchive_live_sessions(&mut self, session_ids: &[String]) {
+        let mut changed = false;
+        for id in session_ids.iter().filter(|id| !id.is_empty()) {
+            changed |= marks::remove(&mut self.marks.archived, id);
+        }
+        if changed {
+            self.marks_changed("a live conversation left the archive");
+        }
+    }
+
+    /// What every successful index catch-up applies to the marks (§4.2):
+    /// drop the conversations not in the index, and take the live ones
+    /// (over the whole index and the entries) out of the archive. Does not
+    /// persist or broadcast; returns whether anything changed.
+    fn settle_after_catch_up(&mut self, sessions: &[IndexedSession]) -> bool {
+        let indexed: HashSet<&str> = sessions.iter().map(|s| s.session_id.as_str()).collect();
+        let dropped = marks::drop_unindexed(&mut self.marks, &indexed);
+        let before = self.marks.archived.len();
+        let by_id: HashMap<&str, &IndexedSession> = sessions.iter().map(|s| (s.session_id.as_str(), s)).collect();
+        let archived = std::mem::take(&mut self.marks.archived);
+        self.marks.archived = archived
+            .into_iter()
+            .filter(|id| !self.is_live(id, by_id.get(id.as_str()).copied()))
+            .collect();
+        dropped || self.marks.archived.len() != before
+    }
+
+    /// After a successful catch-up that is not a mark request's
+    /// (`conversations_search`, `conversations_index`, the warming — §4.2).
+    pub fn apply_catch_up(&mut self, sessions: &[IndexedSession]) {
+        if self.settle_after_catch_up(sessions) {
+            self.marks_changed("catch-up");
+        }
+    }
+
+    /// `star` (§4.2), after the catch-up that produced `sessions`.
+    pub fn handle_star(
+        &mut self,
+        session_id: &str,
+        position: Option<&StarPosition>,
+        sessions: &[IndexedSession],
+    ) -> Result<(), MarkError> {
+        let dropped = self.settle_after_catch_up(sessions);
+        let result = self.star_checked(session_id, position, sessions);
+        let starred = matches!(result, Ok(true));
+        if dropped || starred {
+            self.marks_changed("star");
+        }
+        result.map(|_| ())
+    }
+
+    fn star_checked(
+        &mut self,
+        session_id: &str,
+        position: Option<&StarPosition>,
+        sessions: &[IndexedSession],
+    ) -> Result<bool, MarkError> {
+        let in_index = |id: &str| sessions.iter().any(|s| s.session_id == id);
+        if !in_index(session_id) {
+            return Err(MarkError::NotFound);
+        }
+        if self.marks.archived.iter().any(|id| id == session_id) {
+            return Err(MarkError::Archived);
+        }
+        let position = position.cloned().unwrap_or(StarPosition::Edge(StarEdge::Bottom));
+        if let StarPosition::Before { before } = &position
+            && (!in_index(before) || !self.marks.starred.iter().any(|id| id == before))
+        {
+            return Err(MarkError::NotFound);
+        }
+        Ok(marks::star(&mut self.marks, session_id, &position))
+    }
+
+    /// `unstar` (§4.2): always ok.
+    pub fn handle_unstar(&mut self, session_id: &str) {
+        if marks::remove(&mut self.marks.starred, session_id) {
+            self.marks_changed("unstar");
+        }
+    }
+
+    /// `archive` (§4.2), after the catch-up that produced `sessions`.
+    pub fn handle_archive(&mut self, session_id: &str, sessions: &[IndexedSession]) -> Result<(), MarkError> {
+        let dropped = self.settle_after_catch_up(sessions);
+        let result = match sessions.iter().find(|s| s.session_id == session_id) {
+            None => Err(MarkError::NotFound),
+            Some(indexed) if self.is_live(session_id, Some(indexed)) => Err(MarkError::Live),
+            Some(_) => Ok(marks::archive(&mut self.marks, session_id)),
+        };
+        if dropped || matches!(result, Ok(true)) {
+            self.marks_changed("archive");
+        }
+        result.map(|_| ())
+    }
+
+    /// `unarchive` (§4.2): always ok.
+    pub fn handle_unarchive(&mut self, session_id: &str) {
+        if marks::remove(&mut self.marks.archived, session_id) {
+            self.marks_changed("unarchive");
+        }
     }
 }

@@ -9,12 +9,25 @@ final class WireDecodingTests: XCTestCase {
         try JSONDecoder().decode(SubscribeEvent.self, from: Data(json.utf8))
     }
 
+    func testSnapshotCarriesTheMarksAndMarksChangedDecodes() throws {
+        guard case .snapshot(_, _, let marks) = try decode(
+            #"{"event":"snapshot","agents":[],"reconcile":null,"marks":{"starred":["a"],"archived":["b","c"]}}"#)
+        else { return XCTFail("expected a snapshot") }
+        XCTAssertEqual(marks, MarkLists(starred: ["a"], archived: ["b", "c"]))
+        guard case .snapshot(_, _, let missing) = try decode(#"{"event":"snapshot","agents":[]}"#) else {
+            return XCTFail("expected a snapshot")
+        }
+        XCTAssertEqual(missing, MarkLists(), "missing marks read as both lists empty")
+        XCTAssertEqual(try decode(#"{"event":"marks_changed","starred":["x"],"archived":[]}"#),
+                       .marksChanged(MarkLists(starred: ["x"], archived: [])))
+    }
+
     func testSnapshotDecodesAgentsArray() throws {
         let json = """
         {"event":"snapshot","agents":[{"target":"t","status":"waiting","unreviewed":true,\
         "session_id":"s","cwd":"/c","task":"do it","message":"perm","since":1,"last_seen":2}]}
         """
-        guard case .snapshot(let agents, let reconcile) = try decode(json) else {
+        guard case .snapshot(let agents, let reconcile, _) = try decode(json) else {
             return XCTFail("expected snapshot")
         }
         XCTAssertNil(reconcile, "a snapshot without the field: no completed round")
@@ -176,7 +189,7 @@ final class WireDecodingTests: XCTestCase {
         {"event":"snapshot","agents":[],"reconcile":{"complete":false,"permission_denied":["iterm2","ghostty"],\
         "error":null,"finished_at":1751600300}}
         """
-        guard case .snapshot(let agents, let reconcile) = try decode(json) else {
+        guard case .snapshot(let agents, let reconcile, _) = try decode(json) else {
             return XCTFail("expected snapshot")
         }
         XCTAssertTrue(agents.isEmpty)
@@ -186,7 +199,7 @@ final class WireDecodingTests: XCTestCase {
     }
 
     func testSnapshotWithANullReconcileStatusHasNoCompletedRound() throws {
-        guard case .snapshot(_, let reconcile) = try decode(#"{"event":"snapshot","agents":[],"reconcile":null}"#) else {
+        guard case .snapshot(_, let reconcile, _) = try decode(#"{"event":"snapshot","agents":[],"reconcile":null}"#) else {
             return XCTFail("expected snapshot")
         }
         XCTAssertNil(reconcile)
@@ -197,7 +210,7 @@ final class WireDecodingTests: XCTestCase {
         {"event":"snapshot","agents":[{"target":"t","status":"idle","unreviewed":false,\
         "session_id":"s","cwd":"/c","since":1,"last_seen":2}],"reconcile":{"complete":"maybe"}}
         """
-        guard case .snapshot(let agents, let reconcile) = try decode(json) else {
+        guard case .snapshot(let agents, let reconcile, _) = try decode(json) else {
             return XCTFail("expected snapshot")
         }
         XCTAssertEqual(agents.map(\.target), ["t"])

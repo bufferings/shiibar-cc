@@ -303,6 +303,66 @@ pub enum Request {
     /// Catch up the conversations index. Answered with a stream of
     /// `IndexEvent` lines that ends with `done` or `error` (§4.2).
     ConversationsIndex,
+    /// The starred and archived lists (§4.2, §4.6), answered with
+    /// `MarksResponse`.
+    Marks,
+    /// Star a conversation, or move a starred one (§4.2). A missing
+    /// `position` is `bottom`. Answered with `AckResponse`, or an
+    /// `ErrorResponse` whose `error` is one of the `MARK_*` reasons.
+    Star {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<StarPosition>,
+    },
+    /// Remove a star (§4.2). Always ok.
+    Unstar { session_id: String },
+    /// Archive a conversation, removing its star (§4.2).
+    Archive { session_id: String },
+    /// Remove a conversation from the archived list (§4.2). Always ok.
+    Unarchive { session_id: String },
+}
+
+/// Where `star` places the conversation in the starred list (§4.2):
+/// `"top"`, `"bottom"` or `{"before":"<session_id>"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StarPosition {
+    Edge(StarEdge),
+    Before { before: String },
+}
+
+/// The two ends of the starred list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StarEdge {
+    Top,
+    Bottom,
+}
+
+/// `error` of a mark request for a session id not in the conversations
+/// index (or a `before` session id that is not starred) (§4.2).
+pub const MARK_NOT_FOUND: &str = "not_found";
+/// `error` of `star` for an archived conversation (§4.2).
+pub const MARK_ARCHIVED: &str = "archived";
+/// `error` of `archive` for a live conversation (§4.2).
+pub const MARK_LIVE: &str = "live";
+
+/// The starred list (in the user's order) and the archived list (newest
+/// archive first) (§4.2, §4.6).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marks {
+    #[serde(default)]
+    pub starred: Vec<String>,
+    #[serde(default)]
+    pub archived: Vec<String>,
+}
+
+/// Response to `marks` (§4.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarksResponse {
+    pub ok: bool,
+    #[serde(flatten)]
+    pub marks: Marks,
 }
 
 /// The terminal `open_resume_window` opens in (§4.2): the target prefixes
@@ -618,6 +678,10 @@ pub enum SubscribeEvent {
         agents: Vec<Agent>,
         #[serde(default)]
         reconcile: Option<ReconcileStatus>,
+        /// The starred and archived lists (§4.2). Missing on the wire
+        /// reads as both lists empty.
+        #[serde(default)]
+        marks: Marks,
     },
     StatusChanged { agent: Agent },
     AgentRemoved {
@@ -631,6 +695,13 @@ pub enum SubscribeEvent {
     /// A round completed and its `complete` / `permission_denied` /
     /// `error` differ from the previous completed round's (§4.2).
     ReconcileStatus { reconcile: ReconcileStatus },
+    /// The starred or archived list changed; both lists in full (§4.2).
+    MarksChanged {
+        #[serde(default)]
+        starred: Vec<String>,
+        #[serde(default)]
+        archived: Vec<String>,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -960,14 +1031,49 @@ mod tests {
 
     #[test]
     fn snapshot_carries_the_reconcile_status_as_null_until_a_round_completed() {
-        let snapshot = SubscribeEvent::Snapshot { agents: vec![], reconcile: None };
+        let snapshot = SubscribeEvent::Snapshot { agents: vec![], reconcile: None, marks: Marks::default() };
         assert_eq!(
             serde_json::to_string(&snapshot).unwrap(),
-            r#"{"event":"snapshot","agents":[],"reconcile":null}"#
+            r#"{"event":"snapshot","agents":[],"reconcile":null,"marks":{"starred":[],"archived":[]}}"#
         );
         // Missing on the wire reads as null too.
         let old: SubscribeEvent = serde_json::from_str(r#"{"event":"snapshot","agents":[]}"#).unwrap();
         assert_eq!(old, snapshot);
+    }
+
+    #[test]
+    fn mark_requests_match_the_wire_examples() {
+        let cases: [(&str, Request); 7] = [
+            (r#"{"cmd":"marks"}"#, Request::Marks),
+            (
+                r#"{"cmd":"star","session_id":"s1","position":"top"}"#,
+                Request::Star { session_id: "s1".into(), position: Some(StarPosition::Edge(StarEdge::Top)) },
+            ),
+            (
+                r#"{"cmd":"star","session_id":"s1","position":{"before":"s2"}}"#,
+                Request::Star { session_id: "s1".into(), position: Some(StarPosition::Before { before: "s2".into() }) },
+            ),
+            (r#"{"cmd":"star","session_id":"s1"}"#, Request::Star { session_id: "s1".into(), position: None }),
+            (r#"{"cmd":"unstar","session_id":"s1"}"#, Request::Unstar { session_id: "s1".into() }),
+            (r#"{"cmd":"archive","session_id":"s1"}"#, Request::Archive { session_id: "s1".into() }),
+            (r#"{"cmd":"unarchive","session_id":"s1"}"#, Request::Unarchive { session_id: "s1".into() }),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), expected, "{line}");
+            assert_eq!(serde_json::to_string(&expected).unwrap(), line);
+        }
+    }
+
+    #[test]
+    fn marks_responses_and_events_match_the_wire_examples() {
+        let resp = MarksResponse { ok: true, marks: Marks { starred: vec!["a".into()], archived: vec!["b".into()] } };
+        let line = r#"{"ok":true,"starred":["a"],"archived":["b"]}"#;
+        assert_eq!(serde_json::to_string(&resp).unwrap(), line);
+        assert_eq!(serde_json::from_str::<MarksResponse>(line).unwrap(), resp);
+        let event = SubscribeEvent::MarksChanged { starred: vec!["a".into()], archived: vec![] };
+        let line = r#"{"event":"marks_changed","starred":["a"],"archived":[]}"#;
+        assert_eq!(serde_json::to_string(&event).unwrap(), line);
+        assert_eq!(serde_json::from_str::<SubscribeEvent>(line).unwrap(), event);
     }
 
     #[test]

@@ -16,17 +16,6 @@ public enum MainSurfaceDefaultsKeys {
     public static let listColumnWidth = "cc.shiibar.listColumnWidth"
     /// Window pin ("Keep on top"), Bool.
     public static let windowKeepOnTop = "cc.shiibar.windowKeepOnTop"
-    /// Starred conversation session IDs as an unordered set, [String],
-    /// stored by app versions without the Starred section's order. Read
-    /// only while `starredSessionList` is absent; never written or removed
-    /// (§4.6 "stars").
-    public static let starredSessionIDs = "cc.shiibar.starredSessionIDs"
-    /// The stars as an ordered list of session IDs, [String]: the Starred
-    /// section's order (§4.6 "stars").
-    public static let starredSessionList = "cc.shiibar.starredSessionList"
-    /// The archived conversations as an ordered list of session IDs,
-    /// [String], the most recently archived first (§4.6 "Archive").
-    public static let archivedSessionList = "cc.shiibar.archivedSessionList"
     /// The closed headings' names (`ListHeading` raw values: running,
     /// history, starred, recent), [String] (§4.5 "collapsing sections").
     public static let collapsedSections = "cc.shiibar.collapsedSections"
@@ -81,8 +70,8 @@ public enum RecentDisplayLimit {
     /// §9: Recent shows at most this many rows (after the Running, Starred
     /// and archived exclusions), and so does the Archive view. The Running
     /// and Starred sections are never capped, and the cap applies to
-    /// display only — the search result itself (star and archive pruning,
-    /// Running titles, the result count) is whole.
+    /// display only — the search result itself (Running titles, the result
+    /// count) is whole.
     public static let maxRows = 100
 }
 

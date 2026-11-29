@@ -11,13 +11,18 @@
 //! that build's progress as its own stream; a search waits for the running
 //! build and then catches up itself, so it never answers from a partial
 //! index (§4.6).
+//!
+//! Every catch-up hands the indexed conversations back, so the daemon can
+//! drop the stars and archives of conversations that left the index (§4.6):
+//! `search` and `catch_up` return them to the caller, and an `index`
+//! stream (including the warming) passes them to the catch-up observer.
 
-use super::{Deps, ProgressEvent, SearchError, db};
+use super::{Deps, IndexedSession, ProgressEvent, SearchError, db};
 use crate::logging::Logger;
 use crate::reconcile::Sleeper;
 use crate::{log_error, log_info, worker};
 use shiibar_cc_proto::{ConversationDetail, ConversationMessage, ConversationSummary, IndexEvent};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
 
@@ -27,9 +32,14 @@ pub const WARMING_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
 pub use shiibar_cc_proto::QUERY_TOO_SHORT_ERROR as QUERY_TOO_SHORT_MESSAGE;
 
+/// Called with the indexed conversations after an `index` catch-up
+/// succeeds.
+pub type CatchUpObserver = Arc<dyn Fn(Vec<IndexedSession>) + Send + Sync>;
+
 pub struct ConversationsService {
     deps: Arc<Deps>,
     logger: Logger,
+    observer: OnceLock<CatchUpObserver>,
 }
 
 impl ConversationsService {
@@ -37,18 +47,36 @@ impl ConversationsService {
         Arc::new(Self {
             deps: Arc::new(deps),
             logger,
+            observer: OnceLock::new(),
         })
     }
 
-    /// `conversations_search`: catch up, then search (§4.6).
-    pub async fn search(&self, query: String) -> Result<Vec<ConversationSummary>, String> {
+    /// Set the observer of the `index` catch-ups. Only the first call takes
+    /// effect.
+    pub fn set_catch_up_observer(&self, observer: CatchUpObserver) {
+        let _ = self.observer.set(observer);
+    }
+
+    /// `conversations_search`: catch up, then search (§4.6). Also returns
+    /// every indexed conversation after the catch-up.
+    pub async fn search(
+        &self,
+        query: String,
+    ) -> Result<(Vec<ConversationSummary>, Vec<IndexedSession>), String> {
         let deps = self.deps.clone();
-        worker::run(move || match super::run_search(&deps, Some(&query), &mut || {}) {
-            Ok(rows) => Ok(rows.into_iter().map(summary).collect()),
+        worker::run(move || match super::run_search_with_sessions(&deps, Some(&query), &mut || {}) {
+            Ok((rows, sessions)) => Ok((rows.into_iter().map(summary).collect(), sessions)),
             Err(SearchError::QueryTooShort) => Err(QUERY_TOO_SHORT_MESSAGE.to_string()),
             Err(SearchError::Other(e)) => Err(e.to_string()),
         })
         .await
+    }
+
+    /// The catch-up of `conversations_search` without a query (§4.2: the
+    /// mark requests run it before they judge a session id).
+    pub async fn catch_up(&self) -> Result<Vec<IndexedSession>, String> {
+        let deps = self.deps.clone();
+        worker::run(move || super::run_catch_up(&deps).map_err(|e| e.to_string())).await
     }
 
     /// `conversations_show`: read one conversation from the index, without
@@ -70,17 +98,26 @@ impl ConversationsService {
         let (tx, rx) = mpsc::unbounded_channel();
         let deps = self.deps.clone();
         let progress = tx.clone();
+        let observer = self.observer.get().cloned();
         tokio::spawn(async move {
             let result = worker::run(move || {
-                // `run_index` emits `done` itself before it returns Ok.
-                super::run_index(&deps, &mut |event| {
+                // `run_index_with_sessions` emits `done` itself before it
+                // returns Ok.
+                super::run_index_with_sessions(&deps, &mut |event| {
                     let _ = progress.send(index_event(event));
                 })
                 .map_err(|e| e.to_string())
             })
             .await;
-            if let Err(message) = result {
-                let _ = tx.send(IndexEvent::Error { message });
+            match result {
+                Ok(sessions) => {
+                    if let Some(observer) = observer {
+                        observer(sessions);
+                    }
+                }
+                Err(message) => {
+                    let _ = tx.send(IndexEvent::Error { message });
+                }
             }
         });
         rx

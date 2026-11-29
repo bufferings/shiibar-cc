@@ -240,6 +240,10 @@ public enum UnifiedListEvent: Equatable, Sendable {
     case archiveRequested(sessionID: String)
     /// `Unarchive` chosen in an Archive view row's menu.
     case unarchiveRequested(sessionID: String)
+    /// The daemon's starred and archived lists (§4.2: the `subscribe`
+    /// snapshot, `marks_changed`, or a `marks` answer after a refused
+    /// change). They replace the shown lists.
+    case marksDelivered(starred: [String], archived: [String])
     /// The ⌄ menu's `Archived` (§4.5 "⌄ menu"): shows the Archive view, or
     /// returns to the normal list while the Archive view is shown.
     case archivedMenuItemChosen
@@ -300,12 +304,11 @@ public enum UnifiedListEffect: Equatable, Sendable {
     /// refetch after a Running row disappeared; §9 delay). A newer schedule
     /// may replace a pending one.
     case refetchHistoryLater(afterSeconds: Double)
-    /// Persist the stars' ordered list (`StarredSessions.save`).
-    case persistStars([String])
+    /// Send this change to the daemon (§4.2). The state already shows it;
+    /// on a refusal, answer with the daemon's lists (`.marksDelivered`).
+    case sendMark(MarkChange)
     /// Persist the set of closed headings (`CollapsedSections.save`).
     case persistCollapsedSections(Set<ListHeading>)
-    /// Persist the archived conversations (`ArchivedSessions.save`).
-    case persistArchive([String])
     /// Open the menu of this row's more button at the button (§4.6
     /// "Archive"); its items are the row's `menuItems`.
     case showRowMenu(UnifiedRowKey)
@@ -546,8 +549,8 @@ public struct UnifiedListState: Equatable, Sendable {
     /// while searching and for headings not shown.
     public private(set) var collapsedSections: Set<ListHeading>
     public private(set) var isFullBuild = false
-    /// The archived conversations (§4.6 "Archive"). Never holds a live one:
-    /// every rebuild drops those (the automatic unarchive).
+    /// The archived conversations (§4.6 "Archive"): the daemon's list, with
+    /// the app's own change applied as it is sent.
     public private(set) var archived: ArchivedList
 
     // MARK: View state
@@ -855,9 +858,10 @@ public struct UnifiedListState: Equatable, Sendable {
             blocks.append(.frame(ListFrameModel(id: .archived, rows: archivedRows)))
             if let more = hiddenArchivedText { blocks.append(.moreLine(more)) }
         } else if !isFullBuild, history != nil, historyIsFiltered {
-            // Only a filtered result can leave the Archive view without rows:
-            // a browse result prunes every archived conversation it does not
-            // hold, and a live one is unarchived.
+            // Only a filtered result leaves the Archive view without rows
+            // for long: after a browse catch-up the daemon drops every
+            // archived conversation the index does not hold, and unarchives
+            // a live one.
             blocks.append(.emptyLine("No matching conversations"))
         }
         return blocks
@@ -1059,8 +1063,6 @@ public struct UnifiedListState: Equatable, Sendable {
     @discardableResult
     public mutating func handle(_ event: UnifiedListEvent) -> [UnifiedListEffect] {
         let before = Observation(self)
-        let archivedBefore = archived
-        let starsBefore = stars
         var effects: [UnifiedListEffect] = []
         var movedSelection = false
         var markReadTrigger = SelectionMarkRead.Trigger.other
@@ -1076,13 +1078,6 @@ public struct UnifiedListState: Equatable, Sendable {
             history = results
             historyIsFiltered = isFiltered
             runningFilterSuspended = false
-            if !isFiltered, let pruned = stars.pruned(browseResults: results) {
-                stars = pruned
-                effects.append(.persistStars(stars.sessionIDs))
-            }
-            if !isFiltered, let pruned = archived.pruned(browseResults: results) {
-                archived = pruned
-            }
             rebuild()
             if let pending = awaitingRefetchRow {
                 // The refetch completed: keep the selection on the Starred
@@ -1339,8 +1334,10 @@ public struct UnifiedListState: Equatable, Sendable {
             if !sessionID.isEmpty, selection?.sessionID == sessionID {
                 operatedOnSelectedRow = true
             }
-            stars = stars.toggled(sessionID, results: history ?? [])
-            effects.append(.persistStars(stars.sessionIDs))
+            effects.append(.sendMark(stars.contains(sessionID)
+                ? .unstar(sessionID: sessionID)
+                : .star(sessionID: sessionID, position: .bottom)))
+            stars = stars.toggled(sessionID)
             rebuild()
             reconcileSelection()
 
@@ -1480,17 +1477,25 @@ public struct UnifiedListState: Equatable, Sendable {
             // §4.6 "Archive": off the normal list at once (no new search);
             // a starred conversation loses its star.
             archived = archived.archiving(sessionID)
-            if let unstarred = stars.removing(sessionID, results: history ?? []) {
+            if let unstarred = stars.removing(sessionID) {
                 stars = unstarred
-                effects.append(.persistStars(stars.sessionIDs))
             }
+            effects.append(.sendMark(.archive(sessionID: sessionID)))
             rebuild()
             reconcileSelection()
 
         case .unarchiveRequested(let sessionID):
             // §4.6 "Archive view": the conversation goes back to Recent (its
             // star does not come back).
+            guard !sessionID.isEmpty else { break }
             archived = archived.unarchiving(sessionID)
+            effects.append(.sendMark(.unarchive(sessionID: sessionID)))
+            rebuild()
+            reconcileSelection()
+
+        case .marksDelivered(let starred, let archivedIDs):
+            stars = StarredList(starred)
+            archived = ArchivedList(archivedIDs)
             rebuild()
             reconcileSelection()
 
@@ -1540,19 +1545,11 @@ public struct UnifiedListState: Equatable, Sendable {
         }
 
         // §4.6 "Archive view": once no conversation is archived (the last
-        // Unarchive, the automatic unarchive, pruning), the normal list is
-        // back. The selected row left the Archive view before this, so it
-        // is already deselected.
+        // Unarchive, or the daemon's automatic unarchive or drop), the
+        // normal list is back. The selected row left the Archive view
+        // before this, so it is already deselected.
         if isArchiveView, archived.isEmpty {
             leaveArchiveView(effects: &effects)
-        }
-        if archived != archivedBefore {
-            effects.append(.persistArchive(archived.sessionIDs))
-        }
-        // The rebuild can drop a star (an archived conversation never keeps
-        // one): persist the stars as they ended up.
-        if stars != starsBefore, !effects.contains(.persistStars(stars.sessionIDs)) {
-            effects.append(.persistStars(stars.sessionIDs))
         }
 
         updateCardDrag()
@@ -1780,24 +1777,10 @@ public struct UnifiedListState: Equatable, Sendable {
         }
     }
 
-    /// Recompute every section's rows. First the automatic unarchive (§4.6
-    /// "Archive"): a live conversation is never archived, so whenever the
-    /// agents, the search result or the archived list change, a live one
-    /// leaves the archived list; then an archived conversation's star goes
-    /// (`handle` persists both changes).
+    /// Recompute every section's rows. The automatic unarchive and the drop
+    /// of conversations that left the index are the daemon's (§4.6): the
+    /// lists arrive with `.marksDelivered`.
     private mutating func rebuild() {
-        let live = UnifiedListBuilder.liveSessionIDs(agents: agents, results: history)
-        if archived.sessionIDs.contains(where: live.contains) {
-            archived = archived.removing(live)
-        }
-        // An archived conversation has no star (§4.6 "Archive"); stored
-        // values holding both lose the star, so an Unarchive never brings a
-        // hidden star back.
-        for sessionID in archived.sessionIDs where stars.contains(sessionID) {
-            if let unstarred = stars.removing(sessionID, results: history ?? []) {
-                stars = unstarred
-            }
-        }
         let availability = resumeTerminalAvailability
         runningRows = UnifiedListBuilder.runningRows(
             agents: agents, results: history, isFiltered: historyIsFiltered && !runningFilterSuspended,
@@ -1886,17 +1869,19 @@ public struct UnifiedListState: Equatable, Sendable {
     /// (and saves) nothing. The moved row keeps its selection unless it
     /// lands in a closed section.
     private mutating func drop(_ drag: CardDrag, on target: CardDropTarget, effects: inout [UnifiedListEffect]) {
-        let results = history ?? []
         let changed: StarredList?
+        let change: MarkChange
         switch target {
         case .starred(let before):
-            changed = stars.moving(drag.sessionID, before: before, shown: starredRows.map(\.sessionID), results: results)
+            changed = stars.moving(drag.sessionID, before: before, shown: starredRows.map(\.sessionID))
+            change = .star(sessionID: drag.sessionID, position: before.map(StarPosition.before) ?? .bottom)
         case .unstar:
-            changed = drag.section == .starred ? stars.removing(drag.sessionID, results: results) : nil
+            changed = drag.section == .starred ? stars.removing(drag.sessionID) : nil
+            change = .unstar(sessionID: drag.sessionID)
         }
         guard let changed else { return }
         stars = changed
-        effects.append(.persistStars(stars.sessionIDs))
+        effects.append(.sendMark(change))
         rebuild()
         reconcileSelection()
     }

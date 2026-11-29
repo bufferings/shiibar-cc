@@ -40,6 +40,11 @@ impl StateDir {
         self.root.join("conversations-index.db")
     }
 
+    /// The starred and archived lists of conversations (§4.2).
+    pub fn conversation_marks(&self) -> PathBuf {
+        self.root.join("conversation-marks.json")
+    }
+
     pub fn log_file(&self) -> PathBuf {
         self.root.join("shiibar-ccd.log")
     }

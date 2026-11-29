@@ -260,8 +260,8 @@ final class ConversationPaneReloadModelTests: XCTestCase {
     }
 
     func testAnArchiveViewRowsFirstLoadRunsShowOnly() {
-        defaults.set(["a"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["a"]))
         openWindow(model, delivering: ["a", "b"])
         model.archivedMenuItemChosen()
         model.rowClicked(.conversation(sessionID: "a"))
@@ -326,8 +326,8 @@ final class ConversationPaneReloadModelTests: XCTestCase {
     }
 
     func testRefreshReloadsAHistoryRowAndAnArchiveViewRow() {
-        defaults.set(["b"], forKey: MainSurfaceDefaultsKeys.archivedSessionList)
         let model = makeModel()
+        model.marksDelivered(MarkLists(archived: ["b"]))
         openWindow(model, delivering: ["a", "b"])
         model.rowClicked(.conversation(sessionID: "a"))
         spy.shows[0].completion(showOK(showJSON("a", texts: ["hello"])))

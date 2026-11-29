@@ -47,7 +47,6 @@ final class ListDragTrackingTests: XCTestCase {
     private func makeTracker(stars: [String] = ["a", "b"]) throws -> Tracker {
         _ = NSApplication.shared
         defaults = InMemoryDefaults()
-        defaults.set(stars, forKey: MainSurfaceDefaultsKeys.starredSessionList)
         buttons = 1
         clock = 100
         requester = StubDaemonRequester()
@@ -62,6 +61,7 @@ final class ListDragTrackingTests: XCTestCase {
             #"{"session_id":"\#($0)","cwd":"/Users/example/demo","title":"t","updated_at":1,"live":false,"last_prompt":null}"#
         }
         try XCTUnwrap(requester.searches.last).reply(#"{"ok":true,"conversations":[\#(json.joined(separator: ","))]}"#)
+        model.marksDelivered(MarkLists(starred: stars))
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: height),

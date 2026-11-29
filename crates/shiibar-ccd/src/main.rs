@@ -89,6 +89,9 @@ async fn main() {
         },
         logger.clone(),
     );
+    // The warming's catch-ups drop the marks of conversations that left
+    // the index (§4.6), so the observer is set before the first one.
+    server::observe_catch_ups(&conversations, core.clone());
     conversations.start_warming(Arc::new(TokioSleeper), shutdown.clone());
 
     let services = Arc::new(Services {

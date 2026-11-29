@@ -32,6 +32,33 @@ final class DaemonRequestTests: XCTestCase {
             .jsonLine.contains(#""fork":false"#))
     }
 
+    func testMarkRequestLines() {
+        let cases: [(DaemonRequest, String)] = [
+            (.marks, #"{"cmd":"marks"}"#),
+            (.mark(.star(sessionID: "S1", position: .bottom)), #"{"cmd":"star","position":"bottom","session_id":"S1"}"#),
+            (.mark(.star(sessionID: "S1", position: .top)), #"{"cmd":"star","position":"top","session_id":"S1"}"#),
+            (.mark(.star(sessionID: "S1", position: .before("S2"))),
+             #"{"cmd":"star","position":{"before":"S2"},"session_id":"S1"}"#),
+            (.mark(.unstar(sessionID: "S1")), #"{"cmd":"unstar","session_id":"S1"}"#),
+            (.mark(.archive(sessionID: "S1")), #"{"cmd":"archive","session_id":"S1"}"#),
+            (.mark(.unarchive(sessionID: "S1")), #"{"cmd":"unarchive","session_id":"S1"}"#),
+        ]
+        for (request, line) in cases {
+            XCTAssertEqual(request.jsonLine, line + "\n", request.command)
+        }
+        XCTAssertEqual(DaemonRequest.mark(.unstar(sessionID: "S1")).timeoutSeconds, 5)
+        XCTAssertNil(DaemonRequest.mark(.star(sessionID: "S1", position: .bottom)).timeoutSeconds,
+                     "star waits for the index catch-up")
+        XCTAssertNil(DaemonRequest.mark(.archive(sessionID: "S1")).timeoutSeconds)
+    }
+
+    func testMarksResponse() {
+        let lists = MarksResponse.decode(#"{"ok":true,"starred":["a","b"],"archived":["c"]}"#)
+        XCTAssertEqual(lists?.starred, ["a", "b"])
+        XCTAssertEqual(lists?.archived, ["c"])
+        XCTAssertNil(MarksResponse.decode(#"{"ok":false,"error":"x"}"#))
+    }
+
     /// The query is sent as typed (already NFC), JSON-escaped; an empty
     /// query browses.
     func testSearchRequestCarriesTheQuery() throws {

@@ -18,9 +18,9 @@ use crate::reconcile::Reconciler;
 use crate::terminal::AppleScriptRunner;
 use crate::{log_error, log_info, operations, worker};
 use shiibar_cc_proto::{
-    ConversationsSearchResponse, ConversationsShowResponse, DoctorResponse, ErrorResponse, FocusOutcome,
-    FocusResponse, FocusedResponse, IndexEvent, ReconcileResponse, Request, ResumeOutcome, ResumeResponse,
-    SubscribeEvent, codec,
+    AckResponse, ConversationsSearchResponse, ConversationsShowResponse, DoctorResponse, ErrorResponse,
+    FocusOutcome, FocusResponse, FocusedResponse, IndexEvent, MarksResponse,
+    ReconcileResponse, Request, ResumeOutcome, ResumeResponse, SubscribeEvent, codec,
 };
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -114,6 +114,7 @@ pub async fn serve(
     shutdown: Arc<Notify>,
     sock_path: std::path::PathBuf,
 ) {
+    observe_catch_ups(&services.conversations, core.clone());
     loop {
         tokio::select! {
             _ = shutdown.notified() => break,
@@ -133,6 +134,34 @@ pub async fn serve(
         }
     }
     let _ = std::fs::remove_file(&sock_path);
+}
+
+/// Apply every `conversations_index` catch-up, the warming included, to
+/// the marks (§4.2: drop the conversations that left the index, release
+/// the live ones from the archive). Only the first call takes effect.
+pub fn observe_catch_ups(conversations: &ConversationsService, core: Arc<Mutex<Core>>) {
+    conversations.set_catch_up_observer(Arc::new(move |sessions| {
+        core.lock().expect("core mutex poisoned").apply_catch_up(&sessions);
+    }));
+}
+
+/// The answer to a mark request that ran a catch-up first (§4.2).
+fn mark_answer(
+    logger: &Logger,
+    what: &str,
+    result: Result<Result<(), crate::marks::MarkError>, String>,
+) -> Result<AckResponse, ErrorResponse> {
+    match result {
+        Ok(Ok(())) => Ok(AckResponse::default()),
+        Ok(Err(reason)) => {
+            log_info!(logger, "{what} rejected: {}", reason.as_str());
+            Err(ErrorResponse::new(reason.as_str()))
+        }
+        Err(error) => {
+            log_error!(logger, "{what} failed: {error}");
+            Err(ErrorResponse::new(error))
+        }
+    }
 }
 
 async fn handle_connection(
@@ -183,14 +212,14 @@ async fn handle_connection(
         }
         Request::Remove { target } => {
             core.lock().expect("core mutex poisoned").handle_remove(&target);
-            respond(&mut write_half, &shiibar_cc_proto::AckResponse::default()).await;
+            respond(&mut write_half, &AckResponse::default()).await;
         }
         Request::Seen { target } => {
             core.lock().expect("core mutex poisoned").handle_seen(&target);
-            respond(&mut write_half, &shiibar_cc_proto::AckResponse::default()).await;
+            respond(&mut write_half, &AckResponse::default()).await;
         }
         Request::Shutdown => {
-            respond(&mut write_half, &shiibar_cc_proto::AckResponse::default()).await;
+            respond(&mut write_half, &AckResponse::default()).await;
             shutdown.notify_waiters();
         }
         Request::Subscribe => {
@@ -287,7 +316,9 @@ async fn handle_connection(
             }
         }
         Request::ConversationsSearch { query } => match services.conversations.search(query).await {
-            Ok(conversations) => {
+            Ok((conversations, sessions)) => {
+                // Apply the catch-up to the marks before answering (§4.2).
+                core.lock().expect("core mutex poisoned").apply_catch_up(&sessions);
                 respond(&mut write_half, &ConversationsSearchResponse { ok: true, conversations }).await
             }
             Err(error) => {
@@ -310,6 +341,38 @@ async fn handle_connection(
                 respond(&mut write_half, &ErrorResponse::new(error)).await;
             }
         },
+        Request::Marks => {
+            let marks = core.lock().expect("core mutex poisoned").marks();
+            respond(&mut write_half, &MarksResponse { ok: true, marks }).await;
+        }
+        Request::Star { session_id, position } => {
+            let result = services.conversations.catch_up().await.map(|sessions| {
+                core.lock()
+                    .expect("core mutex poisoned")
+                    .handle_star(&session_id, position.as_ref(), &sessions)
+            });
+            match mark_answer(&services.logger, "star", result) {
+                Ok(ack) => respond(&mut write_half, &ack).await,
+                Err(error) => respond(&mut write_half, &error).await,
+            }
+        }
+        Request::Unstar { session_id } => {
+            core.lock().expect("core mutex poisoned").handle_unstar(&session_id);
+            respond(&mut write_half, &AckResponse::default()).await;
+        }
+        Request::Archive { session_id } => {
+            let result = services.conversations.catch_up().await.map(|sessions| {
+                core.lock().expect("core mutex poisoned").handle_archive(&session_id, &sessions)
+            });
+            match mark_answer(&services.logger, "archive", result) {
+                Ok(ack) => respond(&mut write_half, &ack).await,
+                Err(error) => respond(&mut write_half, &error).await,
+            }
+        }
+        Request::Unarchive { session_id } => {
+            core.lock().expect("core mutex poisoned").handle_unarchive(&session_id);
+            respond(&mut write_half, &AckResponse::default()).await;
+        }
         Request::ConversationsIndex => {
             // Stream every event; the connection closes after `done` or
             // `error`. A client that goes away does not stop the build: the
@@ -354,12 +417,16 @@ async fn handle_subscribe(
     reconciler.wait_startup_hold().await;
     // Subscribe to live updates *before* reading the snapshot, so nothing
     // that lands between the two is missed (§4.2).
-    let (snapshot, reconcile, mut rx) = {
+    let (snapshot, reconcile, marks, mut rx) = {
         let core = core.lock().expect("core mutex poisoned");
-        (core.snapshot(), core.reconcile_status(), core.events_tx.subscribe())
+        (core.snapshot(), core.reconcile_status(), core.marks(), core.events_tx.subscribe())
     };
 
-    let snapshot_event = SubscribeEvent::Snapshot { agents: snapshot, reconcile };
+    let snapshot_event = SubscribeEvent::Snapshot {
+        agents: snapshot,
+        reconcile,
+        marks,
+    };
     if !write_event(&mut write_half, &snapshot_event).await {
         return;
     }
@@ -382,6 +449,12 @@ async fn handle_subscribe(
                     }
                     Ok(BroadcastEvent::ReconcileStatus(reconcile)) => {
                         if !write_event(&mut write_half, &SubscribeEvent::ReconcileStatus { reconcile }).await {
+                            return;
+                        }
+                    }
+                    Ok(BroadcastEvent::MarksChanged(marks)) => {
+                        let event = SubscribeEvent::MarksChanged { starred: marks.starred, archived: marks.archived };
+                        if !write_event(&mut write_half, &event).await {
                             return;
                         }
                     }

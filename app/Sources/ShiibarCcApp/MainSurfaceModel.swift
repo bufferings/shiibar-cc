@@ -370,9 +370,7 @@ final class MainSurfaceModel: ObservableObject {
         let now = Int64(clock().timeIntervalSince1970)
         self.list = UnifiedListState(
             home: home, now: now,
-            stars: StarredSessions.load(from: defaults),
-            collapsedSections: CollapsedSections.load(from: defaults),
-            archived: ArchivedSessions.load(from: defaults))
+            collapsedSections: CollapsedSections.load(from: defaults))
         // A missing key reads as false == `WindowKeepOnTop.defaultEnabled`.
         self.keepOnTop = defaults.object(forKey: MainSurfaceDefaultsKeys.windowKeepOnTop) as? Bool
             ?? WindowKeepOnTop.defaultEnabled
@@ -760,6 +758,26 @@ final class MainSurfaceModel: ObservableObject {
         }
     }
 
+    /// The daemon's lists (the `subscribe` snapshot, `marks_changed` —
+    /// §4.2): they replace the shown ones.
+    func marksDelivered(_ marks: MarkLists) {
+        send(.marksDelivered(starred: marks.starred, archived: marks.archived))
+    }
+
+    /// Send a star or archive change the list already shows (§4.2). A
+    /// refusal (`{"ok":false}`) or no answer puts the daemon's lists back on
+    /// screen.
+    private func sendMark(_ change: MarkChange) {
+        requester.send(.mark(change)) { [weak self] reply in
+            guard let self else { return }
+            if case .reply(let line) = reply, AckResponse.isAck(line) { return }
+            self.requester.send(.marks, decode: MarksResponse.decode) { [weak self] result in
+                guard let self, case .success(let lists) = result else { return }
+                self.send(.marksDelivered(starred: lists.starred, archived: lists.archived))
+            }
+        }
+    }
+
     /// The daemon moved an entry to a new target (an `agent_removed` with
     /// reason `rekey` — §4.5 "desktop notifications"). Call before the
     /// agent table with the new target arrives (`agentsUpdated`): the row,
@@ -881,12 +899,10 @@ final class MainSurfaceModel: ObservableObject {
                     guard let self, generation == self.delayedRefetchGeneration else { return }
                     self.performSearch()
                 }
-            case .persistStars(let stars):
-                StarredSessions.save(stars, to: defaults)
+            case .sendMark(let change):
+                sendMark(change)
             case .persistCollapsedSections(let sections):
                 CollapsedSections.save(sections, to: defaults)
-            case .persistArchive(let sessionIDs):
-                ArchivedSessions.save(sessionIDs, to: defaults)
             case .showRowMenu(let key):
                 presentRowMenu(for: key)
             case .scrollListToTop:

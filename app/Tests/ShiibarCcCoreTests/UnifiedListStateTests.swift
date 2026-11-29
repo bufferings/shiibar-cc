@@ -1547,7 +1547,7 @@ final class UnifiedListStateTests: XCTestCase {
     func testStarToggleMovesTheRowBetweenSectionsWithoutSelecting() {
         var state = populated()
         let effects = state.handle(.starToggled(sessionID: "h3"))
-        XCTAssertEqual(effects, [.persistStars(["h3"])])
+        XCTAssertEqual(effects, [.sendMark(.star(sessionID: "h3", position: .bottom))])
         XCTAssertNil(state.selection)
         XCTAssertEqual(state.starredRows.map(\.sessionID), ["h3"])
         XCTAssertEqual(state.recentRows.map(\.sessionID), ["h1", "h2"])

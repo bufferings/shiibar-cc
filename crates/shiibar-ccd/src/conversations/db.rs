@@ -480,6 +480,16 @@ impl Db {
         rows.collect()
     }
 
+    /// Every conversation's session id and live flag, newest first (for
+    /// the starred and archived lists, §4.6).
+    pub fn session_liveness(&self) -> rusqlite::Result<Vec<(String, bool)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT session_id, live FROM conversations ORDER BY updated_at DESC, session_id")?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? != 0)))?;
+        rows.collect()
+    }
+
     /// Conversations whose ids are in `ids`, newest first.
     pub fn conversations_by_ids(
         &self,

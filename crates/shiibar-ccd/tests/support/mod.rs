@@ -151,11 +151,13 @@ impl AppleScriptRunner for FakeTerminal {
 }
 
 /// The liveness probe of a `TestDaemon`'s conversations: no process is
-/// live; with `panics` set, every check panics (to exercise how a panic in
-/// the conversation processing is contained).
+/// live unless `live` is set (then every pid file's process is); with
+/// `panics` set, every check panics (to exercise how a panic in the
+/// conversation processing is contained).
 #[derive(Default)]
 pub struct FakeProbe {
     pub panics: std::sync::atomic::AtomicBool,
+    pub live: std::sync::atomic::AtomicBool,
 }
 
 impl LivenessProbe for FakeProbe {
@@ -163,7 +165,7 @@ impl LivenessProbe for FakeProbe {
         if self.panics.load(std::sync::atomic::Ordering::SeqCst) {
             panic!("liveness probe failed in a test");
         }
-        false
+        self.live.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 

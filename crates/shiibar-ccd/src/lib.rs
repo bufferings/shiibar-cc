@@ -26,6 +26,7 @@ pub mod gather;
 pub mod ghostty;
 pub mod iterm2;
 pub mod logging;
+pub mod marks;
 pub mod merge;
 pub mod operations;
 pub mod paths;

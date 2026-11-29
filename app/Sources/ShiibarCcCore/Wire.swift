@@ -208,7 +208,9 @@ public enum ReconcileResponse {
 public enum SubscribeEvent: Equatable {
     /// `reconcile` is nil while no reconcile round has completed (the field
     /// is `null` or missing on the wire).
-    case snapshot(agents: [Agent], reconcile: ReconcileStatus?)
+    /// `marks` is the starred and archived lists (§4.2); a missing or
+    /// unreadable value reads as both lists empty.
+    case snapshot(agents: [Agent], reconcile: ReconcileStatus?, marks: MarkLists = MarkLists())
     case statusChanged(agent: Agent)
     /// `to` is the new target of a `rekey` (§4.2); nil for every other
     /// reason.
@@ -216,12 +218,34 @@ public enum SubscribeEvent: Equatable {
     /// A reconcile round completed with an outcome different from the
     /// previous round's (§4.2).
     case reconcileStatus(ReconcileStatus)
+    /// The starred or archived list changed; both lists in full (§4.2).
+    case marksChanged(MarkLists)
     case unknown
+}
+
+/// The daemon's starred list (in the user's order) and archived list
+/// (newest archive first) — §4.2.
+public struct MarkLists: Equatable, Decodable, Sendable {
+    public let starred: [String]
+    public let archived: [String]
+
+    public init(starred: [String] = [], archived: [String] = []) {
+        self.starred = starred
+        self.archived = archived
+    }
+
+    private enum CodingKeys: String, CodingKey { case starred, archived }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        starred = try container.decodeIfPresent([String].self, forKey: .starred) ?? []
+        archived = try container.decodeIfPresent([String].self, forKey: .archived) ?? []
+    }
 }
 
 extension SubscribeEvent: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case event, agents, agent, target, reason, to, reconcile
+        case event, agents, agent, target, reason, to, reconcile, marks
     }
 
     public init(from decoder: Decoder) throws {
@@ -233,7 +257,12 @@ extension SubscribeEvent: Decodable {
             // round rather than failing the whole snapshot (§4.2 forward
             // compatibility).
             let reconcile = (try? container.decodeIfPresent(ReconcileStatus.self, forKey: .reconcile)) ?? nil
-            self = .snapshot(agents: try container.decode([Agent].self, forKey: .agents), reconcile: reconcile)
+            let marks = (try? container.decodeIfPresent(MarkLists.self, forKey: .marks)) ?? nil
+            self = .snapshot(
+                agents: try container.decode([Agent].self, forKey: .agents), reconcile: reconcile,
+                marks: marks ?? MarkLists())
+        case "marks_changed":
+            self = .marksChanged(try MarkLists(from: decoder))
         case "reconcile_status":
             self = .reconcileStatus(try container.decode(ReconcileStatus.self, forKey: .reconcile))
         case "status_changed":

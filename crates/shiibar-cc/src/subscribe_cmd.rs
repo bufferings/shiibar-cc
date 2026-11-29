@@ -68,10 +68,17 @@ fn format_text_line(line: &str, home: Option<&str>) -> Result<String, ClientErro
 
     let mut parts: Vec<String> = Vec::new();
     match event {
-        SubscribeEvent::Snapshot { agents, reconcile } => {
+        SubscribeEvent::Snapshot { agents, reconcile, marks } => {
             parts.push("snapshot".to_string());
             parts.push(format!("agents={}", agents.len()));
+            parts.push(format!("starred={}", marks.starred.len()));
+            parts.push(format!("archived={}", marks.archived.len()));
             push_reconcile(&mut parts, reconcile.as_ref());
+        }
+        SubscribeEvent::MarksChanged { starred, archived } => {
+            parts.push("marks_changed".to_string());
+            parts.push(format!("starred={}", starred.len()));
+            parts.push(format!("archived={}", archived.len()));
         }
         SubscribeEvent::StatusChanged { agent } => {
             parts.push("status_changed".to_string());
@@ -184,7 +191,7 @@ mod tests {
     fn snapshot_before_a_completed_round_says_reconcile_none() {
         assert_eq!(
             text(r#"{"event":"snapshot","agents":[],"reconcile":null}"#),
-            "snapshot agents=0 reconcile=none"
+            "snapshot agents=0 starred=0 archived=0 reconcile=none"
         );
     }
 
@@ -195,7 +202,7 @@ mod tests {
             {"target":"iterm2:B","status":"working","unreviewed":false,"session_id":"s","cwd":"/opt/example/b","since":1,"last_seen":1}],
             "reconcile":{"complete":true,"permission_denied":[],"error":null,"finished_at":5}}"#
             .replace('\n', "");
-        assert_eq!(text(&line), "snapshot agents=2 complete=true");
+        assert_eq!(text(&line), "snapshot agents=2 starred=0 archived=0 complete=true");
     }
 
     #[test]
@@ -269,6 +276,18 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_and_marks_changed_count_the_starred_and_archived_lists() {
+        assert_eq!(
+            text(r#"{"event":"snapshot","agents":[],"reconcile":null,"marks":{"starred":["a","b"],"archived":["c"]}}"#),
+            "snapshot agents=0 starred=2 archived=1 reconcile=none"
+        );
+        assert_eq!(
+            text(r#"{"event":"marks_changed","starred":["a"],"archived":[]}"#),
+            "marks_changed starred=1 archived=0"
+        );
+    }
+
+    #[test]
     fn an_unknown_event_is_its_name_alone() {
         assert_eq!(text(r#"{"event":"future_event","foo":"bar"}"#), "future_event");
     }
@@ -283,7 +302,10 @@ mod tests {
             ),
             false,
         );
-        assert_eq!(out, "snapshot agents=0 reconcile=none\nfuture_event\nagent_removed iterm2:A remove\n");
+        assert_eq!(
+            out,
+            "snapshot agents=0 starred=0 archived=0 reconcile=none\nfuture_event\nagent_removed iterm2:A remove\n"
+        );
         assert_eq!(code, exitcode::ERROR);
         assert!(err.unwrap().starts_with("shiibar-cc subscribe: "));
     }

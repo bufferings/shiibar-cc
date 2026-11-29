@@ -67,8 +67,25 @@ const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(250);
 /// about 250ms).
 const RELAY_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
+/// One indexed conversation as the starred and archived lists need it
+/// after a catch-up (§4.6): whether it is in the index, and its live flag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexedSession {
+    pub session_id: String,
+    pub live: bool,
+}
+
 /// `conversations index`: catch-up only (§4.4/§4.6).
 pub fn run_index(deps: &Deps, emit: &mut dyn FnMut(ProgressEvent)) -> anyhow::Result<()> {
+    run_index_with_sessions(deps, emit).map(|_| ())
+}
+
+/// `run_index`, also returning every indexed conversation after the
+/// catch-up (newest first).
+pub fn run_index_with_sessions(
+    deps: &Deps,
+    emit: &mut dyn FnMut(ProgressEvent),
+) -> anyhow::Result<Vec<IndexedSession>> {
     ensure_state_dir(&deps.db_path)?;
     let lock_path = lock::lock_path_for(&deps.db_path);
     let _lock = match lock::try_acquire(&lock_path)? {
@@ -77,11 +94,32 @@ pub fn run_index(deps: &Deps, emit: &mut dyn FnMut(ProgressEvent)) -> anyhow::Re
     };
     let (mut db, full_build) = db::open_rw(&deps.db_path)?;
     let outcome = catch_up(deps, &mut db, full_build, emit)?;
+    let sessions = indexed_sessions(&db)?;
     emit(ProgressEvent::Done {
         indexed: outcome.indexed,
         removed: outcome.removed,
     });
-    Ok(())
+    Ok(sessions)
+}
+
+/// The catch-up `conversations_search` runs (waiting for a running build),
+/// without a query: what the mark requests run before they judge a session
+/// id (§4.2). Returns every indexed conversation, newest first.
+pub fn run_catch_up(deps: &Deps) -> anyhow::Result<Vec<IndexedSession>> {
+    ensure_state_dir(&deps.db_path)?;
+    let lock_path = lock::lock_path_for(&deps.db_path);
+    let _lock = lock::acquire_blocking(&lock_path)?;
+    let (mut db, full_build) = db::open_rw(&deps.db_path)?;
+    catch_up(deps, &mut db, full_build, &mut |_| {})?;
+    Ok(indexed_sessions(&db)?)
+}
+
+fn indexed_sessions(db: &db::Db) -> rusqlite::Result<Vec<IndexedSession>> {
+    Ok(db
+        .session_liveness()?
+        .into_iter()
+        .map(|(session_id, live)| IndexedSession { session_id, live })
+        .collect())
 }
 
 /// `conversations search` failures (`service` turns both into the request's
@@ -109,6 +147,16 @@ pub fn run_search(
     query: Option<&str>,
     on_full_build: &mut dyn FnMut(),
 ) -> Result<Vec<db::ConversationRow>, SearchError> {
+    run_search_with_sessions(deps, query, on_full_build).map(|(rows, _)| rows)
+}
+
+/// `run_search`, also returning every indexed conversation after the
+/// catch-up (newest first), whatever the query matched.
+pub fn run_search_with_sessions(
+    deps: &Deps,
+    query: Option<&str>,
+    on_full_build: &mut dyn FnMut(),
+) -> Result<(Vec<db::ConversationRow>, Vec<IndexedSession>), SearchError> {
     let parsed = parse_query(query.unwrap_or(""));
     let terms = match parsed {
         Query::TooShort => return Err(SearchError::QueryTooShort),
@@ -126,9 +174,10 @@ pub fn run_search(
         on_full_build();
     }
     catch_up(deps, &mut db, full_build, &mut |_| {})?;
+    let sessions = indexed_sessions(&db)?;
 
     if terms.is_empty() {
-        return Ok(db.all_conversations()?);
+        return Ok((db.all_conversations()?, sessions));
     }
     // One independent query per term, intersected in code — no branching
     // on term-length combinations, and serial is enough (§4.6).
@@ -140,10 +189,10 @@ pub fn run_search(
             Some(acc) => acc.intersection(&matched).cloned().collect(),
         });
         if ids.as_ref().is_some_and(HashSet::is_empty) {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), sessions));
         }
     }
-    Ok(db.conversations_by_ids(&ids.unwrap_or_default())?)
+    Ok((db.conversations_by_ids(&ids.unwrap_or_default())?, sessions))
 }
 
 /// `conversations show`: DB read only, no catch-up (§4.6). `Ok(None)` =

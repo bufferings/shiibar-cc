@@ -128,7 +128,7 @@ final class NotificationLogicTests: XCTestCase {
         "session_id":"s","cwd":"/Users/example/a","message":"permission prompt","since":1,"last_seen":1}],\
         "reconcile":{"complete":true,"permission_denied":[],"error":null,"finished_at":1}}
         """
-        guard case .snapshot(let agents, _) = try? JSONDecoder().decode(SubscribeEvent.self, from: Data(line.utf8))
+        guard case .snapshot(let agents, _, _) = try? JSONDecoder().decode(SubscribeEvent.self, from: Data(line.utf8))
         else {
             return XCTFail("expected snapshot")
         }

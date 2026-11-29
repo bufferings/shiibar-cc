@@ -20,6 +20,10 @@ public enum DaemonRequest: Equatable, Sendable {
     case conversationsSearch(query: String)
     case conversationsShow(sessionID: String)
     case conversationsIndex
+    /// The starred and archived lists (§4.2).
+    case marks
+    /// A change to the stars or the archive (§4.2).
+    case mark(MarkChange)
 
     /// The `cmd` value, also the name failures are logged under.
     public var command: String {
@@ -34,6 +38,11 @@ public enum DaemonRequest: Equatable, Sendable {
         case .conversationsSearch: return "conversations_search"
         case .conversationsShow: return "conversations_show"
         case .conversationsIndex: return "conversations_index"
+        case .marks: return "marks"
+        case .mark(.star): return "star"
+        case .mark(.unstar): return "unstar"
+        case .mark(.archive): return "archive"
+        case .mark(.unarchive): return "unarchive"
         }
     }
 
@@ -54,23 +63,25 @@ public enum DaemonRequest: Equatable, Sendable {
     ///   way.
     /// - `conversations_show`: 30 seconds. A DB read with no catch-up; the
     ///   SQLite busy timeout is 5 seconds (§9).
-    /// - `reconcile`, `conversations_search`, `conversations_index`: no
-    ///   limit. They wait for a gather or for an index build, and a first
-    ///   full build can take minutes (§4.6).
+    /// - `marks`, `unstar`, `unarchive`: 5 seconds, like `seen`.
+    /// - `reconcile`, `conversations_search`, `conversations_index`, `star`,
+    ///   `archive`: no limit. They wait for a gather or for
+    ///   an index catch-up, and a first full build can take minutes (§4.6).
     public var timeoutSeconds: Double? {
         switch self {
         case .info, .shutdown: return 1.5
-        case .seen: return 5
+        case .seen, .marks, .mark(.unstar), .mark(.unarchive): return 5
         case .focus, .openResumeWindow: return 120
         case .doctor: return 60
         case .conversationsShow: return 30
-        case .reconcile, .conversationsSearch, .conversationsIndex: return nil
+        case .reconcile, .conversationsSearch, .conversationsIndex, .mark(.star), .mark(.archive):
+            return nil
         }
     }
 
     /// The request line, newline-terminated (§4.2).
     public var jsonLine: String {
-        let body: Body
+        var body: Body
         switch self {
         case .seen(let target), .focus(let target):
             body = Body(cmd: command, target: target)
@@ -80,8 +91,13 @@ public enum DaemonRequest: Equatable, Sendable {
             body = Body(cmd: command, query: query)
         case .conversationsShow(let sessionID):
             body = Body(cmd: command, sessionID: sessionID)
-        case .info, .shutdown, .reconcile, .doctor, .conversationsIndex:
+        case .info, .shutdown, .reconcile, .doctor, .conversationsIndex, .marks:
             body = Body(cmd: command)
+        case .mark(.star(let sessionID, let position)):
+            body = Body(cmd: command, sessionID: sessionID)
+            body.position = Position(position)
+        case .mark(.unstar(let sessionID)), .mark(.archive(let sessionID)), .mark(.unarchive(let sessionID)):
+            body = Body(cmd: command, sessionID: sessionID)
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -99,6 +115,7 @@ public enum DaemonRequest: Equatable, Sendable {
         var terminal: String?
         var fork: Bool?
         var query: String?
+        var position: Position?
 
         init(cmd: String, target: String? = nil, cwd: String? = nil, sessionID: String? = nil,
              terminal: String? = nil, fork: Bool? = nil, query: String? = nil) {
@@ -112,9 +129,52 @@ public enum DaemonRequest: Equatable, Sendable {
         }
 
         enum CodingKeys: String, CodingKey {
-            case cmd, target, cwd, terminal, fork, query
+            case cmd, target, cwd, terminal, fork, query, position
             case sessionID = "session_id"
         }
+    }
+
+    /// `star`'s `position`: `"top"`, `"bottom"` or `{"before":"<session_id>"}`.
+    private enum Position: Encodable {
+        case edge(String)
+        case before(String)
+
+        init(_ position: StarPosition) {
+            switch position {
+            case .top: self = .edge("top")
+            case .bottom: self = .edge("bottom")
+            case .before(let sessionID): self = .before(sessionID)
+            }
+        }
+
+        private enum CodingKeys: String, CodingKey { case before }
+
+        func encode(to encoder: Encoder) throws {
+            switch self {
+            case .edge(let name):
+                var container = encoder.singleValueContainer()
+                try container.encode(name)
+            case .before(let sessionID):
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(sessionID, forKey: .before)
+            }
+        }
+    }
+}
+
+/// The answer to `marks` (§4.2): `{"ok":true,"starred":[...],"archived":[...]}`.
+public enum MarksResponse {
+    /// The lists; nil for an error response or a line that is not a `marks`
+    /// answer.
+    public static func decode(_ line: String) -> (starred: [String], archived: [String])? {
+        struct Body: Decodable {
+            let ok: Bool
+            let starred: [String]
+            let archived: [String]
+        }
+        guard let data = line.data(using: .utf8),
+              let body = try? JSONDecoder().decode(Body.self, from: data), body.ok else { return nil }
+        return (body.starred, body.archived)
     }
 }
 

@@ -24,8 +24,6 @@ final class MainSurfaceTests: XCTestCase {
         XCTAssertFalse(WindowKeepOnTop.defaultEnabled)
         XCTAssertEqual(MainSurfaceDefaultsKeys.popoverHeight, "cc.shiibar.popoverHeight")
         XCTAssertEqual(MainSurfaceDefaultsKeys.windowKeepOnTop, "cc.shiibar.windowKeepOnTop")
-        XCTAssertEqual(MainSurfaceDefaultsKeys.starredSessionIDs, "cc.shiibar.starredSessionIDs")
-        XCTAssertEqual(MainSurfaceDefaultsKeys.starredSessionList, "cc.shiibar.starredSessionList")
         XCTAssertEqual(MainSurfaceDefaultsKeys.collapsedSections, "cc.shiibar.collapsedSections")
         XCTAssertEqual(MainSurfaceDefaultsKeys.mainWindowFrameAutosaveName, "cc.shiibar.mainWindow")
         XCTAssertEqual(MainSurfaceDefaultsKeys.surfaceForm, "cc.shiibar.surfaceForm")

@@ -421,3 +421,128 @@ fn binary_usage_errors_exit_1() {
     assert_eq!(run_binary(home.path(), &["index", "extra"]).code, 1);
 }
 
+
+// ---------- the starred and archived lists (§4.2, §4.4) ----------
+
+/// Register an entry whose session id is `session_id`, as a hook would.
+fn register_entry(home: &Path, session_id: &str) {
+    use std::io::Write as _;
+    let request = shiibar_cc_proto::Request::Hook(shiibar_cc_proto::HookRequest {
+        event: shiibar_cc_proto::HookEvent::SessionStart,
+        payload: serde_json::json!({
+            "session_id": session_id, "cwd": "/Users/example/project",
+            "hook_event_name": "SessionStart", "source": "startup"
+        }),
+        env: shiibar_cc_proto::HookEnv {
+            term_program: Some("iTerm.app".into()),
+            iterm_session_id: Some("w0t0p0:11111111-1111-1111-1111-111111111111".into()),
+            ..Default::default()
+        },
+        pid: Some(4242),
+        tty: Some("/dev/ttys000".into()),
+        ts: 1,
+    });
+    let line = shiibar_cc_proto::codec::encode_line(&request).unwrap();
+    let socket = home.join("state/shiibar-ccd.sock");
+    let mut stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+    stream.write_all(line.as_bytes()).unwrap();
+    drop(stream);
+    // The hook has no response: wait until `list` shows the entry.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let list: shiibar_cc_proto::ListResponse =
+            shiibar_cc_client::connection::request(&socket, &shiibar_cc_proto::Request::List).unwrap();
+        if list.agents.iter().any(|a| a.session_id == session_id) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "the hook never registered an entry");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn listed_ids(out: &BinOutput) -> Vec<String> {
+    let v: serde_json::Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    v["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["session_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn binary_star_and_archive_change_the_lists_starred_and_archived_print() {
+    let home = tempfile::tempdir().unwrap();
+    start_daemon(home.path());
+    for id in ["s1", "s2", "s3"] {
+        write_home_transcript(home.path(), id, &simple_conversation(&format!("prompt of {id}"), "ok"));
+    }
+    for args in [
+        &["star", "s1"][..],
+        &["star", "s2", "--top"],
+        &["star", "s3", "--before", "s1"],
+        &["archive", "s2"],
+    ] {
+        let out = run_binary(home.path(), args);
+        assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "", ""), "{args:?}");
+    }
+    let starred = run_binary(home.path(), &["starred", "--json"]);
+    assert_eq!(starred.code, 0, "stderr: {}", starred.stderr);
+    assert_eq!(listed_ids(&starred), ["s3", "s1"]);
+    let archived = run_binary(home.path(), &["archived", "--json"]);
+    assert_eq!(listed_ids(&archived), ["s2"]);
+    let text = run_binary(home.path(), &["starred"]);
+    assert_eq!(text.code, 0);
+    let lines: Vec<&str> = text.stdout.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].contains("s3") && lines[1].contains("s1"), "{}", text.stdout);
+
+    for args in [&["unstar", "s3"][..], &["unarchive", "s2"], &["unstar", "never-starred"]] {
+        assert_eq!(run_binary(home.path(), args).code, 0, "{args:?}");
+    }
+    assert_eq!(listed_ids(&run_binary(home.path(), &["starred", "--json"])), ["s1"]);
+    assert!(listed_ids(&run_binary(home.path(), &["archived", "--json"])).is_empty());
+}
+
+#[test]
+fn binary_mark_refusals_have_their_exit_codes_and_messages() {
+    let home = tempfile::tempdir().unwrap();
+    start_daemon(home.path());
+    for id in ["s1", "s2", "s3"] {
+        write_home_transcript(home.path(), id, &simple_conversation(&format!("prompt of {id}"), "ok"));
+    }
+    assert_eq!(run_binary(home.path(), &["archive", "s2"]).code, 0);
+
+    let missing = run_binary(home.path(), &["star", "nope"]);
+    assert_eq!(missing.code, 2);
+    assert_eq!(
+        missing.stderr.trim_end(),
+        "shiibar-cc conversations star: no conversation with session id 'nope' in the index"
+    );
+    let not_starred = run_binary(home.path(), &["star", "s1", "--before", "s3"]);
+    assert_eq!(not_starred.code, 2);
+    assert_eq!(
+        not_starred.stderr.trim_end(),
+        "shiibar-cc conversations star: no conversation with session id 's1' in the index, or 's3' is not starred"
+    );
+    assert_eq!(run_binary(home.path(), &["archive", "nope"]).code, 2);
+
+    let archived = run_binary(home.path(), &["star", "s2"]);
+    assert_eq!(archived.code, 1);
+    assert_eq!(
+        archived.stderr.trim_end(),
+        "shiibar-cc conversations star: the conversation is archived; unarchive it first"
+    );
+
+    register_entry(home.path(), "s3");
+    let live = run_binary(home.path(), &["archive", "s3"]);
+    assert_eq!(live.code, 1);
+    assert_eq!(
+        live.stderr.trim_end(),
+        "shiibar-cc conversations archive: the conversation is running and can't be archived"
+    );
+
+    let usage = run_binary(home.path(), &["star", "s1", "--top", "--bottom"]);
+    assert_eq!(usage.code, 1);
+    assert!(usage.stderr.starts_with("usage: shiibar-cc conversations star"), "{}", usage.stderr);
+}

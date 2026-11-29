@@ -91,7 +91,7 @@ CLI の `setup`(hooks プラグインの導入と更新)だけは、daemon に�
 - 状態ディレクトリ: `~/.local/state/shiibar-cc/`(起動時に 0700 で作成)。
   環境変数 `SHIIBAR_CC_STATE_DIR` で上書き可(テスト・並列実行用)。
   中身: `shiibar-ccd.sock` / `state.json` / `shiibar-ccd.log` / `conversations-index.db`(会話索引。
-  SQLite の -wal / -shm と flock 用の `.lock` が付随する。§4.6)
+  SQLite の -wal / -shm と flock 用の `.lock` が付随する。§4.6)/ `conversation-marks.json`(スターと Archive。§4.2「スターと Archive」)
 - プロトコル: 行区切り JSON(NDJSON)。リクエスト/レスポンス + subscribe ストリーム
 
 ## 3. 状態モデル
@@ -488,9 +488,10 @@ Rust 製 daemon。tokio + Unix socket。
 
 // イベント購読(接続を保持し、1 行ずつ push)
 {"cmd":"subscribe"}
-// → 最初に {"event":"snapshot","agents":[…],"reconcile":{…}} を 1 行 push(初期スナップショット)。
+// → 最初に {"event":"snapshot","agents":[…],"reconcile":{…},"marks":{"starred":[…],"archived":[…]}} を 1 行 push(初期スナップショット)。
 //    reconcile は reconcile の状態(§4.2「reconcile の状態」。reconcile の応答の "reconcile" と同じ形)で、
-//    まだ完了した回が無い場合は null。daemon の起動の直後は、起動時の reconcile の適用まで、この行を保留する(下記「reconcile の実行」)。以降:
+//    まだ完了した回が無い場合は null。marks はスターの一覧と Archive の一覧(下記「スターと Archive」。marks の応答と同じ 2 つの一覧)。
+//    daemon の起動の直後は、起動時の reconcile の適用まで、この行を保留する(下記「reconcile の実行」)。以降:
 //    {"event":"status_changed","agent":{…}}   … status / unreviewed / session_id / cwd / task / message /
 //                                                last_assistant_message / last_report_at のいずれかが変わったとき
 //                                                (created_at は不変。last_report_at は hook report ごとに変わるため
@@ -504,6 +505,8 @@ Rust 製 daemon。tokio + Unix socket。
 //    {"event":"reconcile_status","reconcile":{…}}   … reconcile の回が完了し、reconcile の状態の complete / permission_denied / error の
 //                                                    いずれかが、前に完了した回と変わったとき(最初に完了した回では常に配信する。
 //                                                    finished_at だけの変化では配信しない)。その回の status_changed / agent_removed の後に配信する
+//    {"event":"marks_changed","starred":[…],"archived":[…]}   … スターの一覧または Archive の一覧が変化したとき(両方の一覧の全体を送る。
+//                                                            一覧が変化しない要求と処理では配信しない。下記「スターと Archive」)
 
 // reconcile(§3.5)。daemon が gather と適用を実行し、適用の後に、その回の reconcile の状態を返す(下記「reconcile の実行」)。
 // 応答を返す回は、この要求を受け取った後に開始した回である(実行中の回があれば、その次の回)
@@ -584,7 +587,45 @@ Rust 製 daemon。tokio + Unix socket。
 //   {"event":"progress","done":340,"total":4200}
 //   …
 //   {"event":"done","indexed":4200,"removed":0}       // または {"event":"error","message":"…"}
+
+// スターと Archive(§4.6。規則は下記「スターと Archive」)。star / unstar / archive / unarchive の応答は {"ok":true}、
+// または、拒否した場合の {"ok":false,"error":"<理由>"}(理由は not_found / archived / live。下記)と、処理のエラーの {"ok":false,"error":"…"}
+{"cmd":"marks"}
+// → {"ok":true,"starred":["…"],"archived":["…"]}   // starred はスターの一覧(Starred の並びの順)、archived は Archive の一覧(Archive した時刻の新しい順)
+{"cmd":"star","session_id":"…","position":"top"}   // position は "top" / "bottom" / {"before":"<session_id>"}。省略時は "bottom"
+// → {"ok":true}
+{"cmd":"unstar","session_id":"…"}       // → {"ok":true}(スターが無くても ok)
+{"cmd":"archive","session_id":"…"}      // → {"ok":true}
+{"cmd":"unarchive","session_id":"…"}    // → {"ok":true}(Archive していなくても ok)
+// 拒否の例:
+// → {"ok":false,"error":"not_found"}
 ```
+
+#### スターと Archive
+
+- **保存**: daemon は、スターの一覧(session_id の順序付きの一覧。一覧の順が Starred の並び — §4.6「スター」)と、Archive の一覧(session_id の順序付きの一覧。
+  Archive した時刻の新しい順 — §4.6「Archive」)を、state dir の `conversation-marks.json` に保存する。一覧が変化するたびに、atomic に上書きする(tmp + rename。`state.json` と同じ)。
+  会話の索引 DB には保存しない(索引 DB は自動で再構築するキャッシュで、再構築で消えるため — §4.6)。
+  起動時に読み込む。ファイルが無い場合は、どちらの一覧も空として扱う。読めない場合と、想定の形でない場合は、どちらの一覧も空として扱い、ログに記録する(ファイルは、次の変化で上書きする)。
+  一覧に同じ session_id が複数ある場合は、最初の 1 つだけを使用する
+- **`star`**: スターを付ける。`position` の位置に置く(`top` は先頭、`bottom` は末尾、`before` は、その session_id の直前)。
+  スターが付いている会話では、位置だけを変更する(Starred の中の並び替え。会話を一覧から外してから、`position` の位置に置く)。
+  順序が変化しない場合は、保存も配信もしない
+- **`unstar`**: スターを外す。スターが無ければ、何もしない
+- **`archive`**: Archive の一覧の先頭に加え、スターを外す。Archive 済みなら、何もしない
+- **`unarchive`**: Archive の一覧から外す(スターは戻らない)。Archive していなければ、何もしない
+- **拒否する場合**(`error` の値):
+  - `not_found`: 会話の索引に無い session_id への `star` と `archive`。`star` の `before` の session_id が、索引に無い場合と、スターの一覧に無い場合も `not_found` である。
+    判定の前に、`conversations_search` と同じ追いつき(§4.6)を実行する
+  - `archived`: Archive の一覧にある会話への `star`
+  - `live`: live の会話への `archive`(実行中のセッションを一覧から外さないため — §4.6「Archive できない行」)
+- **live の判定**: 次のどちらかに該当する会話は、live である — session_id が同じエントリがある / 追いつきの後の索引が、その会話を live と記録している
+  (`conversations_search` の結果の `live: true`)
+- **Archive の自動の解除**(§4.6): live の会話を Archive の一覧から外す。判定するのは、エントリの登録と、エントリの session_id の変化の時点(hook の報告と reconcile)と、
+  索引の追いつきが成功した後(下記「索引に無い会話の破棄」と同じ時点。索引の全体で判定し、クエリに該当しない会話を含む)である
+- **索引に無い会話の破棄**(§4.6「スターは会話の削除を防がない」): 索引の追いつきが成功した後に(`conversations_search`、`conversations_index`、
+  索引の温め、`star` と `archive` の前の追いつき)、索引に無い session_id を、スターの一覧と Archive の一覧から外す(残りの順序は変えない)
+- **ログ**: 一覧の変化と、拒否した要求を info で記録する
 
 #### プロトコル契約
 
@@ -595,7 +636,7 @@ Rust 製 daemon。tokio + Unix socket。
   (テストは subscribe の出力列を assert すればよい。sleep 同期は不要)。
   例外は、daemon の起動の直後の `subscribe` の snapshot と `list` の保留と、時間のかかる処理である。
   **時間のかかる処理(reconcile の gather、ターミナルの操作、索引の構築、検索、会話の取得、doctor の検査)は、別のスレッドで実行し、
-  状態の変更(gather の結果の適用、focus の成功の後の seen)だけを、直列の流れで適用する**(下記「reconcile の実行」「時間のかかる要求の実行」)
+  状態の変更(gather の結果の適用、focus の成功の後の seen、追いつきの後のスターと Archive の変更)だけを、直列の流れで適用する**(下記「reconcile の実行」「時間のかかる要求の実行」)
 - **前方互換**: クライアントは未知の `event` / `status` / フィールドを無視すること(バージョン番号は設けない)
 - **target の種類**: daemon は、`hook` の要求の値からの判定(§4.1)と reconcile の gather(§3.5)で target を生成する。生成した後のエントリの統合では、target を解釈せず、文字列の一致と `pid` だけで判定する(§2・§3.6「pid による統合」)。
   クライアントは、target の prefix で、そのセッションのタブへジャンプできるかどうかを判定する —
@@ -633,9 +674,11 @@ Rust 製 daemon。tokio + Unix socket。
 
 #### 時間のかかる要求の実行
 
-- **対象**: `focus`、`focused`、`open_resume_window`、`doctor`、`conversations_search`、`conversations_show`、`conversations_index`、索引の温め(§4.6)
+- **対象**: `focus`、`focused`、`open_resume_window`、`doctor`、`conversations_search`、`conversations_show`、`conversations_index`、索引の温め(§4.6)、
+  `star` と `archive` の前の追いつき
 - **要求ごとに別のスレッドで実行する**: 実行の間、`hook`、`seen`、`subscribe` などの状態の要求を待たせない。
-  状態を変更するのは、focus の成功の後の seen だけで、これは直列の流れで適用してから、focus の応答を返す(応答を受け取った時点で、未確認は下りている)
+  状態を変更するのは、focus の成功の後の seen と、追いつきの後のスターと Archive の変更(上記「スターと Archive」)で、
+  どちらも直列の流れで適用してから応答を返す(focus の応答を受け取った時点で、未確認は下りている)
 - **失敗を、その要求のエラーにする**: 実行中の panic(transcript の解釈の失敗などを含む)は、そのスレッドで捕まえて、
   要求のエラー(`{"ok":false,"error":"…"}`。`conversations_index` のストリームでは `error` の行)として返す。daemon のプロセスと状態の処理は止めない(§8.69)。
   実行中の処理は状態の排他を持たないので、panic が状態を壊すことはない
@@ -828,6 +871,12 @@ shiibar-cc resume --cwd <dir> [--terminal iterm2|apple-terminal|ghostty] [--fork
 shiibar-cc conversations index [--json]           # 会話索引の更新(差分。初回は全構築。--json = 進捗の行 JSON。conversations_index の要求 — §4.2・§4.6)
 shiibar-cc conversations search [<query>] [--json] # 会話の検索(追いつき込み。クエリ無しは全件 = browse。conversations_search の要求)
 shiibar-cc conversations show <session-id> [--json] # 会話全文の取得(conversations_show の要求)
+shiibar-cc conversations star <session-id> [--top|--bottom|--before <session-id>]  # スターを付ける。付いている会話は並び替え(既定は --bottom。star の要求)
+shiibar-cc conversations unstar <session-id>     # スターを外す(unstar の要求)
+shiibar-cc conversations archive <session-id>    # Archive する(archive の要求)
+shiibar-cc conversations unarchive <session-id>  # Archive から外す(unarchive の要求)
+shiibar-cc conversations starred [--json]        # スターの一覧を並びの順に出力する(conversations_search と marks の要求)
+shiibar-cc conversations archived [--json]       # Archive の一覧を新しい順に出力する(conversations_search と marks の要求)
 shiibar-cc doctor [--json]    # 診断(下記。doctor の要求)
 shiibar-cc setup [--marketplace <source>]  # hooks プラグインの導入と更新(daemon に接続しない。下記)
 ```
@@ -845,10 +894,11 @@ shiibar-cc setup [--marketplace <source>]  # hooks プラグインの導入と�
   出力に書き込めなくなったときは、stderr に何も出力しない。テキストでは、イベントとしてデコードできない行を受け取ったときも exit 1 である(stderr に理由)。シグナルは特別に扱わない
   - **`--json`**: daemon から受け取った行を、受け取ったとおりに 1 行ずつ出力する(デコードして符号化し直さない。このビルドが知らないイベントと項目も、そのまま出力する)
   - **テキスト**: 行はイベント名で始め、値は空白で区切る。値の中の改行と連続する空白は、1 つの空白にする(1 イベントを 1 行に収める)。各イベントの行:
-    - `snapshot agents=<エージェントの数> <reconcile>`
+    - `snapshot agents=<エージェントの数> starred=<スターの一覧の件数> archived=<Archive の一覧の件数> <reconcile>`
     - `status_changed <target> <status> unreviewed=<true|false> <ラベル>`(ラベルは `list` のテキストと同じ cwd のラベル — §4.5。空白を含み得るので行の最後に置く。ラベルが空の場合(cwd が `/` の場合など)は、ラベルとその前の空白を出力しない)
     - `agent_removed <target> <reason>`(`reason` が `rekey` の場合は、後ろに ` to=<新しい target>`)
     - `reconcile_status <reconcile>`
+    - `marks_changed starred=<スターの一覧の件数> archived=<Archive の一覧の件数>`
     - `<reconcile>` は、reconcile の状態(§4.2)が `null` なら `reconcile=none`。それ以外は `complete=<true|false>` に、
       `permission_denied` が空でなければ ` permission_denied=<prefix をカンマ区切り>` を、`error` が null でなければ ` error=<理由>` を、この順に続ける
       (`error` は空白を含み得るので最後に置く)
@@ -886,10 +936,22 @@ shiibar-cc setup [--marketplace <source>]  # hooks プラグインの導入と�
   exit code は 0 成功(`opened`)/ 1 内部エラー(`{"ok":false}`。stderr は `shiibar-cc resume: ` に続けて `error`)/ 3 TCC(`permission_denied`)
   (共通系統のうち 2 は使わない)。
   起動中の Ghostty が 1.4.0 未満のときの `--terminal ghostty` は、exit 1 である(stderr には、ほかのエラーと同じ `shiibar-cc resume: ` の接頭辞に続けて、§4.3 の ghostty モジュールの文言を出す)
-- **conversations は、daemon の `conversations_index` / `conversations_search` / `conversations_show` の要求を送る**(索引の処理は daemon が実行する — §4.6)。
+- **conversations は、daemon の `conversations_index` / `conversations_search` / `conversations_show` と、スターと Archive の要求(`star` / `unstar` / `archive` / `unarchive` / `marks` — §4.2「スターと Archive」)を送る**(索引とスターと Archive の処理は daemon が実行する — §4.6)。
   `--json` の出力は、要求の応答と同じ内容である(下記)。exit code: `index` / `search` は 0 成功(検索 0 件も成功)/ 1 内部エラー
   (索引構築不能・有効な検索語が無いクエリを含む — 黙って 0 件を返さない。有効な検索語が無いクエリの stderr は `query too short (minimum 2 characters)`)。`show` は 0 / 1 / 2
   (session-id が索引に無い。人の発話が 1 つも無い transcript と、対話でない方法で起動した会話の transcript の session-id を含む — §4.6「索引の内容」)。出力は既定が人間向けテキスト、`--json` で機械可読(doctor と同じ 2 面性)
+- **スターと Archive のサブコマンド**(`star` / `unstar` / `archive` / `unarchive`): 要求(§4.2「スターと Archive」)を送り、成功した場合は何も出力せずに exit 0 である。
+  `star` の位置の引数(`--top` / `--bottom` / `--before <session-id>`)は 1 つまでで、省略時は `--bottom` である。引数の誤り(位置の引数が 2 つ以上、session-id が無いか 2 つ以上、
+  値の無い `--before`、未知の引数)は、stderr に usage を出力して exit 1 である。
+  拒否の exit code は、上記「exit code(全サブコマンド共通)」に従い(`not_found` は 2、それ以外は 1)、stderr は `shiibar-cc conversations <サブコマンド>: ` に続けて、次の文言を出力する:
+  - `not_found`(exit 2): `no conversation with session id '<session-id>' in the index`。`star` に `--before` を付けた場合は
+    `no conversation with session id '<session-id>' in the index, or '<--before の session-id>' is not starred`
+  - `archived`(exit 1): `the conversation is archived; unarchive it first`
+  - `live`(exit 1): `the conversation is running and can't be archived`
+  - それ以外の `{"ok":false}` は exit 1 で、`error` をそのまま出力する
+- **`starred` / `archived`**: クエリが空の `conversations_search` の後に `marks` を送り、一覧の順に、会話を出力する(`starred` はスターの一覧の並びの順、
+  `archived` は Archive の一覧の新しい順)。テキストは、1 会話 1 行で、`search` のテキストと同じ形である。`--json` は、`search` の JSON と同じ
+  `{"conversations":[…]}`(各項目は `search` の項目と同じ)である。索引に無い session_id(破棄の前の値)は出力しない。exit code は 0 / 1
 - **conversations の出力 JSON(スクリプトが依存してよい公開契約)**。命名は NDJSON プロトコルと同じ
   snake_case、時刻は epoch 秒、消費者は未知フィールドを無視する(§4.2 と同じ前方互換):
   - `search`: `{"conversations":[{"session_id","cwd","title","updated_at","live","last_prompt"}]}` —
@@ -1458,9 +1520,12 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
     Recent の中の位置は新しい順で決まるので(§4.6「Recent の区画」)、Recent への移動では、位置を示す線を表示しない。
     Recent に行が無い間(Recent の見出しを表示していない間)は、Starred の行のスターを、ドラッグでは解除できない
   - **ドロップ**: 移動先がある状態でボタンを離すと、移動を実行する。アニメーションは無い。
-    Starred への移動は、スターの順序付きの一覧(§4.6「スター」)の中で、移動する行を、移動先の行の直前に
-    配置する(末尾への移動は、一覧の末尾に配置する)。移動する行以外の会話(Starred に表示していない、Running にある会話を含む)の、
-    相互の順序は変更しない。表示している Starred の行の順序が変化しないドロップ(同じ位置へのドロップ)は、スターの一覧を変更しない(保存もしない)。
+    Starred への移動は、daemon に `star` の要求(§4.2「スターと Archive」)を送り、スターの順序付きの一覧(§4.6「スター」)の中で、移動する行を、移動先の行の直前に
+    配置する(`position` は、移動先の行の session_id の `before`。末尾への移動は `bottom` で、一覧の末尾に配置する)。
+    Starred から Recent への移動は、`unstar` の要求を送る。
+    移動する行以外の会話(Starred に表示していない、Running にある会話を含む)の、
+    相互の順序は変更しない。表示している Starred の行の順序が変化しないドロップ(同じ位置へのドロップ)は、要求を送らない。
+    表示は、要求を送った時点で、移動の後の並びにする(§4.6「スター」)。
     移動した行の選択は保持する(移動先が閉じている区画のときは、上記「行の選択」のとおり、選択なしにする)
   - **取り消し**: 次の場合は、スターとその順序を変更せずにドラッグを終了する(ドラッグの開始で実行した選択とフォーカスの移動は、元に戻さない)— 移動先が無い状態でボタンを離したとき / Esc を押したとき /
     ボタンを離したイベントを受信しないまま、ボタンが離れた状態が、§9 の時間続いたとき(ボタンを離したイベントは、ボタンの状態の変化より後に届く場合があるので、
@@ -2026,8 +2091,8 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   History の見出しが Recent の見出しを兼ねている間は、History の見出しが `History first 100` になる — §4.5「一覧は 3 つの区画」)。
   上限以下の間の見出しは、名前と行数である(§4.5)。
   ↑ / ↓ の移動、詳細ページの位置は、表示している行だけを対象にする。
-  上限は表示だけに適用する(search の結果そのものは制限しない — スターの整理と、Running の行の
-  タイトルの取得は、結果の全体を使用する。Archive した会話の整理も同じである)。上限は、Archive した会話を除いた後の並びに適用する。
+  上限は表示だけに適用する(search の結果そのものは制限しない — Starred の行と、Running の行の
+  タイトルの取得は、結果の全体を使用する)。上限は、Archive した会話を除いた後の並びに適用する。
   行は 3 行 — **1 行目 = フォルダラベル**(ラベルは §4.5 と同じ末尾 2 要素規則。経過時間は、記号と時間の列に表示する — §4.5)/
   **2 行目 = タイトル**(太字。null はフォルダラベルで代替する)/
   **3 行目 = その会話で最後に自分が送った発話**(search の `last_prompt`。
@@ -2056,25 +2121,20 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   Recent の行にホバーすると輪郭だけの星を表示し、クリックするとスターが付く(ツールチップは `Star`)。
   Starred の行は、黄色の塗りの星を、ホバーしていなくても表示する。クリックすると、スターを解除する(ツールチップは `Unstar`)。
   スターのクリックでは行を選択せず、ダブルクリックの動作を実行せず、行のドラッグ(§4.5)も開始しない。
-  スターの変更は直後に表示へ反映する。**スターを付けた会話は、Starred の末尾に追加する**。
+  スターのクリックは、daemon に `star`(`position` は `bottom`)または `unstar` の要求を送る(§4.2「スターと Archive」)。
+  スターの変更は、要求を送った時点で表示へ反映する。**スターを付けた会話は、Starred の末尾に追加する**。
   スターを解除した会話は、Recent の新しい順の位置に表示する(上限を超える位置の会話は、表示しない)。
   スターは、行のドラッグでも変更できる(§4.5「行のドラッグ」)。
-  **スターはアプリの表示設定**であり、**session_id の順序付きの一覧**を UserDefaults に保存する
-  (一覧の順が Starred の並びである)。daemon・索引・
-  Claude Code 側には書き込まない(索引 DB は自動で再構築されるキャッシュなので保存先にしない)。
+  **スターは daemon が保存する**: **session_id の順序付きの一覧**(一覧の順が Starred の並びである)を、daemon が state dir に保存する(§4.2「スターと Archive」)。
+  索引 DB は自動で再構築されるキャッシュなので保存先にしない。Claude Code 側には書き込まない。
+  アプリは、`subscribe` の `snapshot` と `marks_changed` で受け取った一覧を表示する。要求が拒否された場合(`{"ok":false}`)は、`marks` の要求で daemon の一覧を取得し、
+  表示を置き換える(拒否された変更は、表示に残らない)。CLI の `shiibar-cc conversations star` などでも変更でき(§4.4)、変更は開いている画面にすぐに反映する。
   **スター付きの会話が Running にある間は、Running にだけ表示する**(星は表示しない。Running の行の記号は、状態記号だけである)。
   スターと、順序付きの一覧の中の位置は保持し、会話が終了すると、Starred の、一覧の順の位置に表示する。
   Branch で作成した会話はスターを引き継がない(別の session_id になる)。
   **スターは会話の削除を防がない**: Claude Code が保存期間を過ぎた transcript を削除すると(§7-6)、
-  その会話は一覧から消える。クエリが空の一覧を取得した時点で、一覧に無い session_id のスターを破棄する
-  (残りのスターの順序は変更しない)。
-  **順序の無い保存値**: UserDefaults に、順序付きの一覧が無く(値が想定の形でない場合を含む)、順序付きの一覧を
-  保存しないバージョンのアプリが保存した、順序の無いスターの集合がある場合は、その集合をスターとして使用し、新しい順に表示する。
-  クエリが空の一覧を取得した時点で、新しい順に並べた結果を、順序付きの一覧として保存する。
-  その前にスターを変更したとき(星のクリック、行のドラッグ)は、その時点で、取得済みの search の結果にある会話を
-  新しい順に、結果に無い会話をその後に session_id の順に並べて、順序付きの一覧にしてから、変更を適用して保存する。
-  順序付きの一覧を保存した後は、順序の無い集合の値を使用しない(値は削除しない)。
-  順序付きの一覧に同じ session_id が複数ある場合は、最初の 1 つだけを使用する
+  その会話は一覧から消える。daemon は、索引の追いつきの後に、索引に無い session_id のスターを破棄する
+  (残りのスターの順序は変更しない。§4.2「スターと Archive」)。アプリは破棄を判定しない。
 - **Archive**(§8.63): 会話を、通常の一覧(Starred と Recent)から外して、Archive の一覧(下記)に移す操作である。
   会話と transcript は削除しない。
   **三点リーダーのボタン**: 通常の一覧の History の行の、記号と時間の列の上の右端に、常に表示する(横に並ぶ 3 つの点。二次色。大きさは §9。
@@ -2084,41 +2144,42 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   三点リーダーのクリックでは、スターと同じく、行を選択せず、ダブルクリックの動作を実行せず、行のドラッグ(§4.5)も開始しない
   (key でないウィンドウの三点リーダーをクリックしたときは、ウィンドウを key にして、同じクリックでメニューを表示する)。
   メニューの項目を選択しないで閉じたときは、何も変更しない。Archive のキー操作と、行の右クリックのメニューは無い。
-  - **`Archive` を選択すると**、その会話を、すぐに通常の一覧から外す(search を再実行しない)。スター付きの会話は、スターを解除する
-    (スターの順序付きの一覧から外す。Unarchive しても、スターは戻らない)。選択中の行を Archive したときは、
+  - **`Archive` を選択すると**、daemon に `archive` の要求を送り(§4.2「スターと Archive」)、その会話を、すぐに通常の一覧から外す(search を再実行しない)。スター付きの会話は、スターを解除する
+    (スターの順序付きの一覧から外す。Unarchive しても、スターは戻らない)。要求が拒否された場合は、スターと同じく、daemon の一覧で表示を置き換える。選択中の行を Archive したときは、
     選択なしにする(§4.5「行の選択」の、一覧から無くなった行の扱い)。確認の表示と、取り消しの表示は無い
     (2 回の操作で実行するので、1 回のクリックでは Archive されない。戻す操作は、Archive の一覧の `Unarchive` である)
   - **Archive できない行**: Running の行(三点リーダーが無い)と、**live の会話が Starred または Recent に残っている行**
     (`· running` の印がある行 — 上記「Recent の区画」。メニューの `Archive` を disabled にする)。実行中のセッションを
-    一覧から外さないためである
-  - **Archive の自動の解除**: **live の会話は、Archive の一覧に含めない**。Archive した会話が live である場合は、その会話の Archive を解除する。
-    live の判定は 2 つで、どちらかに該当すれば live である: session_id が同じ Running の行がある / search の結果が、その会話を live(`live: true`)と報告している
-    (daemon にエントリが無い実行中の会話は、Running の行にならないので、search の結果で判定する — 上記「Recent の区画」)。
+    一覧から外さないためである(daemon も、live の会話への `archive` を拒否する — §4.2)
+  - **Archive の自動の解除**: **live の会話は、Archive の一覧に含めない**。Archive した会話が live である場合は、daemon が、その会話の Archive を解除する
+    (判定するのは、エントリの登録と session_id の変化の時点と、索引の追いつきが成功した後である — §4.2「スターと Archive」。アプリは自動の解除を実行しない)。
+    live の判定は 2 つで、どちらかに該当すれば live である: session_id が同じエントリ(Running の行)がある / 索引が、その会話を live(search の結果の `live: true`)と記録している
+    (daemon にエントリが無い実行中の会話は、Running の行にならないので、索引で判定する — 上記「Recent の区画」)。
+    アプリも、`Archive` を disabled にする判定(上記「Archive できない行」)と、`Archive` を選択した時点の判定を、同じ 2 つで行う。
     Running の行は、検索の条件で一覧に表示していない間も、この判定の対象にする(live であることは、セッションの状態で、表示の状態ではない)。
-    メニューを開いた後に live になった会話で `Archive` を選択した場合は、何も変更しない(Archive せず、スターも外さない)。
-    判定は、エージェントの一覧、search の結果、Archive の一覧のどれかが変化するたびに実行する(アプリの起動後の最初の一覧、
-    Running の行が後から session_id を持った場合、Running の行が現れる前に開いたメニューで `Archive` を選択した場合を含む)。
+    メニューを開いた後に live になった会話で `Archive` を選択した場合は、何も変更しない(Archive せず、スターも外さない。アプリは要求を送らない)。
     アプリからの Resume の後と、ターミナルで `claude --resume` を実行した場合の、どちらも該当する。再開した会話は、使用中の会話であり、
     終了した後は Recent に表示する
-  - **保存**: Archive は、スターと同じく、アプリの表示設定である。**Archive した会話の session_id の、順序付きの一覧**を
-    UserDefaults に保存する(一覧の順は、Archive した時刻の新しい順である。新しく Archive した会話を、先頭に追加する)。
-    ポップオーバーとウィンドウで共通で、アプリを再起動しても保持する。daemon・索引・Claude Code 側には書き込まない。
-    保存済みの値が想定の形でない場合は、Archive した会話が無いものとして扱う。同じ session_id が複数ある場合は、最初の 1 つだけを使用する。
+  - **保存**: Archive は、スターと同じく、daemon が保存する。**Archive した会話の session_id の、順序付きの一覧**を
+    daemon が state dir に保存する(一覧の順は、Archive した時刻の新しい順である。新しく Archive した会話を、先頭に追加する。§4.2「スターと Archive」)。
+    ポップオーバーとウィンドウで共通で、アプリを再起動しても保持する。索引・Claude Code 側には書き込まない。
+    アプリは、スターと同じく、`snapshot` と `marks_changed` で受け取った一覧を表示し、`Archive` / `Unarchive` の変更は、要求を送った時点で表示へ反映する。
+    CLI の `shiibar-cc conversations archive` / `unarchive` でも変更できる(§4.4)。
     Branch で作成した会話は、Archive を引き継がない(別の session_id になる)。
-    **Archive は会話の削除を防がない**: クエリが空の一覧を取得した時点で、一覧に無い session_id を、Archive の一覧から破棄する(スターと同じ規則)
+    **Archive は会話の削除を防がない**: daemon が、索引の追いつきの後に、索引に無い session_id を、Archive の一覧から破棄する(スターと同じ規則)
 - **Archive の一覧**(§8.63): Archive した会話だけを表示する、一覧のもう 1 つの表示である。⌄ メニューの **Archived** で表示する
-  (§4.5「⌄ メニュー」。Archive した会話が 1 つも無い間は、項目が disabled である。この判定には、保存している Archive の一覧を使用し、
+  (§4.5「⌄ メニュー」。Archive した会話が 1 つも無い間は、項目が disabled である。この判定には、daemon から受け取った Archive の一覧を使用し、
   search の結果を待たない)。
   - **表示する内容**: Running、Starred、Recent の区画と、その見出しを表示しない。一覧の先頭に、**帯の見出し `‹ Archived`** を表示し
     (帯の形は §4.5「一覧は 3 つの区画」の帯と同じ。左から、左向きの山形 `‹`、名前 `Archived`、行数。右端の山形は無い)、
-    その下に、Archive した会話の行を、**Archive した時刻の新しい順**に表示する(保存している一覧の順)。
+    その下に、Archive した会話の行を、**Archive した時刻の新しい順**に表示する(daemon から受け取った一覧の順)。
     表示するのは、`conversations_search` の結果にある会話だけである。表示する行は、この並びの先頭から §9 の上限(Recent と同じ値)までで、
     上限を超えた会話があるときは、最後のカードの下の `N more` の行と、見出しの `first 100` の形式を、Recent と同じ規則で表示する(上記「Recent の区画」)。
     最初の search の結果を受け取る前(アプリの起動の直後、索引の全構築中)は、帯の見出しに行数を表示せず、帯の下には何も表示しない。
     結果を受け取った時点で、行数と行を表示する
   - **行**: 3 行の文字、経過時間、cwd の無い会話の扱いは、Recent の行と同じである(live の会話は Archive を自動で解除するので、
     `· running` の印がある行は無い — 上記「Archive」)。記号と時間の列の上は、
-    三点リーダーだけである(スターを表示しない)。三点リーダーのメニューの項目は **`Unarchive`** で、選択すると、その会話を Archive の一覧から外す
+    三点リーダーだけである(スターを表示しない)。三点リーダーのメニューの項目は **`Unarchive`** で、選択すると、daemon に `unarchive` の要求を送り、その会話を Archive の一覧から外す
     (会話は、通常の一覧の Recent の、新しい順の位置に表示する)。
     行の選択、クリック、ダブルクリック、↑ / ↓、詳細ページ(View、→、⌥↑ / ⌥↓)、会話ペイン、下部パネルのボタン(Resume / Branch)は、
     通常の一覧の History の行と同じである。行はドラッグできない(ドラッグできない理由の表示も無い)。
@@ -2127,7 +2188,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   - **通常の一覧に戻る操作**: 帯の見出し `‹ Archived` のクリック(帯の全体がクリックの範囲である。キーのフォーカスを変更しない。
     帯のクリックから始まる連続したクリックは、区画の見出しと同じく、2 回目以降は何もしない — §4.5「区画の開閉」。戻った後にポインタの下に来た見出しまたは行を、操作しないためである)、Esc(§4.5「キー操作」。
     1 回目の Esc は戻る操作だけを実行し、ポップオーバーを閉じない)、⌄ メニューの **Archived**(チェックマークが付いている項目)の選択。
-    **最後の 1 つを Unarchive したとき**(Archive の自動の解除と、一覧に無い session_id の破棄で、Archive した会話が無くなったときを含む)も、通常の一覧に戻る
+    **最後の 1 つを Unarchive したとき**(Archive の自動の解除と、索引に無い session_id の破棄(§4.2「スターと Archive」)で、Archive した会話が無くなったときを含む)も、通常の一覧に戻る
   - **表示は記憶しない**: ポップオーバーまたはウィンドウを閉じると、通常の一覧に戻る(`Open in window` と `Open in popover` で表示の形を切り替えたときと、
     ポップオーバーの中の Resume / Branch / Jump の成功でポップオーバーを閉じたときを含む)。アプリの起動後は、通常の一覧である。
     Archive の一覧を表示したままにすると、次に開いたときに Running の行が表示されず、waiting のセッションに気付けないためである。
@@ -4818,6 +4879,19 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
   アイコンのボタンのホバーの背景を `systemGray` の 0.16 にし、押している間に濃くする規則をやめる(姉妹のアプリと同じにするため)
 - **再検討の条件**: 行数が多く、カードの間隔のために一覧に表示できる行が少なすぎるとき
 
+### 8.72 スターと Archive を daemon に移し、CLI から操作できるようにする(M68)
+
+- **決定**: スターの一覧と Archive の一覧を、daemon が state dir の `conversation-marks.json` に保存し、アプリと CLI が同じ要求(`star`、`unstar`、`archive`、`unarchive`)で変更する。
+  変更は `subscribe` で配信する。Archive の自動の解除(エントリの登録と session_id の変化の時点と、索引の追いつきの後に判定する)と、索引に無い会話の破棄(索引の追いつきの後に判定する)も、daemon が行う。CLI に `conversations star` などのサブコマンドを加える。仕様は §4.2・§4.4・§4.6
+- **理由**: AI エージェントは CLI で daemon を操作するので、アプリだけが持つデータは、AI から操作できない。スターと Archive は、選択や画面の開閉のような画面の状態ではなく、
+  会話ごとに保存する利用者のデータなので、daemon が画面の状態を持たない規則(§8.69「変えないもの」、設計原則 4)とは衝突しない。
+  アプリ用の CLI を別に作る案は、AI がどちらの CLI で何ができるかを区別する必要があり、アプリにも要求を受け付ける口を作ることになるので、採用しない。
+  姉妹のアプリ(shiibar-gh)も、利用者のデータは daemon が持ち、CLI を 1 つにしている
+- **索引 DB に保存しない理由**: 索引 DB は自動で再構築するキャッシュなので、再構築でスターと Archive が消える(§8.63 と同じ理由)
+- **変更する過去の決定**: §8.49・§8.59・§8.60・§8.63 の、スターと Archive をアプリの表示設定として UserDefaults に保存し、daemon に書き込まない決定は、この決定で置き換える。
+  UserDefaults の値は引き継がない
+- **変えないもの**: 画面の操作(会話をウィンドウで開くなど)と、この Mac のアプリの設定(Terminal、グローバルホットキーなど)は、CLI の対象にしない
+
 ## 9. 定数表
 
 | 定数                         | 値                   | 変更手段                 |
@@ -4883,6 +4957,7 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
 | 索引の温め                   | daemon の起動の後 + 前の回の完了から約 10 分ごと(daemon が実行する — §4.6) | 固定 |
 | index 進捗イベントの間引き   | 100 ファイルまたは 250ms ごと | 固定             |
 | 会話索引 DB                  | 状態ディレクトリ内 `conversations-index.db`(dir 0700 / DB 0600) | `SHIIBAR_CC_STATE_DIR` |
+| スターと Archive の保存      | 状態ディレクトリ内 `conversation-marks.json`(§4.2「スターと Archive」) | `SHIIBAR_CC_STATE_DIR` |
 
 ## 10. サプライチェーン対策
 
