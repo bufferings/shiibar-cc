@@ -184,6 +184,17 @@ shiibar-cc conversations search "auth middleware"   # add --json for a stable
                                                     # machine-readable shape
 ```
 
+Stars and Archive live in the daemon too, so scripts and AI agents can
+change them, and an open popover or window shows the change at once:
+
+```sh
+shiibar-cc conversations star <session-id>      # default --bottom; also --top or --before <session-id>
+shiibar-cc conversations unstar <session-id>
+shiibar-cc conversations archive <session-id>
+shiibar-cc conversations unarchive <session-id>
+shiibar-cc conversations starred                # or archived; add --json
+```
+
 Conversations reads Claude Code's transcripts, an undocumented internal
 format; a Claude Code update may break History or the
 conversation view until Shiibar CC catches up.
@@ -347,7 +358,7 @@ flowchart LR
   connected subscriber.
 - The daemon also does the work behind the app's actions: jumping
   (`focus`), opening a window for Resume and Branch, the Conversations index
-  and search, and the Setup Check (`doctor`). The app sends it requests over
+  and search, stars and Archive, and the Setup Check (`doctor`). The app sends it requests over
   the same socket; it never runs the CLI.
 - The `shiibar-cc` CLI is a client of the daemon for you and for scripts or
   AI agents: it sends the same requests and prints the answers. Commands you
