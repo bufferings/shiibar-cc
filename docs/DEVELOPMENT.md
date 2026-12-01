@@ -51,7 +51,7 @@
 cargo build
 cargo test
 
-# daemon 単体をログを見ながら動かす(daemon まわりを触るときの手動運用)
+# daemon 単体をログを見ながら動かす(daemon まわりを触るときの手動運用。インストール済みの .app を先に Quit する — 下記「ドッグフーディング運用」)
 SHIIBAR_CC_LOG=debug cargo run -p shiibar-ccd -- --foreground
 
 # 別ターミナルからイベント観測(1 イベント 1 行のテキスト。スクリプトと AI が読む場合は --json を付けて JSON の行にする)
@@ -213,12 +213,14 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   停止はアプリが管理する。DESIGN.md §4.5 / §8.8。launchd には入れない、§8.8)
 - コード変更の反映は `scripts/dev-reload.sh`(下記「リリース・インストール」参照)
 - daemon 単体をログを見ながら動かしたいとき(daemon とアプリの連携をいじるときなど)は
-  手動運用に切り替える: アプリを Quit してからターミナルの 1 タブで
+  手動運用に切り替える(daemon のコード変更を反映するだけなら、手動運用にせず `scripts/dev-reload.sh` を使う。アプリと daemon を止めてから入れ替え、アプリを起動し直す):
+  アプリを Quit してからターミナルの 1 タブで
   `SHIIBAR_CC_LOG=debug shiibar-ccd --foreground` を動かし、アプリは
   `swift run --package-path app ShiibarCcApp` で起動する。アプリは起動時に既存 daemon に
   アタッチするので、手動 daemon と併用しても壊れない(バンドルにしないで実行したアプリは、daemon のバージョンを比較せずに
   アタッチする。インストール済みの `.app` は、バージョンが異なる daemon を、同梱の daemon に入れ替える — DESIGN.md §4.5「daemon のライフサイクル管理」)。
-  ただしアプリを Quit すると daemon も止まる(§8.8)
+  ただしアプリを Quit すると daemon も止まる(§8.8)。インストール済みの `.app` を実行したまま、その daemon を止めて手動の daemon に切り替えない
+  (実行中のアプリは、daemon が停止すると同梱の daemon を spawn するので、手動の daemon と競合する — DESIGN.md §4.5「daemon のライフサイクル管理」)
 - 状態ファイルは `~/.local/state/shiibar-cc/`。壊れたら丸ごと消してよい
 - Conversations の会話索引(DESIGN.md §4.6)は状態ディレクトリ内の `conversations-index.db`。
   派生データなので、表示がおかしいときは消してよい — 次の `shiibar-cc conversations index`

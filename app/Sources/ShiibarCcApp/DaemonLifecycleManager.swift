@@ -7,7 +7,10 @@
 // whose version differs from the bundle's with the bundled one, sending at
 // most one `shutdown` per launch and never to one this app spawned (§4.5,
 // §8.66). A replacement whose wait timed out is completed by the gate at a
-// later attach that finds the old daemon stopped.
+// later attach that finds the old daemon stopped. After the launch spawn,
+// every failed or lost connection asks `DaemonRespawnGate` (ShiibarCcCore)
+// whether the daemon has stopped, and if so spawns the bundled daemon
+// before the next reconnect (§4.5, §8.77).
 
 import Foundation
 import ShiibarCcCore
@@ -50,6 +53,7 @@ final class DaemonLifecycleManager {
     private var hasEverConnected = false
     private var daemonProcess: Process?
     private var gate: DaemonVersionGate!
+    private var respawnGate: DaemonRespawnGate!
     private var isShuttingDown = false
 
     /// Called (main actor) whenever the daemon connection's coarse state
@@ -89,6 +93,22 @@ final class DaemonLifecycleManager {
             spawnBundledDaemon: { [weak self] in self?.spawnBundledDaemonIfPossible() },
             now: { ProcessInfo.processInfo.systemUptime },
             sleep: { seconds in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+        ))
+        respawnGate = DaemonRespawnGate(environment: .init(
+            bundleVersion: bundleVersion,
+            hasBundledDaemon: { [weak self] in self?.bundledDaemonPath() != nil },
+            isShuttingDown: { [weak self] in self?.isShuttingDown ?? true },
+            isSpawnedDaemonRunning: { [weak self] in self?.daemonProcess?.isRunning == true },
+            isDaemonStopped: {
+                await Self.offMain { DaemonSocketProbe.isStopped(socketPath: socketPath) }
+            },
+            spawnBundledDaemon: { [weak self] in
+                guard let self else { return }
+                self.spawnBundledDaemonIfPossible()
+                // This spawn also completes a pending version replacement
+                // (§4.5), so the gate does not spawn a second time.
+                self.gate.endPendingReplacement()
+            }
         ))
     }
 
@@ -158,8 +178,17 @@ final class DaemonLifecycleManager {
             // at any attach (§4.5).
             if !hasEverConnected, reconnectAttempt == 0, daemonProcess == nil {
                 spawnBundledDaemonIfPossible()
+                scheduleReconnect()
+                return
             }
-            scheduleReconnect()
+            // Any later failure: spawn the bundled daemon when the daemon
+            // has stopped (§4.5). Running at each failure, the checks
+            // follow the reconnect backoff.
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.respawnGate.respawnIfStopped()
+                self.scheduleReconnect()
+            }
         case .connecting:
             break
         }
@@ -184,8 +213,9 @@ final class DaemonLifecycleManager {
         return FileManager.default.isExecutableFile(atPath: path) ? path : nil
     }
 
-    /// Spawns the bundled daemon: on the first failure to attach, and after
-    /// a daemon of a different version stopped (§4.5).
+    /// Spawns the bundled daemon: on the first failure to attach, after a
+    /// daemon of a different version stopped, and when a reconnect finds
+    /// the daemon stopped (§4.5).
     private func spawnBundledDaemonIfPossible() {
         guard let path = bundledDaemonPath() else { return }
         let process = Process()
