@@ -91,9 +91,12 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         spy.searches.last?.completion(ok(resultJSON(ids)))
     }
 
-    /// The Running row selected and its first load (index, show) done.
+    /// The Running row selected and its first load (index, show) done. Its
+    /// conversation has messages, so it is in the search result too (a
+    /// Running entry missing from the result triggers a refetch — DESIGN.md
+    /// §4.6 "stars").
     private func showRunningRow(_ model: MainSurfaceModel, texts: [String] = ["hello", "hi"]) {
-        openWindow(model, agents: [agent(.idle)])
+        openWindow(model, agents: [agent(.idle)], delivering: ["a", "s1"])
         model.rowClicked(.running(target: target))
         spy.paneIndexes.last?.finish(succeeded: true)
         spy.shows.last?.completion(showOK(showJSON("s1", texts: texts)))

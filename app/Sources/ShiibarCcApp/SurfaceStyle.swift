@@ -172,6 +172,10 @@ enum SurfaceColors {
     /// §8.49: yellow is for stars only (page values).
     static let starFill = Color(red: 0xF5 / 255, green: 0xB4 / 255, blue: 0x00 / 255)
     static let starLine = Color(red: 0xD3 / 255, green: 0x97 / 255, blue: 0x00 / 255)
+    /// The outline star of a Running row that cannot be starred yet
+    /// (DESIGN.md §4.6 "stars"): fainter than the starrable outline, so the
+    /// star reads as present but not clickable.
+    static let starUnavailable = Color(nsColor: .quaternaryLabelColor)
 }
 
 /// Dimensions that do not follow the text size (DESIGN.md §4.5 "text size"):
@@ -347,14 +351,15 @@ struct SurfaceScale: Equatable {
     // MARK: Row
 
     /// The symbol-and-time column's smallest width with one symbol box
-    /// (§9: 28pt at 13 — Running rows and the Archive view's rows). The
+    /// (§9: 28pt at 13 — the Archive view's rows). The
     /// elapsed time widens it when it does not fit (§4.5).
     var rowSymbolColumn: CGFloat { scaled(28) }
 
     /// The column's smallest width for `boxCount` symbol boxes (§9): one box
-    /// takes `rowSymbolColumn`; the normal list's History rows (the star and
-    /// the more button) take the two boxes and the fixed 4pt between them —
-    /// 44pt at 13.
+    /// takes `rowSymbolColumn`; Running rows (the star and the status
+    /// symbol) and the normal list's History rows (the star and the more
+    /// button) take the two boxes and the fixed 4pt between them — 44pt at
+    /// 13.
     func rowSymbolColumnWidth(boxCount: Int) -> CGFloat {
         guard boxCount > 1 else { return rowSymbolColumn }
         return max(rowSymbolColumn,

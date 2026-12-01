@@ -136,7 +136,8 @@ final class NotificationLogicTests: XCTestCase {
         XCTAssertTrue(tracker.observe(agents: agents, baseline: true).isEmpty, "not notified")
         let row = UnifiedListBuilder.runningRows(
             agents: agents, results: nil, isFiltered: false, now: 1, home: "/Users/example")
-        XCTAssertEqual(row.map(\.symbol), [.status(.waiting, unreviewed: true)], "the orange state with the dot")
+        XCTAssertEqual(row.map(\.symbol), [.status(.waiting, unreviewed: true, star: .unavailable)],
+                       "the orange state with the dot")
     }
 
     func testBaselineSeededEntryDroppingThenRisingAgainLaterFires() {

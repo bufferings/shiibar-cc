@@ -1615,6 +1615,38 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(spy.marks.count, 2)
     }
 
+    /// §4.6 "stars": a Running row's star sends `star` / `unstar` like a
+    /// History row's; a conversation not in the index sends nothing; a
+    /// refusal puts the daemon's lists back the same way.
+    func testRunningRowStarClicks() {
+        let model = makeModel()
+        openPopover(model, delivering: ["s1", "h1"])
+        model.agentsUpdated([agent("iterm2:T1", session: "s1"), agent("iterm2:T2", session: "new")])
+        model.starClicked(sessionID: "new")
+        XCTAssertTrue(spy.marks.isEmpty, "not in the index: nothing is sent")
+        model.starClicked(sessionID: "s1")
+        XCTAssertEqual(spy.marks.map(\.request), [.mark(.star(sessionID: "s1", position: .bottom))])
+        XCTAssertEqual(model.list.runningRows.map(\.sessionID), ["s1", "new"], "the row stays in Running")
+        XCTAssertEqual(model.list.runningRows.first?.symbol.tooltip, "Unstar")
+        spy.marks[0].completion(.failure(.errorResponse("not_found")))
+        XCTAssertEqual(spy.marks.last?.request, .marks)
+        spy.marks.last?.reply(#"{"ok":true,"starred":[],"archived":[]}"#)
+        XCTAssertEqual(model.list.stars, [])
+        XCTAssertEqual(model.list.runningRows.first?.symbol.tooltip, "Star")
+    }
+
+    /// §4.6 "stars": a status change of a Running entry missing from the
+    /// search result re-runs the search with the current query.
+    func testAStatusChangeOfAnUnindexedEntryRerunsTheSearch() {
+        let model = makeModel()
+        openPopover(model, delivering: ["s1"])
+        model.agentsUpdated([agent("iterm2:T1", session: "s1")])
+        XCTAssertEqual(spy.searches.count, 1, "an entry in the result: no search")
+        model.agentsUpdated([agent("iterm2:T1", session: "s1"), agent("iterm2:T2", session: "new")])
+        XCTAssertEqual(spy.searches.count, 2)
+        XCTAssertEqual(spy.searches[1].request, .conversationsSearch(query: ""))
+    }
+
     func testARefusedChangePutsTheDaemonsListsBack() {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b", "c"])

@@ -1577,19 +1577,20 @@ struct RowView: View {
     private func columnBox(_ box: RowColumnBox) -> some View {
         switch box {
         case .status:
-            if case .status(let kind, let unreviewed) = row.symbol {
+            if case .status(let kind, let unreviewed, _) = row.symbol {
                 RowSymbolView(kind: kind, unreviewed: unreviewed, spinning: spinning && kind == .working,
                               size: scale.rowSymbol)
             }
         case .star:
-            if case .star(let isStarred) = row.symbol {
+            if let look = starLook {
                 // §4.6: a click on the star toggles it and never selects the
                 // row (nor counts toward a double-click). The star is drawn
                 // centered in the symbol box, and the whole box reacts to
-                // the click (§4.6 "stars").
+                // the click (§4.6 "stars"). Core ignores the click on a
+                // Running row's star that cannot be starred.
                 Button { model.starClicked(sessionID: row.sessionID) } label: {
-                    StarView(isStarred: isStarred)
-                        .opacity(isStarred || isHovered ? 1 : 0)
+                    StarView(look: look)
+                        .opacity(look == .filled || isHovered ? 1 : 0)
                         .frame(width: scale.rowSymbol, height: scale.rowSymbol)
                         .contentShape(Rectangle())
                 }
@@ -1601,6 +1602,23 @@ struct RowView: View {
         case .moreButton:
             MoreButtonView(row: row, model: model, isMenuOpen: model.openRowMenuKey == row.id,
                            reportsFrame: reportsStarFrame)
+        }
+    }
+
+    /// How the row's star is drawn (§4.6 "stars"); nil when the row has no
+    /// star.
+    private var starLook: StarView.Look? {
+        switch row.symbol {
+        case .star(let isStarred):
+            return isStarred ? .filled : .outline
+        case .status(_, _, let star):
+            switch star {
+            case .starred: return .filled
+            case .starrable: return .outline
+            case .unavailable: return .faintOutline
+            }
+        case .moreButtonOnly:
+            return nil
         }
     }
 }
@@ -1640,19 +1658,29 @@ struct MoreButtonView: View {
     }
 }
 
-/// The Starred and Recent rows' star, smaller than the status symbol (§4.6 "stars", §9;
-/// outline in the secondary color on hover, yellow fill when starred).
+/// A row's star, smaller than the status symbol (§4.6 "stars", §9): the
+/// yellow fill when starred, the outline in the secondary color on hover,
+/// and the faint outline on a Running row that cannot be starred yet.
 struct StarView: View {
-    let isStarred: Bool
+    enum Look: Equatable {
+        case filled
+        case outline
+        case faintOutline
+    }
+
+    let look: Look
     @Environment(\.surfaceScale) private var scale
 
     var body: some View {
         ZStack {
-            if isStarred {
+            switch look {
+            case .filled:
                 IconShape(icon: .star).fill(SurfaceColors.starFill)
                 IconShape(icon: .star).stroke(SurfaceColors.starLine, style: StrokeStyle(lineWidth: scale.starFilledLine, lineJoin: .round))
-            } else {
+            case .outline:
                 IconShape(icon: .star).stroke(SurfaceColors.secondary, style: StrokeStyle(lineWidth: scale.starOutlineLine, lineJoin: .round))
+            case .faintOutline:
+                IconShape(icon: .star).stroke(SurfaceColors.starUnavailable, style: StrokeStyle(lineWidth: scale.starOutlineLine, lineJoin: .round))
             }
         }
         .frame(width: scale.star, height: scale.star)

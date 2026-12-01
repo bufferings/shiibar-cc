@@ -12,7 +12,7 @@
     --hl:rgba(255,213,0,.45); --hlcur:rgba(255,166,0,.75);
     --card:rgba(127,127,127,.09); --codebg:rgba(127,127,127,.1);
     --cardsbg:#f4f4f4; --band:#e8e8e8; --cardbg:#ffffff; --cardline:#e3e3e6; --panebg:#ffffff;
-    --wait:#ff9500; --unread:#0088ff; --star:#f5b400; --star-line:#d39700;
+    --wait:#ff9500; --unread:#0088ff; --star:#f5b400; --star-line:#d39700; --star-na:rgba(0,0,0,.10);
     --tipbg:#1d1d1f; --tipfg:#ffffff; --floatshadow:0 8px 22px rgba(0,0,0,.22);
     --shadow:0 12px 36px rgba(0,0,0,.20), 0 0 0 .5px rgba(0,0,0,.14); }
   @media (prefers-color-scheme: dark) {
@@ -23,7 +23,7 @@
       --hl:rgba(255,213,0,.28); --hlcur:rgba(255,166,0,.55);
       --card:rgba(255,255,255,.055); --codebg:rgba(255,255,255,.07);
       --cardsbg:#1e1f23; --band:#27282c; --cardbg:#343539; --cardline:#3a3b40; --panebg:#2b2b2f;
-      --tipbg:#ededf0; --tipfg:#1d1d1f; --floatshadow:0 8px 22px rgba(0,0,0,.6);
+      --tipbg:#ededf0; --tipfg:#1d1d1f; --floatshadow:0 8px 22px rgba(0,0,0,.6); --star-na:rgba(255,255,255,.10);
       --shadow:0 12px 36px rgba(0,0,0,.55), 0 0 0 .5px rgba(255,255,255,.16); }
   }
   * { box-sizing:border-box; }
@@ -186,7 +186,7 @@
     border-radius:50%; border:2px solid var(--acc); background:var(--cardsbg); }
   .group.over { border-color:var(--acc); box-shadow:0 0 0 1px var(--acc); }
   /* ドラッグできない理由の表示(.tip): 12px の文字、内側は上下 4px・左右 9px、角丸 6px、影。
-     地は濃い色、文字は明るい色(ダークでは、明るい地に濃い文字)。左上の角を、ポインタの位置の右 12px・下 16px に配置する */
+     背景は濃い色、文字は明るい色(ダークでは、明るい背景に濃い文字)。左上の角を、ポインタの位置の右 12px・下 16px に配置する */
   .tip { position:absolute; z-index:4; background:var(--tipbg); color:var(--tipfg); font-size:12px; padding:4px 9px;
     border-radius:6px; white-space:nowrap; box-shadow:var(--floatshadow); }
   /* 記号の枠(.sym)は 20px。状態記号は枠と同じ 20px、スターと三点リーダーは 16px で、枠の中心に配置する */
@@ -195,7 +195,9 @@
   .sym svg.star { width:16px; height:16px; margin:2px; }
   .star { fill:none; stroke:var(--menu-text2); stroke-width:1.1; stroke-linejoin:round; }
   .star.on { fill:var(--star); stroke:var(--star-line); stroke-width:.7; }
-  /* 三点リーダー(.more): 横に並ぶ 3 つの点(半径 1.3px・間隔 4.5px)。二次色の塗り。メニューを開いている間(.sym.open)は、枠に淡い灰色の地(角丸 5px) */
+  /* スターを付けられない Running の行の星(.na): 輪郭だけの星を淡い色で表示する。アプリは quaternaryLabelColor を使用し、--star-na はその近似値である */
+  .star.na { stroke:var(--star-na); }
+  /* 三点リーダー(.more): 横に並ぶ 3 つの点(半径 1.3px・間隔 4.5px)。二次色の塗り。メニューを開いている間(.sym.open)は、枠に淡い灰色の背景(角丸 5px) */
   .sym svg.more { width:16px; height:16px; margin:2px; fill:var(--menu-text2); stroke:none; }
   .sym.open { background:rgba(127,127,127,.16); border-radius:5px; }
   /* 三点リーダーのメニュー(.pmenu): OS の標準のメニュー。図は、項目が 1 つの形を示す */
@@ -211,8 +213,8 @@
   .lb, .lp { font-size:11px; color:var(--menu-text2); line-height:1.45; }
   .lp { margin-top:4px; }
   /* 記号と時間の列: 上に記号の枠(20px。上端は 1 行目 = ラベルの位置)、下に経過時間(3 行目 = 最後の発話の位置)。
-     どちらも列の右端にそろえる。Running の行と Archive の一覧の行は、記号の枠が 1 つで、列の幅は最小 28px。
-     通常の一覧の History の行(.two)は、左からスターの枠、三点リーダーの枠(間隔 4px)で、列の幅は最小 44px。
+     どちらも列の右端にそろえる。Archive の一覧の行は、記号の枠が 1 つで、列の幅は最小 28px。
+     Running の行と、通常の一覧の History の行(.two)は、左からスターの枠、状態記号または三点リーダーの枠(間隔 4px)で、列の幅は最小 44px。
      経過時間は省略しない(収まらない場合は、その行の列が広がる) */
   .rc { min-width:28px; flex:none; display:flex; flex-direction:column; align-items:flex-end; justify-content:space-between; }
   .rc.two { min-width:44px; }
@@ -250,7 +252,7 @@
 
   .docwrap { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
   .doc { flex:1; padding:12px 0 16px; }
-  /* 発言: ラベルの行(.who)+ 内容。自分の発言(.band)は帯の地、Claude の発言(.ans)は地なし。
+  /* 発言: ラベルの行(.who)+ 内容。自分の発言(.band)は帯の背景、Claude の発言(.ans)は背景なし。
      コンテナの右は 18px のままにして、コードブロックと表の背景の幅を保つ。
      文字の要素が 10px〜14px を追加し、文字が幅 20px のミニマップから 8px 以上離れる。 */
   .msg { padding:0 18px 0 16px; margin-top:16px; }
@@ -412,7 +414,7 @@
       下部パネルのボタンを表示しない</li>
     <li><strong>会話ペインは長い文章の閲覧を主目的として構成する</strong>: 主な内容は「自分の短い依頼 →
       Claude の長い発言」の繰り返しである。どの発言にも <code>You</code> / <code>Claude</code> のラベルを付け、
-      自分の発言には<strong>全幅の帯の地</strong>を付ける。Claude の発言は
+      自分の発言には<strong>全幅の帯の背景</strong>を付ける。Claude の発言は
       <strong>Markdown を描画した本文</strong>として扱う</li>
     <li><strong>一覧と会話ペインは背景で区別する</strong>: 一覧は淡い背景に行の枠を配置し、
       会話ペインは通常のウィンドウ背景にする。選択する場所と閲覧する場所を背景で判別できる</li>
@@ -440,10 +442,10 @@
     <li>検索欄のプレースホルダは <code>Search (2+ characters)</code>。先頭に虫眼鏡のアイコン(13px・二次色)</li>
     <li><strong>検索欄の形</strong>: 高さ 28px(見出し行のボタンは 24px で、上下の中心をそろえる。ウィンドウの見出し行は、検索欄の上と下の余白を同じ値にする — 12px ずつ。DESIGN.md §4.5「文字の大きさ」)・角丸 6px・
       行の枠と同じ色の背景 + 1px の枠・左右の余白 8px・アイコンと文字の間隔 6px・文字 12px。
-      地とアイコンはアプリが描画し、その中に枠なしの入力欄を配置する(DESIGN.md §4.6「検索欄」)。
+      背景とアイコンはアプリが描画し、その中に枠なしの入力欄を配置する(DESIGN.md §4.6「検索欄」)。
       フォーカスリング・最近の検索のメニューは表示しない。文字がある間だけ、右端に消去のボタン
       (12px の塗りつぶした円に ×)を表示する(DESIGN.md §4.6「検索欄」)。
-      地のどこをクリックしても、入力欄にフォーカスが移る</li>
+      背景のどこをクリックしても、入力欄にフォーカスが移る</li>
     <li><strong>Open in window</strong>(ポップオーバーの見出し行。ツールチップ <code>Open in window</code>): ウィンドウの枠のアイコン。
       静止時は背景なし。ホバー中と押している間は、灰色の背景を表示する(下記の ⌄ と同じ)</li>
     <li><strong>Open in popover</strong>(ウィンドウの見出し行。ツールチップ <code>Open in popover</code>): 上の辺の近くにメニューバーの線があり、
@@ -519,7 +521,7 @@
       Starred と Recent は、<strong>History</strong> の見出しの下に表示する。本ページの「History の行」は、Starred の行と Recent の行の総称である
       (DESIGN.md §4.5「一覧は 3 つの区画」)</li>
     <li><strong>見出しは 2 種類</strong>: Running と History の見出しは、<strong>一覧の幅いっぱいの帯</strong>である(左右に余白が無く、角を丸めない。
-      淡い灰色の地で、上端と下端に区切り線を引く)。Starred と Recent の見出しは、<strong>地の無い、文字と線の見出し</strong>である
+      淡い灰色の背景で、上端と下端に区切り線を引く)。Starred と Recent の見出しは、<strong>背景の無い、文字と線の見出し</strong>である
       (行数と山形の間の残りの幅に、細い線を引く)。どの見出しも、左から、名前(12px・太字)、行数(二次色 11px)、右端に山形を表示する。
       名前の左端は行の文字の左端に、山形の右端は行の記号と時間の列の右端にそろえる(2 種類で同じ位置である)。
       一覧の最初の帯は、見出し行のすぐ下に、間を空けずに配置する(寸法は下記「区画の開閉と行のドラッグ」)</li>
@@ -534,7 +536,7 @@
       1px の区切り線で区切る。区切り線は、どの行の間も、枠の内側の左端から右端(枠線の内側)までの線で、
       色は <code>separatorColor</code> で、枠線より淡い(下記「実装ノート」)。行ごとの枠は無い(DESIGN.md §4.5「一覧は 3 つの区画」)</li>
     <li><strong>行の構成</strong>はどの区画も共通:
-      <strong>左に 3 行の文字 / 右に記号と時間の列</strong>(Running の行は幅 28px、History の行は幅 44px)。行の内側の余白は、上 8px・下 9px・左 11px・右 8px である。
+      <strong>左に 3 行の文字 / 右に記号と時間の列</strong>(Running の行と History の行は幅 44px、Archive の一覧の行は幅 28px)。行の内側の余白は、上 8px・下 9px・左 11px・右 8px である。
       文字は、行の左の余白から始まる。
       3 行は、上から、<strong>ラベル(二次色 11px)/ タイトル(13px・太字)/ 最後の発話(二次色 11px)</strong>である。
       タイトルは、どの行も太字で表示する。ラベルとタイトルの間隔は 1px、タイトルと最後の発話の間隔は 4px で、
@@ -543,7 +545,7 @@
       3 行目 = 最後の発話の位置)を、列の右端にそろえて表示する。3 行の文字は、どの行も列の手前で終わり、末尾を省略する(ellipsis)。
       経過時間は省略しない(列の幅に収まらない場合は、その行の列を広げる)。
       行の中にボタンは無い(スターと三点リーダーを除く)(DESIGN.md §4.5「一覧は 3 つの区画」)</li>
-    <li><strong>Running の行</strong>: 列の上 = 状態記号。1 行目 = ラベル、
+    <li><strong>Running の行</strong>: 列の上 = 左からスター、状態記号(下記「行の構成要素」)。1 行目 = ラベル、
       2 行目 = タイトル(waiting の間は許可内容)、3 行目 = 最後に自分が送った発話
       (内容の規則は DESIGN.md §4.5「Running の行」)。選択中は、下部パネルの主ボタンが Jump になる(ジャンプできないセッションでは、disabled の Jump)</li>
     <li><strong>Starred と Recent の行</strong>: 列の上 = 左からスター、三点リーダー(下記「Archive」)。1 行目 = フォルダラベル、
@@ -599,8 +601,8 @@
         <div class="rows">
           <div class="sec"><b>Running</b><span>2</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
           <div class="group">
-            <div class="row sel"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">Claude needs your permission</span><span class="lp">本番に適用する前に dry-run の結果を見せて</span></span><span class="rc"><span class="sym"><svg><use href="#s-wait" style="color:var(--wait)"/><use href="#s-badge"/></svg></span><span class="tm">4m</span></span></div>
-            <div class="row"><span class="rt"><span class="lb">example/mobile-app</span><span class="tt">Add retry to the upload client</span><span class="lp">Use exponential backoff, at most 5 attempts</span></span><span class="rc"><span class="sym"><svg><use href="#s-glyph"/></svg></span><span class="tm">12m</span></span></div>
+            <div class="row sel"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">Claude needs your permission</span><span class="lp">本番に適用する前に dry-run の結果を見せて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg><use href="#s-wait" style="color:var(--wait)"/><use href="#s-badge"/></svg></span></span><span class="tm">4m</span></span></div>
+            <div class="row"><span class="rt"><span class="lb">example/mobile-app</span><span class="tt">Add retry to the upload client</span><span class="lp">Use exponential backoff, at most 5 attempts</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg><use href="#s-glyph"/></svg></span></span><span class="tm">12m</span></span></div>
           </div>
           <div class="sec"><b>History</b><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
           <div class="sec sub"><b>Starred</b><span>1</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
@@ -618,8 +620,9 @@
       </div></div>
       <figcaption>ポップオーバー · 一覧のページ。Running の先頭の行(waiting + 未確認)を選択していて、
         一覧にフォーカスがある。下部パネルの主ボタンは Jump になり、その左に View と Branch を表示する。
+        Running の 2 行目は、スター付きの実行中の会話(状態記号の左に黄色の塗りの星。Starred には表示しない)。
         History の見出しの下に、Starred(スター付きの会話)と Recent を表示する。区画ごとに、行を 1 つの枠の中に並べる。
-        Recent の 1 行目は、daemon にエントリが無い実行中の会話(<code>· running</code> の印)、2 行目はホバー中(淡い灰色の地・列の上に輪郭の星)。下部パネルの上は警告行の例</figcaption>
+        Recent の 1 行目は、daemon にエントリが無い実行中の会話(<code>· running</code> の印)、2 行目はホバー中(淡い灰色の背景・列の上に輪郭の星)。下部パネルの上は警告行の例</figcaption>
     </figure>
     <figure>
       <div class="app pop"><div class="clip">
@@ -632,7 +635,7 @@
         <div class="rows">
           <div class="sec plain"><b>Running</b><span>1</span></div>
           <div class="group">
-            <div class="row"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Archive finished tasks</span><span class="lp">Keep each tag when a task is archived</span></span><span class="rc"><span class="sym"><svg><use href="#s-glyph"/></svg></span><span class="tm">2m</span></span></div>
+            <div class="row"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Archive finished tasks</span><span class="lp">Keep each tag when a task is archived</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg><use href="#s-glyph"/></svg></span></span><span class="tm">2m</span></span></div>
           </div>
           <div class="sec plain"><b>History</b><span>3</span></div>
           <div class="group">
@@ -655,9 +658,9 @@
   <h2>行の構成要素: 記号と時間の列・状態記号・スター・三点リーダー</h2>
   <ul>
     <li><strong>記号と時間の列</strong>(行の右端): 上に記号、下に経過時間(二次色 11px)を、
-      列の右端にそろえて表示する。記号は、Running の行が状態記号(20px)、Starred と Recent の行が、左からスター(16px)、三点リーダー(16px)である。
+      列の右端にそろえて表示する。記号は、Running の行が、左からスター(16px)、状態記号(20px)、Starred と Recent の行が、左からスター(16px)、三点リーダー(16px)である。
       どの記号も 20px の枠の中心に表示する。Running の行の状態記号の枠と、History の行の三点リーダーの枠は、列の右端の同じ位置にあり、
-      スターの枠は、その左(間隔 4px)にある。列の幅は、Running の行が最小 28px、History の行が最小 44px である。
+      どちらの行でも、スターの枠は、その左(間隔 4px)にある。列の幅は、Running の行と History の行が最小 44px、Archive の一覧の行が最小 28px である。
       枠の上端は 1 行目(ラベル)の位置に、経過時間は 3 行目(最後の発話)の位置にそろえる。
       行の左端には、記号のための場所は無い(DESIGN.md §4.5「一覧は 3 つの区画」/ §9)</li>
     <li><strong>状態記号</strong>(記号と時間の列の上・20px 相当。Running の行):
@@ -674,12 +677,17 @@
       モックは静止画のため、working は循環の 1 コマ(✻)を示す(idle との差は濃度のみ)</li>
     <li><strong>未確認の点</strong>: 状態記号の右肩に表示する、固定の青(<code>systemBlue</code>。利用者のアクセントカラーに従わない)の塗りの円 + 細い明色のフチ(ハロー)。
       状態記号の種類によらず同じ位置。waiting で未確認の行は、オレンジの状態記号と、青の点の両方を表示する</li>
-    <li><strong>スター</strong>(記号と時間の列の上・16px。状態記号より小さい。Starred と Recent の行):
-      三点リーダーの枠の左の、20px の枠の中心に表示する。クリックに反応する範囲は、20px の枠である。
-      線の太さは、輪郭だけの星が 1.1px、塗りの星が 0.7px である。3 状態 —
+    <li><strong>スター</strong>(記号と時間の列の上・16px。状態記号より小さい。Running、Starred、Recent の行):
+      History の行では三点リーダーの枠の左、Running の行では状態記号の枠の左の、20px の枠の中心に表示する。クリックに反応する範囲は、20px の枠である。
+      線の太さは、輪郭だけの星が 1.1px、塗りの星が 0.7px である。History の行の 3 状態 —
       <strong>なし</strong>(Recent の行。スターの枠は空)/ <strong>Recent の行のホバー中 = 輪郭だけの星</strong>(二次色)/
       <strong>スター付き(Starred の行)= 黄色の塗りの星</strong>(塗り <code>#f5b400</code>・輪郭 <code>#d39700</code>。
       ホバーしていなくても表示する)。スターのクリックでは行を選択しない。挙動は DESIGN.md §4.6「スター」</li>
+    <li><strong>Running の行のスター</strong>: スター付きの会話の行は黄色の塗りの星、スターの無い会話の行はホバー中に輪郭だけの星(二次色)で、History の行と同じである。
+      スターを付けても、行は Running に表示したままにする。
+      <strong>スターを付けられない行</strong>(会話の索引にまだ無い会話の行と、<code>session_id</code> の無い行)は、ホバー中に、輪郭だけの星を淡い色
+      (<code>quaternaryLabelColor</code>)で表示する。クリックしても何も変わらない。ツールチップは <code>Available after the first message</code>。
+      挙動は DESIGN.md §4.6「スター」</li>
     <li><strong>三点リーダー</strong>(記号と時間の列の上の右端・16px。Starred と Recent の行): 横に並ぶ 3 つの点を、二次色で、常に表示する。
       クリックに反応する範囲は、20px の枠である。クリックすると、項目が <code>Archive</code> の 1 つのメニューを表示する(下記「Archive」)。
       クリックでは行を選択しない。Running の行には表示しない。ツールチップは <code>More</code>。挙動は DESIGN.md §4.6「Archive」</li>
@@ -710,6 +718,19 @@
         スター付き / 選択中: アクセントカラーの 16% の背景 / 選択中でキーの操作対象が一覧でない間: <code>unemphasizedSelectedContentBackgroundColor</code> の背景)。行と行の間は区切り線で、行ごとの枠は無い。
         区切り線は、枠の内側の左端から右端まで引く。
         右端の記号と時間の列の上が、左からスター、三点リーダー、下が経過時間</figcaption>
+    </figure>
+    <figure>
+      <div class="app strip side" style="padding:10px">
+        <div class="group">
+          <div class="row"><span class="rt"><span class="lb">example/mobile-app</span><span class="tt">Add retry to the upload client</span><span class="lp">Use exponential backoff, at most 5 attempts</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg><use href="#s-glyph"/></svg></span></span><span class="tm">12m</span></span></div>
+          <div class="row hov"><span class="rt"><span class="lb">example/mobile-app</span><span class="tt">Add retry to the upload client</span><span class="lp">Use exponential backoff, at most 5 attempts</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star"><use href="#i-star"/></svg></span><span class="sym"><svg><use href="#s-glyph"/></svg></span></span><span class="tm">12m</span></span></div>
+          <div class="row"><span class="rt"><span class="lb">example/mobile-app</span><span class="tt">Add retry to the upload client</span><span class="lp">Use exponential backoff, at most 5 attempts</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg><use href="#s-glyph"/></svg></span></span><span class="tm">12m</span></span></div>
+          <div class="row hov"><span class="rt"><span class="lb">example/docs-site</span><span class="tt">example/docs-site</span><span class="lp">&nbsp;</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star na"><use href="#i-star"/></svg></span><span class="sym"><svg style="opacity:.5"><use href="#s-glyph"/></svg></span></span><span class="tm">1m</span></span></div>
+        </div>
+      </div>
+      <figcaption>Running の行のスター(上から: 通常・スターなし / ホバー中: 輪郭の星 / スター付き: 黄色の塗りの星 /
+        起動したばかりで発言していないセッションの行のホバー中: 淡い輪郭の星(<code>quaternaryLabelColor</code>。クリックしても何も変わらない))。
+        右端の記号と時間の列の上が、左からスター、状態記号</figcaption>
     </figure>
   </div>
 
@@ -769,7 +790,7 @@
     <li><strong>ドラッグできない理由の表示</strong>: ドラッグを開始しない行(Running の行、検索中のすべての行、
       Starred に行が無い間の Recent の行)の上でマウスのボタンを押し、ドラッグの開始と同じ距離を移動した時点で、
       ポインタの近くに、理由を 1 行で表示する(文言と、消去する条件は DESIGN.md §4.5「行のドラッグ」の「ドラッグできない行」。表示する時間は §9)。
-      形は、濃い色の地に明るい色の文字の、角丸の表示である(ダークでは、明るい地に濃い文字)。
+      形は、濃い色の背景に明るい色の文字の、角丸の表示である(ダークでは、明るい背景に濃い文字)。
       文字は 12px、内側は上下 4px・左右 9px、角丸 6px で、影を付ける。左上の角を、ポインタの位置の右 12px・下 16px に配置し、
       ポップオーバーまたはウィンドウの中に収める(ポインタからの距離は、文字の大きさに連動しない)</li>
   </ul>
@@ -791,8 +812,8 @@
       <div class="app strip side"><div class="rows" style="overflow:visible; padding-bottom:10px">
         <div class="sec"><b>Running</b><span>2</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
         <div class="group">
-          <div class="row"><span class="rt"><span class="lb">example/mobile-app</span><span class="tt">Add retry to the upload client</span><span class="lp">Use exponential backoff, at most 5 attempts</span></span><span class="rc"><span class="sym"><svg><use href="#s-glyph"/></svg></span><span class="tm">12m</span></span></div>
-          <div class="row"><span class="rt"><span class="lb">example/docs-site</span><span class="tt">用語集のページを追加して</span><span class="lp">用語は五十音順に並べて</span></span><span class="rc"><span class="sym"><svg style="opacity:.5"><use href="#s-glyph"/></svg></span><span class="tm">40m</span></span></div>
+          <div class="row"><span class="rt"><span class="lb">example/mobile-app</span><span class="tt">Add retry to the upload client</span><span class="lp">Use exponential backoff, at most 5 attempts</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg><use href="#s-glyph"/></svg></span></span><span class="tm">12m</span></span></div>
+          <div class="row"><span class="rt"><span class="lb">example/docs-site</span><span class="tt">用語集のページを追加して</span><span class="lp">用語は五十音順に並べて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg style="opacity:.5"><use href="#s-glyph"/></svg></span></span><span class="tm">40m</span></span></div>
         </div>
         <div class="sec closed"><b>History</b><span class="chev"><svg class="ic"><use href="#i-chev-r"/></svg></span></div>
       </div></div>
@@ -802,7 +823,7 @@
       <div class="app strip side"><div class="rows" style="overflow:visible; padding-bottom:10px">
         <div class="sec"><b>Running</b><span>1</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
         <div class="group">
-          <div class="row"><span class="rt"><span class="lb">example/mobile-app</span><span class="tt">Add retry to the upload client</span><span class="lp">Use exponential backoff, at most 5 attempts</span></span><span class="rc"><span class="sym"><svg><use href="#s-glyph"/></svg></span><span class="tm">12m</span></span></div>
+          <div class="row"><span class="rt"><span class="lb">example/mobile-app</span><span class="tt">Add retry to the upload client</span><span class="lp">Use exponential backoff, at most 5 attempts</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg><use href="#s-glyph"/></svg></span></span><span class="tm">12m</span></span></div>
         </div>
         <div class="sec"><b>History</b><span>85</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
         <div class="group">
@@ -816,7 +837,7 @@
       <div class="app strip side"><div class="rows" style="overflow:visible; padding-bottom:10px">
         <div class="sec"><b>Running</b><span>1</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
         <div class="group">
-          <div class="row dim"><span class="rt"><span class="lb">example/docs-site</span><span class="tt">用語集のページを追加して</span><span class="lp">用語は五十音順に並べて</span></span><span class="rc"><span class="sym"><svg style="opacity:.5"><use href="#s-glyph"/></svg></span><span class="tm">40m</span></span></div>
+          <div class="row dim"><span class="rt"><span class="lb">example/docs-site</span><span class="tt">用語集のページを追加して</span><span class="lp">用語は五十音順に並べて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg style="opacity:.5"><use href="#s-glyph"/></svg></span></span><span class="tm">40m</span></span></div>
         </div>
         <div class="sec"><b>History</b><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
         <div class="sec sub"><b>Starred</b><span>3</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
@@ -840,7 +861,7 @@
       <div class="app strip side"><div class="rows" style="overflow:visible; padding-bottom:10px">
         <div class="sec"><b>Running</b><span>1</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
         <div class="group">
-          <div class="row dim"><span class="rt"><span class="lb">example/docs-site</span><span class="tt">用語集のページを追加して</span><span class="lp">用語は五十音順に並べて</span></span><span class="rc"><span class="sym"><svg style="opacity:.5"><use href="#s-glyph"/></svg></span><span class="tm">40m</span></span></div>
+          <div class="row dim"><span class="rt"><span class="lb">example/docs-site</span><span class="tt">用語集のページを追加して</span><span class="lp">用語は五十音順に並べて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg style="opacity:.5"><use href="#s-glyph"/></svg></span></span><span class="tm">40m</span></span></div>
         </div>
         <div class="sec"><b>History</b><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
         <div class="sec sub"><b>Starred</b><span>3</span><span class="hint">Drop here to star</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
@@ -864,7 +885,7 @@
       <div class="app strip side"><div class="rows" style="overflow:visible; padding-bottom:10px">
         <div class="sec"><b>Running</b><span>1</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
         <div class="group">
-          <div class="row dim"><span class="rt"><span class="lb">example/docs-site</span><span class="tt">用語集のページを追加して</span><span class="lp">用語は五十音順に並べて</span></span><span class="rc"><span class="sym"><svg style="opacity:.5"><use href="#s-glyph"/></svg></span><span class="tm">40m</span></span></div>
+          <div class="row dim"><span class="rt"><span class="lb">example/docs-site</span><span class="tt">用語集のページを追加して</span><span class="lp">用語は五十音順に並べて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg style="opacity:.5"><use href="#s-glyph"/></svg></span></span><span class="tm">40m</span></span></div>
         </div>
         <div class="sec"><b>History</b><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
         <div class="sec sub"><b>Starred</b><span>2</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
@@ -887,8 +908,8 @@
       <div class="app strip side"><div class="rows" style="overflow:visible; padding-bottom:10px">
         <div class="sec"><b>Running</b><span>2</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
         <div class="group">
-          <div class="row hov"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">Claude needs your permission</span><span class="lp">本番に適用する前に dry-run の結果を見せて</span></span><span class="rc"><span class="sym"><svg><use href="#s-wait" style="color:var(--wait)"/><use href="#s-badge"/></svg></span><span class="tm">4m</span></span></div>
-          <div class="row"><span class="rt"><span class="lb">example/mobile-app</span><span class="tt">Add retry to the upload client</span><span class="lp">Use exponential backoff, at most 5 attempts</span></span><span class="rc"><span class="sym"><svg><use href="#s-glyph"/></svg></span><span class="tm">12m</span></span></div>
+          <div class="row hov"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">Claude needs your permission</span><span class="lp">本番に適用する前に dry-run の結果を見せて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg><use href="#s-wait" style="color:var(--wait)"/><use href="#s-badge"/></svg></span></span><span class="tm">4m</span></span></div>
+          <div class="row"><span class="rt"><span class="lb">example/mobile-app</span><span class="tt">Add retry to the upload client</span><span class="lp">Use exponential backoff, at most 5 attempts</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg><use href="#s-glyph"/></svg></span></span><span class="tm">12m</span></span></div>
         </div>
         <div class="tip" style="left:150px; transform:translateY(-93px)">Running is ordered automatically</div>
       </div></div>
@@ -900,7 +921,7 @@
   <ul>
     <li>挙動の正は DESIGN.md §4.6「Archive」「Archive の一覧」。ここでは形だけを示す</li>
     <li><strong>三点リーダーのメニュー</strong>: Starred と Recent の行の三点リーダーをクリックすると、ボタンの下に、右端をボタンの右端にそろえて、OS の標準のメニューを表示する。
-      項目は <code>Archive</code> の 1 つである(live の会話の行では disabled)。メニューを開いている間は、三点リーダーの枠に淡い灰色の地(角丸 5px)を表示する。
+      項目は <code>Archive</code> の 1 つである(live の会話の行では disabled)。メニューを開いている間は、三点リーダーの枠に淡い灰色の背景(角丸 5px)を表示する。
       三点リーダーのクリックでは、行を選択しない</li>
     <li><strong>Archive の一覧</strong>: ⌄ メニューの <code>Archived</code> で表示する。Running、Starred、Recent の区画を表示せず、
       一覧の先頭の帯 <code>‹ Archived</code>(左から、左向きの山形、名前、行数。右端の山形は無い)の下に、Archive した会話の行を、
@@ -1051,7 +1072,7 @@
       ヘッダ下の区切り線は常に表示する(DESIGN.md §4.6「会話ペインの表示」)</li>
     <li><strong>検索バー行</strong>(会話内にヒットがあるときだけ): 左端に <strong>検索文字列の文</strong>
       <code>Matches for “tag”</code>(<code>Matches for</code> は二次色、引用符で囲んだ検索文字列は通常の色。
-      長い検索文字列は途中を省略する。表示だけで変更できないので、地・枠・虫眼鏡のアイコンを付けない)、
+      長い検索文字列は途中を省略する。表示だけで変更できないので、背景・枠・虫眼鏡のアイコンを付けない)、
       右端にカウンタ <code>N of M</code> と <strong>‹ › のセグメンテッドコントロール</strong>
       (ツールチップ <code>Previous match</code> / <code>Next match</code>)</li>
     <li>その下がメッセージ面。古い順に並び、下端が最新である。右端はミニマップ、
@@ -1178,7 +1199,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
           <div class="rows">
             <div class="sec plain"><b>Running</b><span>1</span></div>
             <div class="group">
-              <div class="row"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Archive finished tasks</span><span class="lp">Keep each tag when a task is archived</span></span><span class="rc"><span class="sym"><svg><use href="#s-glyph"/></svg></span><span class="tm">2m</span></span></div>
+              <div class="row"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Archive finished tasks</span><span class="lp">Keep each tag when a task is archived</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg><use href="#s-glyph"/></svg></span></span><span class="tm">2m</span></span></div>
             </div>
             <div class="sec plain"><b>History</b><span>3</span></div>
             <div class="group">
@@ -1306,13 +1327,13 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       <strong><code>Claude</code>(二次色)</strong>。1 つの依頼に Claude の発言が連続するときも、
       すべての発言にラベルを付ける(発言の境目を示す)。ラベルは描画後テキストに含めない
       (ヒット計算・畳み境界・選択とコピーの対象外 — DESIGN.md §4.6)</li>
-    <li><strong>自分の発言 = 全幅の帯</strong>: 左端から右端までマージンなしで、ラベルと発言に帯の地を付ける。
+    <li><strong>自分の発言 = 全幅の帯</strong>: 左端から右端までマージンなしで、ラベルと発言に帯の背景を付ける。
       発言は<strong>本文と同じウェイト</strong>で表示する。
       太字にしない(帯が見出しの役割を持つので、文字を強調しない)。発言の文字は 13.5pt(文字の大きさ 13 のとき)。
       帯の直前は広めの余白(節の切れ目)。スクロールすると、帯の並びから依頼の一覧を把握できる</li>
     <li><strong>Claude の発言 = Markdown を描画</strong>(描画範囲は DESIGN.md §4.6「会話ペインの表示」):
       コードブロックはモノスペース + 淡い背景 + 横スクロール。インラインコード・強調・見出し・
-      箇条書きも描画する。地は付けない</li>
+      箇条書きも描画する。背景は付けない</li>
     <li><strong>パイプ表はグリッドで描画</strong>: ヘッダ行はセミボールド + 淡い背景、行間に罫線、
       全列左揃え(列揃えの指定は無視)。セルの中のインライン(コード・強調)も描画する。
       表は内容の幅のまま(本文の幅いっぱいに広げない)。<strong>セルは幅の上限(約 28em)で
@@ -1322,7 +1343,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
     <li><strong>発言ごとのコピー</strong>: 各発言のラベルの行の右端に、コピーのアイコンボタン
       (14px・二次色)を常に表示する。本文の文字と同じく、ミニマップの手前 8px より内側に配置する。
       押した後は一定時間、アイコンを<strong>チェックマーク</strong>に替え(同じ位置・同じ大きさ・同じ色)、
-      アイコンの左 4px に <code>Copied</code> を表示する(<code>.cpd</code>。枠線と地を持つ角丸の表示で、
+      アイコンの左 4px に <code>Copied</code> を表示する(<code>.cpd</code>。枠線と背景を持つ角丸の表示で、
       ラベルの行の高さと、ほかの要素の位置を変更しない。選択とコピーの対象に含めない。
       表示時間は DESIGN.md §9、コピーする内容は §4.6「発言ごとのコピー」)。
       上記「詳細ページ(1 列)」のポップオーバーの図では、2 番目の発言が、押した直後の状態である</li>
@@ -1337,7 +1358,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       (帯 = 濃い縞・本文 = 淡い塊・コード = 中間。文字は描かない)+ 半透明グレーのつまみ。
       本文の文字はミニマップの手前 8px で折り返す(狭くなるのは文字の列だけ — 帯の背景は
       右端まで、コードブロック・表の背景は元の列幅のまま)。
-      ドラッグでスクロール・ホバーで濃く・地のクリックでジャンプ。会話ペイン内に OS のスクロールバーは
+      ドラッグでスクロール・ホバーで濃く・背景のクリックでジャンプ。会話ペイン内に OS のスクロールバーは
       表示しない(DESIGN.md §4.6「ヒットナビゲーション」/ §8.39)</li>
     <li><strong>下端の手がかり</strong>: 最後のメッセージの下に終端マーカー
       <code>Latest message · 3h ago</code>(罫線ではさんだ淡い一行)。上に続きがある間だけ
@@ -1384,7 +1405,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       N は、会話の先頭のヒットを 1 として数える。2 列では、検索バー行を表示せず、カウンタと ‹ › を見出し行の検索欄と Refresh のボタンの間に配置する。
       1 列の詳細ページでは、左端に <code>Matches for “tag”</code> の文を表示し(<code>Matches for</code> は二次色、
       引用符で囲んだ検索文字列は通常の色。長い検索文字列は途中を省略する)、カウンタと ‹ › を右端に配置する。
-      この文は表示だけで、入力欄と区別できるように地・枠・虫眼鏡のアイコンを付けない</li>
+      この文は表示だけで、入力欄と区別できるように背景・枠・虫眼鏡のアイコンを付けない</li>
     <li>ヒットの分布はミニマップに線で表示する(現在位置だけ濃い線)。畳まれたメッセージの表示していない部分に
       ヒットがあるときは、展開ボタンに件数バッジ <code>N matches</code>(ハイライト色)</li>
   </ul>
@@ -1485,7 +1506,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
   <ul>
     <li><strong>タブの行</strong>: ウィンドウの上端に、<code>General</code> と <code>Setup Check</code> のタブのボタンを中央にそろえて並べ、下に 1px の線を引く。
       ボタンは、上に 18px のアイコン、下に 11px の名前で、最小の幅 72px、余白は上下 6px・左右 8px、ボタンの間隔 4px、行の余白は上下 6px・左右 12px である。
-      選択中のタブは、アクセントカラーを 16% で重ねた角丸(7px)の地と、アクセントカラーのアイコンと文字で示す。本図のアイコンの形は例示で、SF Symbols の歯車とチェックの一覧を使用する。
+      選択中のタブは、アクセントカラーを 16% で重ねた角丸(7px)の背景と、アクセントカラーのアイコンと文字で示す。本図のアイコンの形は例示で、SF Symbols の歯車とチェックの一覧を使用する。
       ウィンドウを開くたびに <code>General</code> を表示する。ウィンドウの幅はどのタブでも 600px で、高さは、表示しているタブの内容に合わせる</li>
     <li><strong>Setup Check のタブ</strong>: 見出し付きの枠 2 つ(Doctor と App)。1 行は、左端に結果の記号(✓ 緑 / ⚠ 黄 / ✗ 赤。13px の太字、幅 16px、間隔 8px)、
       その右に要約(13px)と、ヒント(11px・二次色。ヒントがある行だけ)である。右の列は無い。枠の下(間隔 14px)の右端に <code>Re-run</code> のボタンを表示する。
@@ -1528,7 +1549,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       実装のスタイルシートの元になる。会話ペインのヘッダ・検索バー行・下部パネル・一覧はネイティブ</li>
     <li>本ページの色の CSS 値(選択の背景・行の枠の背景と枠線・区切り線・ハイライト色・帯の明度・ホバーの濃度・ドラッグできない理由の表示の背景と文字を含む)は
       紙面上の例示で、実装はシステムの色に追従させる(ライトとダークの両方で、行の枠・区切り線・選択中の行・
-      ホバー中の行・見出しの帯・一覧の地を判別できる値にする)。
+      ホバー中の行・見出しの帯・一覧の背景を判別できる値にする)。
       例外はスターの黄色で、本ページの値を使用する。waiting のオレンジは <code>systemOrange</code>、未確認の点は <code>systemBlue</code> である(DESIGN.md §9「状態の色」)。
       一覧の画面(ポップオーバーとウィンドウ。会話ペインを含む)の選択・切り替えのボタンの ON・下部パネルの主ボタン・ドラッグの印と、Settings ウィンドウは、利用者のアクセントカラーに従う(値は下記の項目と DESIGN.md §9「一覧の画面の色」)。
       本ページの青(<code>--sel</code>。一覧の画面の図と会話ペインのリンクとテキストボタンでは <code>--acc</code>)は、既定のアクセントカラーの例である。
@@ -1541,7 +1562,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       行の枠の外側の線は、ライトでは黒を不透明度 0.20、ダークでは白を不透明度 0.24 で重ねた色である。枠の中の区切り線と、一覧の上端の線は <code>separatorColor</code> である</li>
     <li><strong>一覧の背景・行の枠の背景・帯の背景の色の規則</strong>: 一覧の背景は、ライトでは <code>controlBackgroundColor</code> に <code>systemGray</code> を 10% 混ぜた色、
       ダークでは <code>windowBackgroundColor</code> に黒を 30% 混ぜた色である。行の枠の背景は、ライトでは <code>controlBackgroundColor</code>、
-      ダークでは、一覧の地に白を不透明度 0.10 で重ねた色である。見出しの帯の地は、一覧の地に <code>systemGray</code> を、ライトでは不透明度 0.12、
+      ダークでは、一覧の背景に白を不透明度 0.10 で重ねた色である。見出しの帯の背景は、一覧の背景に <code>systemGray</code> を、ライトでは不透明度 0.12、
       ダークでは不透明度 0.08 で重ねた色である。明るさの順は、ライトでは 帯 &lt; 一覧の背景 &lt; 行の枠、ダークでは 一覧の背景 &lt; 帯 &lt; 行の枠 である。帯の上端と下端の線と、文字と線の見出しの線は <code>separatorColor</code> である。
       帯と行の枠は、色に加えて、形(端から端までの帯と線、角丸の枠)で区別する</li>
     <li>行の状態記号は文字グリフ(<code>✻</code> は素の U+273B)と自前描画の吹き出しで構成する。

@@ -61,6 +61,20 @@ public struct PendingDeselect: Equatable, Sendable {
     public let key: UnifiedRowKey
 }
 
+/// The coalescing of the History refetch triggered by a status change of a
+/// Running entry whose conversation is not in the search result (§4.6
+/// "stars").
+public enum UnindexedRefetch: Equatable, Sendable {
+    /// No such refetch is waiting for its result.
+    case idle
+    /// A search was requested; the next result (or failure) ends it.
+    case inFlight
+    /// Another such status change arrived while a search was in flight: one
+    /// more search follows its result if a Running entry is still not in
+    /// the result.
+    case followUpPending
+}
+
 /// Why a press on a row does not start a drag (§4.5 "row drag": rows that
 /// cannot be dragged). Shown near the pointer as one line.
 public enum RowDragRefusal: Equatable, Sendable {
@@ -582,6 +596,10 @@ public struct UnifiedListState: Equatable, Sendable {
     /// next search result arrives, so the clicked row is in the list at
     /// once (§4.5 "notification click").
     private var runningFilterSuspended = false
+    /// The refetch for Running entries whose conversation is not in the
+    /// search result (§4.6 "stars"): at most one search in flight and one
+    /// follow-up for a burst of status changes.
+    public private(set) var unindexedRefetch: UnindexedRefetch = .idle
     /// Set while the selected Running row has disappeared and the History
     /// refetch it triggered has not completed (§4.5): a snapshot of the row
     /// with its buttons disabled.
@@ -755,7 +773,7 @@ public struct UnifiedListState: Equatable, Sendable {
         var hasWaiting = false
         var hasUnreviewed = false
         for row in runningRows {
-            if case .status(let kind, let unreviewed) = row.symbol {
+            if case .status(let kind, let unreviewed, _) = row.symbol {
                 hasWaiting = hasWaiting || kind == .waiting
                 hasUnreviewed = hasUnreviewed || unreviewed
             }
@@ -1054,6 +1072,13 @@ public struct UnifiedListState: Equatable, Sendable {
         return sequence.row == key
     }
 
+    /// The conversation is in the latest search result, as a Running row's
+    /// star counts it in the index (`UnifiedListBuilder.runningRows`). An
+    /// empty session_id never is.
+    private func isIndexed(_ sessionID: String) -> Bool {
+        !sessionID.isEmpty && (history ?? []).contains { $0.sessionID == sessionID }
+    }
+
     /// Why a press on `key` cannot start a drag (§4.5 "row drag": rows that
     /// cannot be dragged); nil on the star or the more button, on a row not
     /// on screen, on the Archive view's rows (they cannot be dragged and no
@@ -1090,6 +1115,7 @@ public struct UnifiedListState: Equatable, Sendable {
             historyIsFiltered = isFiltered
             runningFilterSuspended = false
             rebuild()
+            finishUnindexedRefetch(effects: &effects)
             if let pending = awaitingRefetchRow {
                 // The refetch completed: keep the selection on the Starred
                 // or Recent row with the same session_id, else deselect —
@@ -1105,6 +1131,7 @@ public struct UnifiedListState: Equatable, Sendable {
             reconcileSelection()
 
         case .historyFetchFailed:
+            finishUnindexedRefetch(effects: &effects)
             // §4.5: a refetch that ends in error counts as "no row with the
             // same session_id".
             if awaitingRefetchRow != nil {
@@ -1349,6 +1376,10 @@ public struct UnifiedListState: Equatable, Sendable {
                 break
             }
             guard !isArchiveView else { break }
+            // §4.6 "stars": a conversation that is not starred and not in
+            // the index (a Running row before its first message, or with no
+            // session_id) cannot be starred, so the click sends nothing.
+            guard stars.contains(sessionID) || isIndexed(sessionID) else { break }
             // §4.6 "stars": shown at once, without a new search; a new star
             // goes to the end of Starred. A row that moves into a closed
             // section deselects (§4.5 "row selection").
@@ -1766,14 +1797,27 @@ public struct UnifiedListState: Equatable, Sendable {
         let oldTargets = Set(agents.filter { $0.status != .unknown }.map(\.target))
         let newTargets = Set(newAgents.filter { $0.status != .unknown }.map(\.target))
         let selectedSnapshot = selectedRow
+        let oldAgents = agents
         agents = newAgents
 
         // §4.6 trigger: a Running row disappeared -> refetch History so the
         // ended conversation shows up there, now and once more after the §9
         // delay (the ending process may still read as live at first).
-        if !oldTargets.subtracting(newTargets).isEmpty {
+        let removedRow = !oldTargets.subtracting(newTargets).isEmpty
+        if removedRow {
             effects.append(.refetchHistory)
             effects.append(.refetchHistoryLater(afterSeconds: MainSurfaceRefresh.endedRowSecondRefetchSeconds))
+        }
+        // §4.6 "stars" trigger: a Running entry whose conversation is not in
+        // the search result changed -> refetch, so its star becomes usable
+        // once the first message puts the conversation in the index.
+        if Self.unindexedEntryChanged(old: oldAgents, new: newAgents, results: history) {
+            if removedRow {
+                // The refetch just requested also answers this trigger.
+                if unindexedRefetch == .idle { unindexedRefetch = .inFlight }
+            } else {
+                requestUnindexedRefetch(effects: &effects)
+            }
         }
 
         if let selection, case .running(let target) = selection.key {
@@ -1798,6 +1842,53 @@ public struct UnifiedListState: Equatable, Sendable {
         }
     }
 
+    /// A Running entry (a known status, a session_id) was added or changed
+    /// and its session_id is not in `results`. Nothing before the first
+    /// result: the search that delivers it is already on its way.
+    static func unindexedEntryChanged(old: [Agent], new: [Agent], results: [ConversationSummary]?) -> Bool {
+        guard let results else { return false }
+        let indexed = Set(results.map(\.sessionID))
+        let before = Dictionary(old.map { ($0.target, $0) }, uniquingKeysWith: { _, last in last })
+        return new.contains { agent in
+            agent.status != .unknown && !agent.sessionId.isEmpty && !indexed.contains(agent.sessionId)
+                && before[agent.target] != agent
+        }
+    }
+
+    /// Some Running entry's conversation is still not in the search result.
+    private var hasUnindexedRunningEntry: Bool {
+        guard let history else { return false }
+        let indexed = Set(history.map(\.sessionID))
+        return agents.contains { $0.status != .unknown && !$0.sessionId.isEmpty && !indexed.contains($0.sessionId) }
+    }
+
+    /// §4.6 "stars": one search in flight, and at most one follow-up for
+    /// the status changes that arrive meanwhile.
+    private mutating func requestUnindexedRefetch(effects: inout [UnifiedListEffect]) {
+        switch unindexedRefetch {
+        case .idle:
+            unindexedRefetch = .inFlight
+            effects.append(.refetchHistory)
+        case .inFlight:
+            unindexedRefetch = .followUpPending
+        case .followUpPending:
+            break
+        }
+    }
+
+    /// A search result or failure arrived: it ends the search in flight
+    /// (every newer search replaces the older one, so the result is at
+    /// least as new as the request). The follow-up runs only while an entry
+    /// is still not in the result.
+    private mutating func finishUnindexedRefetch(effects: inout [UnifiedListEffect]) {
+        let followUp = unindexedRefetch == .followUpPending
+        unindexedRefetch = .idle
+        if followUp, hasUnindexedRunningEntry {
+            unindexedRefetch = .inFlight
+            effects.append(.refetchHistory)
+        }
+    }
+
     /// Recompute every section's rows. The automatic unarchive and the drop
     /// of conversations that left the index are the daemon's (§4.6): the
     /// lists arrive with `.marksDelivered`.
@@ -1805,7 +1896,7 @@ public struct UnifiedListState: Equatable, Sendable {
         let availability = resumeTerminalAvailability
         runningRows = UnifiedListBuilder.runningRows(
             agents: agents, results: history, isFiltered: historyIsFiltered && !runningFilterSuspended,
-            now: now, home: home
+            stars: stars, now: now, home: home
         ).map { $0.applying(availability) }
         let conversations = UnifiedListBuilder.conversationRows(
             results: history, agents: agents, stars: stars, archived: archived, now: now, home: home
