@@ -25,7 +25,6 @@ final class SurfaceScaleTests: XCTestCase {
         ("emptyStateVertical", \.emptyStateVertical, 8),
         ("hiddenRowsVertical", \.hiddenRowsVertical, 6),
         ("listBottom", \.listBottom, 8),
-        ("cardGap", \.cardGap, 8),
         ("sectionTitleFont", \.sectionTitleFont, 12),
         ("sectionCountFont", \.sectionCountFont, 11),
         ("sectionBandContentHeight", \.sectionBandContentHeight, 28),
@@ -108,7 +107,7 @@ final class SurfaceScaleTests: XCTestCase {
     /// window-design.html "collapsing sections and the row drag": two
     /// neighbors are apart by the larger of the upper one's space below and
     /// the lower one's space above — bands 8 / 8 at every text size (§9),
-    /// Starred and Recent headings 6 / 4 following the text size, cards,
+    /// Starred and Recent headings 6 / 4 following the text size, frames,
     /// the `N more` line and the Archive view's line none — and a band that
     /// is the list's first element has no space above it (§4.5).
     func testTheSpaceBetweenBlocks() {
@@ -170,7 +169,7 @@ final class SurfaceScaleTests: XCTestCase {
 
     /// window-design.html: the band's name starts where the rows' text does
     /// and its chevron ends where the rows' symbol-and-time column does; the
-    /// text-and-line heading has the same two places from the cards' edges.
+    /// text-and-line heading has the same two places from the frames' edges.
     func testHeadingInsetsLineUpWithTheRows() {
         XCTAssertEqual(SurfaceMetrics.listSide, 10)
         XCTAssertEqual(SurfaceMetrics.sectionBandLeading, 22)
@@ -178,32 +177,11 @@ final class SurfaceScaleTests: XCTestCase {
         XCTAssertEqual(SurfaceMetrics.subHeadingLeading, 12)
         XCTAssertEqual(SurfaceMetrics.subHeadingTrailing, 9)
         XCTAssertEqual(SurfaceMetrics.sectionBandLeading,
-                       SurfaceMetrics.listSide + SurfaceMetrics.cardBorderWidth + SurfaceMetrics.rowLeading)
+                       SurfaceMetrics.listSide + SurfaceMetrics.rowFrameBorder + SurfaceMetrics.rowLeading)
         XCTAssertEqual(SurfaceMetrics.sectionBandTrailing,
-                       SurfaceMetrics.listSide + SurfaceMetrics.cardBorderWidth + SurfaceMetrics.rowTrailing)
+                       SurfaceMetrics.listSide + SurfaceMetrics.rowFrameBorder + SurfaceMetrics.rowTrailing)
         XCTAssertEqual(SurfaceMetrics.sectionBandLeading - SurfaceMetrics.listSide, SurfaceMetrics.subHeadingLeading)
         XCTAssertEqual(SurfaceMetrics.sectionBandTrailing - SurfaceMetrics.listSide, SurfaceMetrics.subHeadingTrailing)
-    }
-
-    /// window-design.html `.card`, `.card.sel::after` (DESIGN.md §4.5 "row
-    /// selection"): a card is radius 10 with a 1pt border; the selected
-    /// card's ring sits 1.5pt outside it, 1.5pt wide, radius 13. The ring's
-    /// room fits in the list's side padding and in the space between two
-    /// cards at every text size, so neither cuts it.
-    func testCardAndSelectionRingMetrics() {
-        XCTAssertEqual(SurfaceMetrics.cardRadius, 10)
-        XCTAssertEqual(SurfaceMetrics.cardBorderWidth, 1)
-        XCTAssertEqual(SurfaceMetrics.cardInnerRadius, 9)
-        XCTAssertEqual(SurfaceMetrics.cardRingGap, 1.5)
-        XCTAssertEqual(SurfaceMetrics.cardRingWidth, 1.5)
-        XCTAssertEqual(SurfaceMetrics.cardRingRoom, 3)
-        XCTAssertEqual(SurfaceMetrics.cardRingRadius, 13)
-        XCTAssertGreaterThanOrEqual(SurfaceMetrics.listSide, SurfaceMetrics.cardRingRoom)
-        for points in Self.textSizes {
-            let scale = SurfaceScale(ratio: points / 13)
-            XCTAssertGreaterThanOrEqual(scale.cardGap, SurfaceMetrics.cardRingRoom, "\(points)")
-            XCTAssertGreaterThanOrEqual(scale.listBottom, SurfaceMetrics.cardRingRoom, "\(points)")
-        }
     }
 
     /// §9: the symbol-and-time column's smallest width — one box (Running

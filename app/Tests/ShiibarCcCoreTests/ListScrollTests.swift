@@ -28,24 +28,6 @@ final class ListScrollTests: XCTestCase {
         }
     }
 
-    /// The selection ring reaches 3pt outside the card: the reveal shows the
-    /// ring too, so it is never cut at the visible edge (§4.5 "row selection").
-    func testRevealIncludesTheSelectionRing() {
-        let cases: [(name: String, row: ListRowExtent, expected: Double?)] = [
-            ("ring fully visible: no scroll", row(203, 697), nil),
-            ("card visible, ring cut at the top: the ring's top aligns", row(201, 300), 198),
-            ("card visible, ring cut at the bottom: the ring's bottom aligns", row(600, 699), 202),
-            ("below: the ring's bottom aligns", row(680, 749), 252),
-            ("above: the ring's top aligns", row(150, 219), 147),
-            ("taller than the viewport with the ring: the ring's top aligns", row(300, 798), 297),
-        ]
-        for c in cases {
-            XCTAssertEqual(ListReveal.revealTop(viewport: viewport, row: c.row, outset: 3), c.expected, c.name)
-        }
-        let top = ListViewport(top: 10, height: 500, contentHeight: 2_000)
-        XCTAssertEqual(ListReveal.revealTop(viewport: top, row: row(2, 60), outset: 3), 0, "never above the start")
-    }
-
     func testRevealClampsToTheContent() {
         let short = ListViewport(top: 100, height: 500, contentHeight: 650)
         XCTAssertEqual(ListReveal.revealTop(viewport: short, row: row(590, 659)), 150, "never past the end")
@@ -90,6 +72,43 @@ final class ListScrollTests: XCTestCase {
         XCTAssertNil(ListReveal.revealTop(viewport: underHeading, row: row(131, 200), isFirstRow: false), "visible: no scroll")
         XCTAssertEqual(ListReveal.revealTop(viewport: viewport, row: row(150, 219), isFirstRow: false), 150, "above: top edge aligns")
         XCTAssertEqual(ListReveal.revealTop(viewport: viewport, row: row(680, 749), isFirstRow: false), 249, "below: bottom edge aligns")
+    }
+
+    // MARK: - Line at the top edge
+
+    /// The list is scrolled from its top only while the content's top is
+    /// above the list's top edge (DESIGN.md §4.5); an inset's bottom edge is
+    /// the list's top edge.
+    func testTopEdgeLineOnlyWhileScrolledFromTheTop() {
+        let cases: [(name: String, viewport: ListViewport, expected: Bool)] = [
+            ("at the top", ListViewport(top: 0, height: 500, contentHeight: 2_000), false),
+            ("pulled down past the top", ListViewport(top: -30, height: 500, contentHeight: 2_000), false),
+            ("scrolled by a fraction of a point", ListViewport(top: 0.5, height: 500, contentHeight: 2_000), true),
+            ("scrolled down", ListViewport(top: 200, height: 500, contentHeight: 2_000), true),
+            ("content shorter than the list", ListViewport(top: 0, height: 500, contentHeight: 300), false),
+            ("at the top under an inset",
+             ListViewport(clipTop: -28, clipHeight: 528, topInset: 28, bottomInset: 0, contentHeight: 2_000), false),
+            ("scrolled under an inset",
+             ListViewport(clipTop: -20, clipHeight: 528, topInset: 28, bottomInset: 0, contentHeight: 2_000), true),
+        ]
+        for c in cases {
+            XCTAssertEqual(c.viewport.isScrolledFromTop, c.expected, c.name)
+        }
+    }
+
+    /// The line is drawn only in one column: in two columns the header
+    /// row's boundary line already sits right above the list (DESIGN.md
+    /// §4.5).
+    func testTopEdgeLineOnlyInOneColumn() {
+        let cases: [(name: String, scrolled: Bool, columns: ColumnMode, expected: Bool)] = [
+            ("one column, scrolled", true, .one, true),
+            ("one column, at the top", false, .one, false),
+            ("two columns, scrolled", true, .two, false),
+            ("two columns, at the top", false, .two, false),
+        ]
+        for c in cases {
+            XCTAssertEqual(ListViewport.drawsTopEdgeLine(isScrolledFromTop: c.scrolled, columns: c.columns), c.expected, c.name)
+        }
     }
 
     // MARK: - Shared scroll position

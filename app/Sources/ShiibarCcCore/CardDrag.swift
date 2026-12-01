@@ -80,7 +80,7 @@ public enum CardDragAutoScroll {
 }
 
 /// One element of the list as drawn: a heading (its click area), a row
-/// (its card; two cards have a gap between them), the Recent
+/// (rows of one frame touch each other — no gap between them), the Recent
 /// `N more` line, or a row's star box (the star's click area — a press
 /// there never starts a drag). Coordinates are list-content coordinates.
 public enum ListElementKind: Hashable, Sendable {
@@ -174,8 +174,9 @@ public enum CardDropTarget: Equatable, Sendable {
 /// indicator alone (`target`), so while a line is shown, the line's place
 /// is where the drop puts the row.
 public enum CardDropIndicator: Equatable, Sendable {
-    /// The line above this Starred row's card (in the space between it
-    /// and the card above it) — nil: below the last Starred row's card.
+    /// The line at the top edge of this Starred row (between it and the
+    /// row above it, on the divider) — nil: at the bottom edge of the last
+    /// Starred row.
     case line(before: String?)
     /// The heading emphasized: a closed Starred (the end of Starred), or
     /// Recent (the star is removed).

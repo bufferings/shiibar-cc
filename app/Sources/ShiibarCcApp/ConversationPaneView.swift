@@ -286,7 +286,7 @@ struct BottomPanelView: View {
                     isEnabled: buttons.branch.isEnabled, tooltip: buttons.branch.tooltip
                 ) { model.buttonClicked(buttons.branch) }
             case .primary:
-                PanelPrimaryButton(button: buttons.primary) {
+                PanelPrimaryButton(button: buttons.primary, isKey: model.list.isSurfaceKey) {
                     model.buttonClicked(buttons.primary)
                 }
             }
@@ -396,11 +396,14 @@ private struct PanelButtonLabel: View {
     }
 }
 
-/// The primary panel button (Resume / Jump; `.btn`: accent fill, white
-/// 13pt semibold, radius 6, padding 5×14, the same width for both verbs —
-/// §4.6 / §8.48). Disabled = the standard gray container (§8.42).
+/// The primary panel button (Resume / Jump; `.btn`: 13pt semibold, radius
+/// 6, padding 5×14, the same width for both verbs — §4.6 / §8.48). Enabled =
+/// the accent fill with white text while the surface is key, a gray fill
+/// with label-color text while it is not (§4.5 "list surface colors").
+/// Disabled = the standard gray container (§8.42).
 private struct PanelPrimaryButton: View {
     let button: RowButton
+    let isKey: Bool
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.surfaceScale) private var scale
@@ -416,13 +419,10 @@ private struct PanelPrimaryButton: View {
             .frame(minWidth: scale.primaryButtonMinWidth - 2 * Self.horizontalPadding)
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.vertical, scale.primaryButtonVertical)
-            // labelColor fill with the pane's ground as the text, not the
-            // accent color: the list surfaces do not follow the user's accent
-            // (DESIGN.md §4.5 "list surface colors").
-            .foregroundStyle(button.isEnabled ? Color(nsColor: .textBackgroundColor) : Color.gray.opacity(0.75))
+            .foregroundStyle(button.isEnabled ? SurfaceColors.controlOnForeground(isKey: isKey) : Color.gray.opacity(0.75))
             .background(
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(button.isEnabled ? Color(nsColor: .labelColor) : Color.gray.opacity(0.18))
+                    .fill(button.isEnabled ? SurfaceColors.controlOnGround(isKey: isKey) : Color.gray.opacity(0.18))
             )
         }
         .buttonStyle(PressDimButtonStyle(hovering: hovering && button.isEnabled))
