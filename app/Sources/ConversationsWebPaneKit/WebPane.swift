@@ -15,7 +15,7 @@
 // non-persistent.
 //
 // Bridge surface — native -> JS: load / update / setHits / jump / setSize /
-// setTheme / selectionRanges / markCopied. JS -> native: ready / rendered /
+// setTheme / setAccent / selectionRanges / markCopied. JS -> native: ready / rendered /
 // hitsApplied / selection / anchor / copyMessage / needsLoad / error. Every JS-side exception and every
 // evaluateJavaScript failure lands in the unified log (category "webpane")
 // — nothing breaks silently.
@@ -137,6 +137,12 @@ public final class WebPaneController: NSObject, ObservableObject {
     /// The body size last handed to the page (points), nil before the first.
     public private(set) var textSizePoints: Double?
     private var lastThemeScript: String?
+    private var lastAccentScript: String?
+
+    /// The color links and the fold buttons are drawn in (DESIGN.md §4.6):
+    /// the user's accent color. Injectable so tests resolve a fixed color
+    /// instead of reading the machine's setting.
+    public var accentColor: () -> NSColor = { .controlAccentColor }
 
     override public init() {
         let configuration = WKWebViewConfiguration()
@@ -154,6 +160,16 @@ public final class WebPaneController: NSObject, ObservableObject {
         // surface is the plain window background).
         webView.setValue(false, forKey: "drawsBackground")
         webView.loadHTMLString(pageHTML(), baseURL: nil)
+        // Changing the accent color in System Settings posts this; the open
+        // page picks up the new color without a reload (§4.6).
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(systemColorsDidChange(_:)),
+            name: NSColor.systemColorsDidChangeNotification, object: nil
+        )
+    }
+
+    @objc private func systemColorsDidChange(_ notification: Notification) {
+        refreshAccentColor()
     }
 
     // MARK: Native -> JS
@@ -267,6 +283,38 @@ public final class WebPaneController: NSObject, ObservableObject {
         let script = "shiibarAPI.setTheme(\(dark))"
         lastThemeScript = script
         if isDisplayable { run(script) } else { heldForLayout = true }
+        refreshAccentColor()
+    }
+
+    /// Hand the page the accent color as macOS draws it for the web view's
+    /// effective appearance (light, dark and the app's Appearance override
+    /// resolve differently). Called on every appearance change and on every
+    /// system color change; an unchanged color sends nothing.
+    public func refreshAccentColor() {
+        guard let css = Self.cssColor(accentColor(), appearance: webView.effectiveAppearance) else { return }
+        let script = "shiibarAPI.setAccent(\"\(css)\")"
+        guard script != lastAccentScript else { return }
+        lastAccentScript = script
+        if isDisplayable { run(script) } else { heldForLayout = true }
+    }
+
+    /// `color` resolved for `appearance` as a CSS `#rrggbb` in sRGB (the
+    /// page's color space). A dynamic system color has no fixed components,
+    /// so it is resolved under the appearance first; nil when the color has
+    /// no sRGB form (a pattern color).
+    static func cssColor(_ color: NSColor, appearance: NSAppearance) -> String? {
+        var resolved: NSColor?
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = color.usingColorSpace(.sRGB)
+        }
+        guard let resolved else { return nil }
+        func byte(_ component: CGFloat) -> Int {
+            Int((min(max(component, 0), 1) * 255).rounded())
+        }
+        return String(
+            format: "#%02x%02x%02x",
+            byte(resolved.redComponent), byte(resolved.greenComponent), byte(resolved.blueComponent)
+        )
     }
 
     /// Whether dispatching into the page can produce a visible paint:
@@ -278,14 +326,14 @@ public final class WebPaneController: NSObject, ObservableObject {
     }
 
     /// First nonzero layout (or any later geometry change while state is
-    /// held): flush the latest theme/size/load/hits into the page — the
+    /// held): flush the latest theme/accent/size/load/hits into the page — the
     /// same replay set the process-termination recovery uses (§8.38(8)).
     fileprivate func flushHeldStateIfNeeded() {
         guard heldForLayout, isDisplayable else { return }
         heldForLayout = false
         let bounds = webView.bounds.size
         webPaneLog.notice("flushing held pane state at bounds=\(Int(bounds.width))x\(Int(bounds.height)) gen=\(self.loadGeneration)")
-        for script in [lastThemeScript, lastSizeScript, replayLoadScript, lastHitsScript].compactMap({ $0 }) {
+        for script in [lastThemeScript, lastAccentScript, lastSizeScript, replayLoadScript, lastHitsScript].compactMap({ $0 }) {
             run(script)
         }
         if replayLoadScript != nil {
@@ -330,7 +378,7 @@ public final class WebPaneController: NSObject, ObservableObject {
     func recoverFromProcessTermination() {
         webPaneLog.error("WebContent process terminated; reloading the pane")
         pageReady = false
-        queuedScripts = [lastThemeScript, lastSizeScript, replayLoadScript, lastHitsScript].compactMap { $0 }
+        queuedScripts = [lastThemeScript, lastAccentScript, lastSizeScript, replayLoadScript, lastHitsScript].compactMap { $0 }
         webView.loadHTMLString(pageHTML(), baseURL: nil)
     }
 
@@ -542,6 +590,13 @@ public final class PaneWebView: WKWebView {
     override public func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         noteGeometryChange()
+    }
+
+    /// Light/dark and the app's Appearance override change the accent
+    /// color's resolved value (§4.6).
+    override public func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        controller?.refreshAccentColor()
     }
 
     private func noteGeometryChange() {

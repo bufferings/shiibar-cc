@@ -150,9 +150,9 @@ final class UnifiedListRowsTests: XCTestCase {
 
     func testRunningRowStatusAndUnreviewed() {
         let cases: [(AgentStatus, Bool, RowColumnSymbol?)] = [
-            (.idle, false, .status(.idle, unreviewed: false)),
-            (.working, false, .status(.working, unreviewed: false)),
-            (.waiting, true, .status(.waiting, unreviewed: true)),
+            (.idle, false, .status(.idle, unreviewed: false, star: .unavailable)),
+            (.working, false, .status(.working, unreviewed: false, star: .unavailable)),
+            (.waiting, true, .status(.waiting, unreviewed: true, star: .unavailable)),
             (.unknown, false, nil),
         ]
         for (status, unreviewed, expected) in cases {
@@ -307,7 +307,8 @@ final class UnifiedListRowsTests: XCTestCase {
                                        isFiltered: false))
         XCTAssertEqual(state.starredRows.map(\.sessionID), ["x", "s1", "y"])
         state.handle(.agentsUpdated([UL.agent("t1", session: "s1")]))
-        XCTAssertEqual(state.runningRows.first?.symbol, .status(.idle, unreviewed: false))
+        XCTAssertEqual(state.runningRows.first?.symbol, .status(.idle, unreviewed: false, star: .starred),
+                       "the filled star on the Running row (§4.6 \"stars\")")
         XCTAssertEqual(state.starredRows.map(\.sessionID), ["x", "y"])
         XCTAssertEqual(state.recentRows.map(\.sessionID), ["h"])
         XCTAssertEqual(state.stars, ["x", "s1", "y"], "the star and its place are kept while running")

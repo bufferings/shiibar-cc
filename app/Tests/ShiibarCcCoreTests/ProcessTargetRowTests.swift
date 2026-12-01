@@ -49,7 +49,7 @@ final class ProcessTargetRowTests: XCTestCase {
             XCTAssertEqual(process.showsRunningMark, supported.showsRunningMark)
             XCTAssertEqual(process.lastPrompt, supported.lastPrompt)
             XCTAssertEqual(process.symbol, supported.symbol, "status symbol and unreviewed dot")
-            XCTAssertEqual(process.symbol, .status(RowSymbol.kind(for: status)!, unreviewed: unreviewed))
+            XCTAssertEqual(process.symbol, .status(RowSymbol.kind(for: status)!, unreviewed: unreviewed, star: .unavailable))
             XCTAssertEqual(process.elapsedText, supported.elapsedText)
             XCTAssertEqual(process.headerTitle, supported.headerTitle)
             XCTAssertEqual(process.headerLabelAndElapsed, supported.headerLabelAndElapsed)

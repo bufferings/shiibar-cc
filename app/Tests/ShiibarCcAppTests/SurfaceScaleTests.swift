@@ -184,9 +184,10 @@ final class SurfaceScaleTests: XCTestCase {
         XCTAssertEqual(SurfaceMetrics.sectionBandTrailing - SurfaceMetrics.listSide, SurfaceMetrics.subHeadingTrailing)
     }
 
-    /// §9: the symbol-and-time column's smallest width — one box (Running
-    /// rows, the Archive view's rows) 28pt at 13; the normal list's History
-    /// rows (star + more button, 4pt apart, the gap fixed) 44pt at 13.
+    /// §9: the symbol-and-time column's smallest width — one box (the
+    /// Archive view's rows) 28pt at 13; Running rows (star + status symbol)
+    /// and the normal list's History rows (star + more button), 4pt apart,
+    /// the gap fixed, 44pt at 13.
     func testSymbolColumnWidthAtEachTextSize() {
         for points in Self.textSizes {
             let scale = SurfaceScale(ratio: points / 13)
@@ -197,8 +198,8 @@ final class SurfaceScaleTests: XCTestCase {
         }
         XCTAssertEqual(SurfaceScale.base.rowSymbolColumnWidth(boxCount: 2), 44)
         XCTAssertEqual(SurfaceMetrics.rowSymbolBoxSpacing, 4)
-        let running = RowColumnSymbol.status(.idle, unreviewed: false)
-        XCTAssertEqual(running.boxes, [.status])
+        let running = RowColumnSymbol.status(.idle, unreviewed: false, star: .starrable)
+        XCTAssertEqual(running.boxes, [.star, .status], "the status symbol at the right end, the star left of it")
         XCTAssertEqual(RowColumnSymbol.star(isStarred: false).boxes, [.star, .moreButton],
                        "the more button at the right end, where a Running row's status symbol sits")
         XCTAssertEqual(RowColumnSymbol.moreButtonOnly.boxes, [.moreButton])

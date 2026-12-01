@@ -49,7 +49,13 @@ let pageTemplate = #"""
     --k: 1;
     --text:#1d1d1f; --text2:#6e6e73; --label2:#7c7c82; --line:#d9d9de;
     --card:rgba(127,127,127,.09); --codebg:rgba(127,127,127,.1);
-    --hl:rgba(255,213,0,.45); --hlcur:rgba(255,166,0,.75); --sel:#3478f6;
+    --hl:rgba(255,213,0,.45); --hlcur:rgba(255,166,0,.75);
+    /* Links and the fold buttons are the user's accent color (§4.6). WebKit's
+       own accent keyword resolves to the default blue rather than the user's
+       setting, so the app resolves controlAccentColor for the view's
+       appearance and sets this variable (setAccent); the value here only
+       covers the moment before that first call. */
+    --accent:#3478f6;
     /* The You label is the system blue (§4.6), resolved by WebKit for the
        view's effective appearance, so it follows light/dark by itself. */
     --you:-apple-system-blue;
@@ -148,7 +154,7 @@ let pageTemplate = #"""
     background:var(--codebg); padding:calc(2px * var(--k)) 5px; border-radius:4px; }
   pre code { background:none; padding:0; font-size:inherit; }
   .b { font-weight:600; } .i { font-style:italic; } .st { text-decoration:line-through; }
-  a { color:var(--sel); }
+  a { color:var(--accent); }
 
   /* Pipe table: cells wrap at ~28em; only a still-overflowing table scrolls
      inside itself (§4.6). */
@@ -159,7 +165,7 @@ let pageTemplate = #"""
     vertical-align:top; max-width:28em; overflow-wrap:break-word; white-space:normal; }
   .tbl th { border-top:0; font-weight:600; background:var(--card); }
 
-  .expand { border:0; background:transparent; color:var(--sel); font-size:calc(11px * var(--k));
+  .expand { border:0; background:transparent; color:var(--accent); font-size:calc(11px * var(--k));
     cursor:pointer; padding:0; font-family:inherit; display:block;
     margin:calc(2px * var(--k)) 0 calc(8px * var(--k)); }
   .band .expand { margin:calc(2px * var(--k)) 0 0; }
@@ -820,6 +826,11 @@ window.shiibarAPI = {
   },
   setTheme(dark) {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  },
+  // A style property, not a reload: scroll position and expanded messages
+  // stay as they are (§4.6).
+  setAccent(color) {
+    document.documentElement.style.setProperty('--accent', color);
   },
   markCopied,
   selectionRanges,

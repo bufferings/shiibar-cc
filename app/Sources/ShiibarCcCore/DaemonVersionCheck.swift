@@ -202,6 +202,14 @@ public final class DaemonVersionGate {
         }
     }
 
+    /// Ends a pending replacement because the bundled daemon was spawned by
+    /// another path (a reconnect that found the daemon stopped, §4.5). The
+    /// pending state only exists to spawn the bundled daemon once the old
+    /// one stops, so that spawn completes it.
+    public func endPendingReplacement() {
+        isReplacementPending = false
+    }
+
     /// A later attach while the replacement is pending: the old daemon has
     /// stopped (socket file gone or connection refused), so the bundled
     /// daemon is spawned and the replacement is complete; otherwise a

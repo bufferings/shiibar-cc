@@ -173,7 +173,7 @@ final class ArchiveStateTests: XCTestCase {
                        "a live conversation's row (`· running`)")
         XCTAssertEqual(s.visibleRows.first { $0.sessionID == "live" }?.showsRunningMark, true)
         XCTAssertEqual(items("s1"), [], "a Running row has no more button")
-        XCTAssertEqual(s.runningRows.first?.symbol.boxes, [.status])
+        XCTAssertEqual(s.runningRows.first?.symbol.boxes, [.star, .status], "the star left of the status symbol")
         XCTAssertEqual(s.recentRows.first?.symbol.boxes, [.star, .moreButton])
         XCTAssertEqual(RowMoreButton.tooltip, "More")
         XCTAssertEqual(RowMoreButton.accessibilityLabel, "More actions")

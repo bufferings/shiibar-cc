@@ -4,8 +4,8 @@
 // section" / "stars" / "search scope", §8.49, §8.60). "History rows" are
 // the Starred and Recent rows together (§4.5).
 // Everything a row view draws is precomputed here: three text lines, the
-// symbol-and-time column (status symbol with the unreviewed dot, or star,
-// and the elapsed time). Each row also carries the two action buttons the bottom panel shows while it is
+// symbol-and-time column (star and status symbol with the unreviewed dot,
+// or star and more button, and the elapsed time). Each row also carries the two action buttons the bottom panel shows while it is
 // selected (enabled state, tooltip and the daemon request they send); the row
 // itself shows none of them (§4.5 "action buttons"). The view layer only
 // lays these out.
@@ -160,15 +160,55 @@ public struct RowButton: Equatable, Sendable {
     }
 }
 
+/// The star of a Running row (§4.5 "the list has three sections", §4.6
+/// "stars"): left of the status symbol, shown and clicked like a History
+/// row's star.
+public enum RunningRowStar: Equatable, Sendable {
+    /// Starred: the filled yellow star, always visible; a click sends
+    /// `unstar`.
+    case starred
+    /// Not starred, the conversation is in the index: the outline star on
+    /// hover; a click sends `star` (position `bottom`).
+    case starrable
+    /// Not starred and the conversation is not in the index yet (before the
+    /// first message, so the daemon would answer `not_found` — §4.2), or
+    /// the entry has no session_id: a faint outline star on hover; a click
+    /// sends nothing.
+    case unavailable
+
+    /// The star's tooltip (§4.6 "stars").
+    public var tooltip: String {
+        switch self {
+        case .starred: return "Unstar"
+        case .starrable: return "Star"
+        case .unavailable: return Self.unavailableTooltip
+        }
+    }
+
+    /// Tooltip of the star of a Running row that cannot be starred (§4.6
+    /// "stars").
+    public static let unavailableTooltip = "Available after the first message"
+
+    /// The star of a Running row for session `sessionID` (§4.6 "stars"):
+    /// starred wins; otherwise starrable only while the conversation is in
+    /// the index (`isIndexed`) and the entry has a session_id.
+    public static func of(sessionID: String, stars: StarredList, isIndexed: Bool) -> RunningRowStar {
+        guard !sessionID.isEmpty else { return .unavailable }
+        if stars.contains(sessionID) { return .starred }
+        return isIndexed ? .starrable : .unavailable
+    }
+}
+
 /// The symbol at the top of the row's symbol-and-time column (§4.5 "the
-/// list has three sections", §4.6 "stars" / "Archive"): the status symbol
-/// on Running rows, the star (left of the more button) on the normal list's
-/// Starred and Recent rows, and nothing but the more button on the Archive
-/// view's rows. The star is smaller than the status symbol and centered in
-/// a box of the same size (§9).
+/// list has three sections", §4.6 "stars" / "Archive"): the star and the
+/// status symbol on Running rows, the star (left of the more button) on the
+/// normal list's Starred and Recent rows, and nothing but the more button on
+/// the Archive view's rows. The star is smaller than the status symbol and
+/// centered in a box of the same size (§9).
 public enum RowColumnSymbol: Equatable, Sendable {
-    /// Running row: status symbol, plus the blue dot when unreviewed.
-    case status(RowSymbolKind, unreviewed: Bool)
+    /// Running row: the star, then the status symbol, plus the blue dot
+    /// when unreviewed. Clicking the star never selects the row (§4.6).
+    case status(RowSymbolKind, unreviewed: Bool, star: RunningRowStar)
     /// Starred row (`isStarred`): a filled yellow star, always visible.
     /// Recent row: an outline star shown only while the row is hovered.
     /// Clicking the star toggles it and never selects the row (§4.6).
@@ -177,21 +217,24 @@ public enum RowColumnSymbol: Equatable, Sendable {
     /// (§4.6 "Archive view").
     case moreButtonOnly
 
-    /// Tooltip of the star (§4.6: `Star` / `Unstar`), nil otherwise.
+    /// Tooltip of the star (§4.6: `Star` / `Unstar`, and `Available after
+    /// the first message` on a Running row that cannot be starred), nil
+    /// when the row has no star.
     public var tooltip: String? {
         switch self {
-        case .status, .moreButtonOnly: return nil
+        case .moreButtonOnly: return nil
+        case .status(_, _, let star): return star.tooltip
         case .star(let isStarred): return isStarred ? "Unstar" : "Star"
         }
     }
 
     /// The symbol boxes at the top of the column, left to right (§4.5 "the
-    /// list has three sections"): the more button's box sits at the column's
-    /// right end, where a Running row's status symbol sits, and the star's
-    /// box left of it.
+    /// list has three sections"): the status symbol's box and the more
+    /// button's box sit at the column's right end, and the star's box left
+    /// of it.
     public var boxes: [RowColumnBox] {
         switch self {
-        case .status: return [.status]
+        case .status: return [.star, .status]
         case .star: return [.star, .moreButton]
         case .moreButtonOnly: return [.moreButton]
         }
@@ -715,9 +758,12 @@ public enum UnifiedListBuilder {
     }
 
     /// Build one Running row (§4.5). `title` is the matched search result's
-    /// title, if any. Returns nil for an `.unknown` status (clients ignore
+    /// title, if any; `star` is the row's star (§4.6 "stars", decided by
+    /// `runningRows`). Returns nil for an `.unknown` status (clients ignore
     /// unknown statuses — §4.2).
-    public static func runningRow(agent: Agent, title: String?, now: Int64, home: String?) -> UnifiedListRow? {
+    public static func runningRow(
+        agent: Agent, title: String?, star: RunningRowStar = .unavailable, now: Int64, home: String?
+    ) -> UnifiedListRow? {
         guard let symbol = RowSymbol.kind(for: agent.status) else { return nil }
         let label = CwdLabel.format(cwd: agent.cwd, home: home)
         let elapsed = max(0, now - agent.since)
@@ -739,7 +785,7 @@ public enum UnifiedListBuilder {
             labelLine: labelLine(label: label, runningMark: false),
             showsRunningMark: false,
             lastPrompt: prompt,
-            symbol: .status(symbol, unreviewed: agent.unreviewed),
+            symbol: .status(symbol, unreviewed: agent.unreviewed, star: star),
             primaryButton: primary,
             branchButton: branch,
             headerTitle: agent.sessionId.isEmpty ? rowTitle : runningTitle(agent: agent, title: title, label: label),
@@ -825,10 +871,19 @@ public enum UnifiedListBuilder {
     ///   term), only rows whose session_id is in `results` — rows with an
     ///   empty session_id are hidden;
     /// - unknown statuses dropped.
+    ///
+    /// The star (§4.6 "stars") counts a conversation as in the index when
+    /// its session_id is in `results`: a browse result lists every
+    /// conversation in the index (§4.2 `conversations_search`), and while
+    /// `isFiltered` only rows in `results` are shown. When `results` is a
+    /// filtered result but Running is shown unfiltered (`isFiltered` false),
+    /// a row outside the result reads as not in the index until a browse
+    /// result arrives.
     public static func runningRows(
         agents: [Agent],
         results: [ConversationSummary]?,
         isFiltered: Bool,
+        stars: StarredList = StarredList(),
         now: Int64,
         home: String?
     ) -> [UnifiedListRow] {
@@ -850,7 +905,9 @@ public enum UnifiedListBuilder {
                 return !agent.sessionId.isEmpty && resultIDs.contains(agent.sessionId)
             }
             .compactMap { agent in
-                runningRow(agent: agent, title: titles[agent.sessionId] ?? nil, now: now, home: home)
+                let star = RunningRowStar.of(
+                    sessionID: agent.sessionId, stars: stars, isIndexed: resultIDs.contains(agent.sessionId))
+                return runningRow(agent: agent, title: titles[agent.sessionId] ?? nil, star: star, now: now, home: home)
             }
     }
 
