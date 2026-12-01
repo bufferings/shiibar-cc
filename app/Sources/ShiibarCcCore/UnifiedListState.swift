@@ -829,7 +829,10 @@ public struct UnifiedListState: Equatable, Sendable {
             hint: drag?.section == .recent ? ListHeadingModel.starHint : nil,
             isDropTarget: drag?.indicator == .heading(.starred))))
         if starredOpen {
-            blocks.append(.frame(ListFrameModel(id: .starred, rows: starredRows)))
+            var lineShown = false
+            if case .line = drag?.indicator { lineShown = true }
+            blocks.append(.frame(ListFrameModel(
+                id: .starred, rows: starredRows, isEmphasized: drag?.section == .recent && lineShown)))
         }
         if !recentRows.isEmpty {
             let recentOpen = isHeadingOpen(.recent)
@@ -958,7 +961,8 @@ public struct UnifiedListState: Equatable, Sendable {
     /// Whether the selection is active (§4.5 "row selection"): the keys act
     /// on the list — the surface is key and the list has focus. Inactive
     /// while the search field has focus or the surface is not key. The
-    /// selected row looks the same either way; a click on the selected row
+    /// selected row's ground is the accent tint while active and the
+    /// unemphasized selection color while not; a click on the selected row
     /// deselects it only while active (§4.5 "row click").
     public var isSelectionActive: Bool { isSurfaceKey && !isSearchFieldFocused }
 

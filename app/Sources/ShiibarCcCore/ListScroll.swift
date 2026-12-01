@@ -1,6 +1,7 @@
 // The list's scroll decisions (DESIGN.md §4.5 "row selection": reveal the
 // selected row by the minimum scroll; "the popover and the window share one
-// state": the list scroll position). The app target only reports geometry
+// state": the list scroll position; the line at the list's top edge while it
+// is scrolled). The app target only reports geometry
 // (the visible part of the list and the rows' frames, in list-content
 // coordinates with y growing downward) and applies the offset decided here.
 
@@ -59,6 +60,20 @@ public struct ListViewport: Equatable, Sendable {
     /// A top offset kept inside the valid range (the row drag's
     /// auto-scroll — §4.5 "row drag").
     public func clampedTop(_ value: Double) -> Double { clamped(value) }
+
+    /// The content's top is above the list's top edge (§4.5 "line at the
+    /// list's top edge"). At the very top,
+    /// and while the list is pulled down past it (an elastic scroll), the
+    /// content's top is not above the edge.
+    public var isScrolledFromTop: Bool { top > 0 }
+
+    /// Whether the line at the list's top edge is drawn: only in one
+    /// column (the popover and the one-column window), while scrolled from
+    /// the top. In two columns the header row's boundary line already sits
+    /// right above the list (§4.5 "line at the list's top edge").
+    public static func drawsTopEdgeLine(isScrolledFromTop: Bool, columns: ColumnMode) -> Bool {
+        isScrolledFromTop && columns == .one
+    }
 }
 
 /// The shared list scroll position (§4.5): the row at the top edge of the
@@ -91,32 +106,25 @@ public struct ListScrollAnchor: Equatable, Sendable {
 }
 
 /// §4.5 "row selection": when the selected row is outside the visible range,
-/// scroll by the minimum amount that brings the whole row into view — its
-/// card and the selection ring outside it (`outset` on each side), so the
-/// ring is never cut at the list's visible edge. The
+/// scroll by the minimum amount that brings the whole row into view. The
 /// first row of the whole list instead scrolls the list to its very top, even
 /// when the row is already visible, so the section header above it shows.
 public enum ListReveal {
     /// The new top offset, or nil when no scroll is needed. A row taller than
     /// the viewport aligns its top. `isFirstRow` marks the first row of the
     /// whole list (in display order): its target is the smallest valid top
-    /// offset, and nil only when the list is already there. `outset`: how
-    /// far the selection ring reaches outside the row's card, above and
-    /// below.
-    public static func revealTop(viewport: ListViewport, row: ListRowExtent, isFirstRow: Bool = false,
-                                 outset: Double = 0) -> Double? {
+    /// offset, and nil only when the list is already there.
+    public static func revealTop(viewport: ListViewport, row: ListRowExtent, isFirstRow: Bool = false) -> Double? {
         if isFirstRow {
             let top = viewport.clamped(0)
             return top == viewport.top ? nil : top
         }
-        let rowTop = row.top - outset
-        let rowBottom = row.bottom + outset
         let visibleBottom = viewport.top + viewport.height
         let target: Double
-        if rowTop < viewport.top || rowBottom - rowTop > viewport.height {
-            target = rowTop
-        } else if rowBottom > visibleBottom {
-            target = rowBottom - viewport.height
+        if row.top < viewport.top || row.bottom - row.top > viewport.height {
+            target = row.top
+        } else if row.bottom > visibleBottom {
+            target = row.bottom - viewport.height
         } else {
             return nil
         }
