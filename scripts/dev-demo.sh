@@ -18,13 +18,13 @@
 #            root, resets the Automation (AppleEvents) permission of the demo
 #            bundle identifier, and relaunches the installed app normally.
 #
-# Why a copy with its own bundle identifier: the app keeps its settings in
-# the UserDefaults domain of its bundle identifier, and when the full
-# conversation list loads it drops the stars and archive entries of
-# conversations that are not in it. Run on the real domain with the demo
-# HOME, it would rewrite the real stars and archive lists. The copy uses
-# DEMO_ID's domain, which start creates and cleanup deletes; the real
-# domain is never read or written.
+# Why a copy with its own bundle identifier: the app keeps its settings
+# (display settings, window layout, Login Item state) in the UserDefaults
+# domain of its bundle identifier. The copy uses DEMO_ID's domain, which
+# start creates and cleanup deletes, so the screenshots show the default
+# settings and the real domain is never read or written. Stars and archive
+# entries live in the daemon's state dir, which the demo replaces with its
+# own.
 #
 # The copy lives in DEMO_APP_DIR under ~/Library/Caches, not in the demo
 # root: the notification service does not accept a client whose bundle is
@@ -43,10 +43,13 @@
 # and daemon parts against a daemon started by hand on the demo state dir
 # with the stub `claude` first on PATH
 # (`PATH=<root>/bin:$PATH SHIIBAR_CC_STATE_DIR=<root>/state shiibar-ccd --foreground`).
+# In this mode `start` does not star the Starred rows; it prints the
+# `conversations star` command to run, once that daemon is up, for each
+# Starred row in order.
 # SHIIBAR_CC_DEMO_HOOK overrides the shiibar-cc-hook binary used for the
 # hook reports, and SHIIBAR_CC_DEMO_CLI the shiibar-cc binary used for
-# `seen` and `remove` (default for each: the copy's bundled one, else the
-# installed app's, else the one on PATH).
+# `conversations star`, `seen` and `remove` (default for each: the copy's
+# bundled one, else the installed app's, else the one on PATH).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -142,9 +145,10 @@ find_helper() { # find_helper <name> <override>
   fi
 }
 
-# Sets CLI to the shiibar-cc binary (seen, remove) and HOOK to the
-# shiibar-cc-hook binary (the hook reports). Called as a plain statement
-# (not in a command substitution) so a missing binary stops the script.
+# Sets CLI to the shiibar-cc binary (conversations star, seen, remove)
+# and HOOK to the shiibar-cc-hook binary (the hook reports). Called as a
+# plain statement (not in a command substitution) so a missing binary
+# stops the script.
 CLI=""
 HOOK=""
 resolve_cli() {
@@ -294,15 +298,28 @@ assert_demo_bundle() { # assert_demo_bundle <app>
   fi
 }
 
-# A fresh DEMO_ID domain, so screenshots use the default settings, plus:
-# - didAutoRegisterLoginItem: the app registers itself as a Login Item on
-#   its first bundled launch unless this is set (ShiibarCcMenuBarApp.swift,
-#   performFirstLaunchLoginItemAutoRegistrationIfNeeded);
-# - starredSessionList: the Starred section's session ids, top to bottom.
+# A fresh DEMO_ID domain, so screenshots use the default settings, plus
+# didAutoRegisterLoginItem: the app registers itself as a Login Item on its
+# first bundled launch unless this is set (ShiibarCcMenuBarApp.swift,
+# performFirstLaunchLoginItemAutoRegistrationIfNeeded).
 prepare_demo_defaults() {
   defaults delete "$DEMO_ID" >/dev/null 2>&1 || true
   defaults write "$DEMO_ID" cc.shiibar.didAutoRegisterLoginItem -bool true
-  defaults write "$DEMO_ID" cc.shiibar.starredSessionList -array "${SID_STARRED[@]}"
+}
+
+# Stars the SID_STARRED conversations in the demo daemon, top to bottom.
+# The daemon keeps the stars in the demo state dir (DESIGN.md §4.2) and
+# rejects a star with not_found until its conversation index has the
+# conversation, so each star is retried while the daemon builds the index.
+star_demo_conversations() { # star_demo_conversations <root>
+  local root="$1" sid i
+  for sid in "${SID_STARRED[@]}"; do
+    for ((i = 0; ; i++)); do
+      demo_cli "$root" conversations star "$sid" --bottom >/dev/null 2>&1 && break
+      [ "$i" -lt 50 ] || die "the demo daemon did not accept the star of $sid"
+      sleep 0.2
+    done
+  done
 }
 
 # Deletes the DEMO_ID domain with `defaults delete` (through cfprefsd), then
@@ -346,7 +363,9 @@ cmd_start() {
   if [ "$NO_APP" = "1" ]; then
     echo "SHIIBAR_CC_DEMO_NO_APP=1: not stopping or launching any app. Start a daemon with"
     echo "  PATH=$root/bin:\$PATH SHIIBAR_CC_STATE_DIR=$root/state shiibar-ccd --foreground"
-    echo "(its reconcile must find the stub claude first on PATH)."
+    echo "(its reconcile must find the stub claude first on PATH). Then star the Starred rows with"
+    echo "  HOME=$root/home SHIIBAR_CC_STATE_DIR=$root/state shiibar-cc conversations star <session-id> --bottom"
+    echo "for each of ${SID_STARRED[*]}, in this order."
     return 0
   fi
 
@@ -375,6 +394,8 @@ cmd_start() {
   if ! wait_for_socket "$root" 75; then
     die "the demo daemon did not come up (see $root/run/app.log and $root/state/)"
   fi
+  resolve_cli
+  star_demo_conversations "$root"
   # The app runs a reconcile right after connecting; it would remove rows
   # staged before it finishes.
   sleep 3

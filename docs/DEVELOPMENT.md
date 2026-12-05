@@ -240,11 +240,12 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   - `start`: 一時フォルダ(`/tmp/shiibar-cc-demo.XXXXXX`。場所は `~/Library/Caches/cc.shiibar.menubar.demo.current` に記録する)に、
     サンプルの会話 10 件を持つ撮影用の HOME(`.claude/projects`)、空の状態ディレクトリ、失敗を返すだけの `claude` を作成する。
     `scripts/dev-install.sh` で配置したアプリ(`~/Applications/Shiibar CC(Dev).app`)を `~/Library/Caches/cc.shiibar.menubar.demo/Shiibar CC Demo.app` にコピーし、コピーの bundle identifier を
-    `cc.shiibar.menubar.demo` に、表示名(`CFBundleName` と `CFBundleDisplayName`)をリリースと同じ `Shiibar CC` に変更して、署名し直す。`cc.shiibar.menubar.demo` の設定に、ログイン項目の自動登録を実行済みとする値と、
-    サンプルの会話 2 件のスターを書き込む。インストール済みのアプリと daemon を停止し、コピーを LaunchServices に登録して、
-    `open -n --env` で、`HOME`、`SHIIBAR_CC_STATE_DIR`、`PATH`(失敗を返す `claude` が先頭)を一時フォルダに設定して起動する
-  - **コピーを使用する理由**: アプリの設定(スター、Archive、表示の設定)は、bundle identifier ごとの保存先にある。アプリは、
-    一覧に無い会話のスターを削除して保存するので、インストール済みのアプリをサンプルの会話で起動すると、実際のスターの一覧が失われる。
+    `cc.shiibar.menubar.demo` に、表示名(`CFBundleName` と `CFBundleDisplayName`)をリリースと同じ `Shiibar CC` に変更して、署名し直す。`cc.shiibar.menubar.demo` の設定に、ログイン項目の自動登録を実行済みとする値を
+    書き込む。インストール済みのアプリと daemon を停止し、コピーを LaunchServices に登録して、
+    `open -n --env` で、`HOME`、`SHIIBAR_CC_STATE_DIR`、`PATH`(失敗を返す `claude` が先頭)を一時フォルダに設定して起動する。
+    daemon が起動したら、撮影用の daemon に、サンプルの会話 2 件のスターを付ける(`shiibar-cc conversations star`)
+  - **コピーを使用する理由**: アプリの設定(表示の設定、ウィンドウの配置、ログイン項目の登録の状態)は、bundle identifier ごとの保存先にある。
+    コピーは撮影用の保存先を使用するので、スクリーンショットは既定の設定で表示され、インストール済みのアプリの設定は変更されない。スターと Archive は daemon の状態ディレクトリにあり、撮影用の環境は別の状態ディレクトリを使用する。
     スクリプトは、撮影用の HOME では、identifier が撮影用の値でないアプリを起動しない
   - **コピーを `~/Library/Caches` に配置する理由**: 通知の仕組みは、バンドルが `/tmp` にあるアプリを受け付けない
     (通知の許可の確認も、通知も表示されない。2026-11-22 に、macOS 27.2 で確認)。初回の起動で、通知の許可の確認が表示される
@@ -262,9 +263,25 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   - 撮影用のアプリのログの subsystem は `cc.shiibar.menubar.demo` である
   - `SHIIBAR_CC_DEMO_NO_APP=1` を指定すると、アプリのコピーの作成と、アプリの停止と起動を除く処理だけを実行する(データだけを確認する場合に使用する)。
     daemon は `PATH=<一時フォルダ>/bin:$PATH SHIIBAR_CC_STATE_DIR=<一時フォルダ>/state shiibar-ccd --foreground` で手動で起動する
-    (daemon は起動時と定期に reconcile を実行するので、失敗を返す `claude` を `PATH` の先頭に配置する。`start` が表示する)。hook の報告に使用する `shiibar-cc-hook` は `SHIIBAR_CC_DEMO_HOOK` で、`seen` と `remove` に使用する `shiibar-cc` は `SHIIBAR_CC_DEMO_CLI` で指定できる
-  - **撮影の注意**: 選択中の行は、画面が key でない間は灰色で表示される(DESIGN.md §4.5「行の選択」)。撮影のツールの操作で
-    key が移動する場合は、タイマー付きの撮影を使用し、カウントダウンの間に画面をクリックする。working の状態記号は形が変化する
+    (daemon は起動時と定期に reconcile を実行するので、失敗を返す `claude` を `PATH` の先頭に配置する。`start` が表示する)。この指定では `start` はスターを付けないので、daemon の起動後に `shiibar-cc conversations star` で、表示された順に付ける(`start` がコマンドを表示する)。hook の報告に使用する `shiibar-cc-hook` は `SHIIBAR_CC_DEMO_HOOK` で、`conversations star`、`seen`、`remove` に使用する `shiibar-cc` は `SHIIBAR_CC_DEMO_CLI` で指定できる
+  - **撮影の手順**: 画面全体を `screencapture -x` で撮影し、`sips -c <高さ> <幅> --cropOffset <y> <x>` で切り抜く(どちらも macOS に含まれる)。
+    アプリの操作は `scripts/screenshot/` のスクリプトで行う(`swift scripts/screenshot/<名前>.swift` で実行する。使い方は各ファイルの先頭のコメント)。
+    - `windows.swift`: 画面上のウィンドウの位置と大きさ(ポイント)を一覧する。切り抜く範囲を決めるのに使用する
+    - `click.swift` / `scroll.swift`: 指定した位置をクリック / スクロールする。クリックの回数に 0 を指定すると、ポインタの移動だけを行う
+    - `fillbar.swift`: 切り抜いた画像の、メニューバーの帯にある、ほかのアプリのアイコンを、同じ行の左右の色で塗りつぶす
+    - 前提: ターミナルのアプリに、画面収録(無いと空の画像になる)、アクセシビリティ(クリック、スクロール、System Events による画面の操作)、System Events のオートメーションの許可が必要である。
+      画面のロック中は撮影できない。システムのアクセントカラーは既定の青、メニューバーの時計は時刻だけの表示で撮影する
+    - 選択中の行は、画面が key でない間は灰色で表示される(DESIGN.md §4.5「行の選択」)。スクリプトのクリックと `screencapture` は
+      ターミナルを前面にしないが、ターミナルへの入力はターミナルを前面にして、ポップオーバーを閉じる。そのため、1 枚の撮影に必要な操作
+      (ターミナルを隠す、クリック、待ち時間、撮影)は、1 行のコマンドにつないで実行し、実行の後はターミナルを操作しない
+    - 撮影の前に、撮影用のアプリのアイコンを、メニューバーの右端(コントロールセンターの左)に ⌘ を押しながらドラッグする
+      (位置は撮影用のアプリの設定に保存され、`cleanup` で削除される)。ターミナルは System Events で `visible` を `false` にして隠す。
+      ステータス項目の位置は、System Events の `menu bar items of menu bar 2`(撮影用のアプリのプロセス)で取得する
+    - 順序: `stage` の後、その waiting の通知が消えてから、`banner` を実行し、約 3 秒後に完了の通知を撮影する。続けて、ポップオーバー、ウィンドウの順に撮影する。
+      ポップオーバーの高さは `defaults write cc.shiibar.menubar.demo cc.shiibar.popoverHeight -float <ポイント>` で指定し、ポップオーバーを開き直す。
+      ウィンドウの大きさと位置は、System Events で 1 つずつ設定する(同時に設定するとエラーになる)
+    - 座標: スクリプトの位置の引数と `windows.swift` の出力はポイント、`sips` と `fillbar.swift` の引数は画像のピクセル(Retina のディスプレイでは 2 倍)である
+    - working の状態記号は形が変化するので、間隔を空けて数枚撮影し、形が分かる画像を選ぶ
   - 見た目を変更したリリースの後は、撮影し直す
 
 ## アイコンまわりの開発メモ
