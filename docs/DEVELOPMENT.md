@@ -264,8 +264,24 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
   - `SHIIBAR_CC_DEMO_NO_APP=1` を指定すると、アプリのコピーの作成と、アプリの停止と起動を除く処理だけを実行する(データだけを確認する場合に使用する)。
     daemon は `PATH=<一時フォルダ>/bin:$PATH SHIIBAR_CC_STATE_DIR=<一時フォルダ>/state shiibar-ccd --foreground` で手動で起動する
     (daemon は起動時と定期に reconcile を実行するので、失敗を返す `claude` を `PATH` の先頭に配置する。`start` が表示する)。この指定では `start` はスターを付けないので、daemon の起動後に `shiibar-cc conversations star` で、表示された順に付ける(`start` がコマンドを表示する)。hook の報告に使用する `shiibar-cc-hook` は `SHIIBAR_CC_DEMO_HOOK` で、`conversations star`、`seen`、`remove` に使用する `shiibar-cc` は `SHIIBAR_CC_DEMO_CLI` で指定できる
-  - **撮影の注意**: 選択中の行は、画面が key でない間は灰色で表示される(DESIGN.md §4.5「行の選択」)。撮影のツールの操作で
-    key が移動する場合は、タイマー付きの撮影を使用し、カウントダウンの間に画面をクリックする。working の状態記号は形が変化する
+  - **撮影の手順**: 画面全体を `screencapture -x` で撮影し、`sips -c <高さ> <幅> --cropOffset <y> <x>` で切り抜く(どちらも macOS に含まれる)。
+    アプリの操作は `scripts/screenshot/` のスクリプトで行う(`swift scripts/screenshot/<名前>.swift` で実行する。使い方は各ファイルの先頭のコメント)。
+    - `windows.swift`: 画面上のウィンドウの位置と大きさ(ポイント)を一覧する。切り抜く範囲を決めるのに使用する
+    - `click.swift` / `scroll.swift`: 指定した位置をクリック / スクロールする。クリックの回数に 0 を指定すると、ポインタの移動だけを行う
+    - `fillbar.swift`: 切り抜いた画像の、メニューバーの帯にある、ほかのアプリのアイコンを、同じ行の左右の色で塗りつぶす
+    - 前提: ターミナルのアプリに、画面収録(無いと空の画像になる)、アクセシビリティ(クリック、スクロール、System Events による画面の操作)、System Events のオートメーションの許可が必要である。
+      画面のロック中は撮影できない。システムのアクセントカラーは既定の青、メニューバーの時計は時刻だけの表示で撮影する
+    - 選択中の行は、画面が key でない間は灰色で表示される(DESIGN.md §4.5「行の選択」)。スクリプトのクリックと `screencapture` は
+      ターミナルを前面にしないが、ターミナルへの入力はターミナルを前面にして、ポップオーバーを閉じる。そのため、1 枚の撮影に必要な操作
+      (ターミナルを隠す、クリック、待ち時間、撮影)は、1 行のコマンドにつないで実行し、実行の後はターミナルを操作しない
+    - 撮影の前に、撮影用のアプリのアイコンを、メニューバーの右端(コントロールセンターの左)に ⌘ を押しながらドラッグする
+      (位置は撮影用のアプリの設定に保存され、`cleanup` で削除される)。ターミナルは System Events で `visible` を `false` にして隠す。
+      ステータス項目の位置は、System Events の `menu bar items of menu bar 2`(撮影用のアプリのプロセス)で取得する
+    - 順序: `stage` の後、その waiting の通知が消えてから、`banner` を実行し、約 3 秒後に完了の通知を撮影する。続けて、ポップオーバー、ウィンドウの順に撮影する。
+      ポップオーバーの高さは `defaults write cc.shiibar.menubar.demo cc.shiibar.popoverHeight -float <ポイント>` で指定し、ポップオーバーを開き直す。
+      ウィンドウの大きさと位置は、System Events で 1 つずつ設定する(同時に設定するとエラーになる)
+    - 座標: スクリプトの位置の引数と `windows.swift` の出力はポイント、`sips` と `fillbar.swift` の引数は画像のピクセル(Retina のディスプレイでは 2 倍)である
+    - working の状態記号は形が変化するので、間隔を空けて数枚撮影し、形が分かる画像を選ぶ
   - 見た目を変更したリリースの後は、撮影し直す
 
 ## アイコンまわりの開発メモ
