@@ -34,6 +34,15 @@ struct ConversationsSearchField: NSViewRepresentable {
 
     static let placeholder = "Search (2+ characters)"
 
+    /// The field takes the width the header row proposes, down to zero: it
+    /// is the part of the row that gives way, so the counter and the
+    /// buttons keep their sizes inside a narrow window at a large text size
+    /// (§4.5 "header row"). Without this, the text field's constraints set a
+    /// floor and the field would overlap the Refresh button.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: SearchFieldView, context: Context) -> CGSize? {
+        CGSize(width: max(0, proposal.width ?? 0), height: scale.searchFieldHeight)
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text)
     }
@@ -210,6 +219,10 @@ final class SearchFieldView: NSView {
             equalTo: trailingAnchor, constant: -Self.horizontalPadding)
         textTrailingToClearButton = textField.trailingAnchor.constraint(
             equalTo: clearButton.leadingAnchor, constant: -Self.clearButtonSpacing)
+        // Below required: when the row squeezes the field narrower than its
+        // insets, the text field collapses instead of breaking constraints.
+        textTrailingToPadding.priority = NSLayoutConstraint.Priority(999)
+        textTrailingToClearButton.priority = NSLayoutConstraint.Priority(999)
         clearButtonWidth = clearButton.widthAnchor.constraint(equalToConstant: scale.searchClearButton)
         clearButtonHeight = clearButton.heightAnchor.constraint(equalToConstant: scale.searchClearButton)
         NSLayoutConstraint.activate([

@@ -436,7 +436,11 @@ final class MainSurfaceModelTests: XCTestCase {
             XCTAssertEqual(model.messageText, "Refreshing\u{2026}", c.name)
             XCTAssertEqual(spy.searches.count, searchesBefore + 1, c.name)
             XCTAssertEqual(reconciles.count, 1, c.name)
-            XCTAssertEqual(model.list.paneSize, c.paneOpen ? .normal : .minimized, "\(c.name): the pane stays")
+            // Choosing the right layout brings a minimized bottom pane to
+            // normal (§4.5 "pane layout": switching), so the window case
+            // starts at normal; ⌘R itself leaves the step as it is.
+            let expectedSize: PaneSize = (c.paneOpen || c.surface == .window) ? .normal : .minimized
+            XCTAssertEqual(model.list.paneSize, expectedSize, "\(c.name): the pane stays")
         }
     }
 
@@ -794,7 +798,9 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: MainSurfaceDefaultsKeys.bottomPaneSize), "normal")
         XCTAssertNotNil(model.list.listBottomPanel?.buttons, "the panel stays under the pane")
 
-        // ⌘↑ with list focus does the same.
+        // ⌘↑ with list focus does the same, from the same minimized start
+        // (the band click above saved the normal step).
+        defaults.startWithTheListOnly()
         let viaKey = makeModel()
         openPopover(viaKey, delivering: ["a", "b"])
         viaKey.rowClicked(.conversation(sessionID: "a"))

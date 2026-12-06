@@ -676,7 +676,8 @@ final class CardDragTests: XCTestCase {
         var context = populated().keyContext(isPopover: true, hasMarkedText: false)
         context.cardDragging = true
         let consumed: [(ListKey, ListKeyModifiers)] = [
-            (.upArrow, []), (.downArrow, [.option]), (.leftArrow, []), (.rightArrow, []), (.returnKey, []),
+            (.upArrow, []), (.downArrow, []), (.upArrow, [.command]), (.downArrow, [.command]),
+            (.leftArrow, []), (.rightArrow, []), (.returnKey, []), (.other(charactersIgnoringModifiers: " "), []),
             (.returnKey, [.command]), (.delete, []), (.other(charactersIgnoringModifiers: "a"), []),
             (.other(charactersIgnoringModifiers: "f"), [.command]), (.other(charactersIgnoringModifiers: "r"), [.command]),
             (.other(charactersIgnoringModifiers: "="), [.command]), (.other(charactersIgnoringModifiers: "g"), [.command]),
@@ -686,6 +687,8 @@ final class CardDragTests: XCTestCase {
         }
         XCTAssertEqual(UnifiedListKeys.decide(key: .other(charactersIgnoringModifiers: "c"), modifiers: [.command],
                                               context: context), .passThrough, "a key outside the table")
+        XCTAssertEqual(UnifiedListKeys.decide(key: .downArrow, modifiers: [.option], context: context), .passThrough,
+                       "⌥↓ is not in the table")
     }
 
     // MARK: - Hit testing
