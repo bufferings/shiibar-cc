@@ -101,16 +101,14 @@ final class TextSizeTests: XCTestCase {
         }
     }
 
-    /// §9: the threshold is 600pt at every text size (the column mode
-    /// takes no text size).
-    func testTwoColumnThresholdDoesNotFollowTheTextSize() {
-        XCTAssertEqual(ColumnMode.twoColumnMinimumWidth, 600)
+    /// §9: the right layout's minimum window width is 520pt at every text
+    /// size (it takes no text size).
+    func testRightLayoutMinimumDoesNotFollowTheTextSize() {
+        XCTAssertEqual(MainWindowMetrics.rightLayoutMinimumWidth, 520)
         for points in [9, 13, 18] {
             let size = TextSize(clamping: points)
-            XCTAssertGreaterThan(size.listColumnWidth + ListColumnWidth.paneMinimum, 600,
-                                 "\(points): the default list width does not set the threshold")
+            XCTAssertGreaterThan(size.listColumnWidth + ListColumnWidth.paneMinimum, 520,
+                                 "\(points): the default list width does not set the minimum")
         }
-        XCTAssertEqual(ColumnMode.forWindowWidth(599.5), .one)
-        XCTAssertEqual(ColumnMode.forWindowWidth(600), .two)
     }
 }

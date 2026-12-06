@@ -228,9 +228,8 @@ const mm = document.getElementById('mm');
 const topShadow = document.getElementById('topshadow');
 const post = m => window.webkit.messageHandlers.shiibar.postMessage(m);
 
-// Keyboard scrolling (DESIGN.md §4.5 "key operations": ↑ / ↓, Space and
-// Page Up / Page Down scroll the conversation on the one-column detail
-// page). WebKit scrolls the focused element's scroller; with nothing
+// Keyboard scrolling (DESIGN.md §4.5 "key operations": Space and Page Up /
+// Page Down scroll the conversation). WebKit scrolls the focused element's scroller; with nothing
 // focused it tries the document, which never scrolls here (#doc is the
 // scroller). So a key that arrives with nothing focused focuses #doc first
 // (no scroll, no selection change) and WebKit's default handling of the

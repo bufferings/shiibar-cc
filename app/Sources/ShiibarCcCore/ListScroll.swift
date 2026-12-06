@@ -67,12 +67,13 @@ public struct ListViewport: Equatable, Sendable {
     /// content's top is not above the edge.
     public var isScrolledFromTop: Bool { top > 0 }
 
-    /// Whether the line at the list's top edge is drawn: only in one
-    /// column (the popover and the one-column window), while scrolled from
-    /// the top. In two columns the header row's boundary line already sits
-    /// right above the list (§4.5 "line at the list's top edge").
-    public static func drawsTopEdgeLine(isScrolledFromTop: Bool, columns: ColumnMode) -> Bool {
-        isScrolledFromTop && columns == .one
+    /// Whether the line at the list's top edge is drawn: only in the bottom
+    /// layout (the popover, and the window in the bottom layout), while
+    /// scrolled from the top. In the right layout the line under the header
+    /// row already sits right above the list (§4.5 "line at the list's top
+    /// edge").
+    public static func drawsTopEdgeLine(isScrolledFromTop: Bool, layout: PaneLayout) -> Bool {
+        isScrolledFromTop && layout == .bottom
     }
 }
 

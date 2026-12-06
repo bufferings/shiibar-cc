@@ -1,0 +1,530 @@
+// The split between the list and the conversation pane, and the controls
+// that set it (DESIGN.md §4.5 "pane layout" / "bottom pane" / "column
+// boundary drag", §8.53, §8.78, §9; docs/window-design.html "right layout",
+// "bottom layout"): the divider band with its grip, the window header
+// row's two layout icons, and the bottom pane's title row with ⌄ / ⌃. The
+// step and height arithmetic lives in ShiibarCcCore (`PaneSize`,
+// `BottomPane`, `ListColumnWidth`); the model owns what is remembered.
+
+import AppKit
+import ShiibarCcCore
+import SwiftUI
+
+// MARK: - Split
+
+/// The list and the pane with the divider band between them. The list and
+/// the pane are placed by one `Layout` in both layouts, so a layout switch
+/// keeps their view identities (the list's scroll position, the pane's web
+/// view host). Only this view observes the list column width, so a band
+/// drag re-lays out the split without re-evaluating the rest of the
+/// surface.
+struct PaneSplitView<ListPart: View, PanePart: View>: View {
+    @ObservedObject var model: MainSurfaceModel
+    @ObservedObject var columnWidth: ListColumnWidthStore
+    let layout: PaneLayout
+    let textSize: TextSize
+    let width: CGFloat
+    @ViewBuilder let list: ListPart
+    @ViewBuilder let pane: PanePart
+    /// The pane block's height while the bottom band is dragged (nil = the
+    /// step's height).
+    @State private var dragHeight: CGFloat?
+    @State private var dragStartHeight: CGFloat = 0
+    @Environment(\.surfaceScale) private var scale
+
+    private var band: CGFloat { CGFloat(BottomPane.bandThickness) }
+
+    /// The band and the title row: the least the normal step shows.
+    private var minimumPaneHeight: CGFloat { band + scale.bottomPaneTitleRowHeight }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let area = geometry.size.height
+            let listWidth = layout == .right
+                ? CGFloat(columnWidth.shownWidth(windowWidth: Double(width), textSize: textSize))
+                : width
+            SplitLayout(
+                layout: layout,
+                listWidth: listWidth,
+                paneBlockHeight: layout == .bottom ? (dragHeight ?? stepHeight(area: area)) : 0,
+                band: band
+            ) {
+                list.clipped()
+                DividerBandView(layout: layout)
+                    .overlay(dragArea(area: area))
+                pane.clipped()
+            }
+        }
+    }
+
+    /// The pane block's height at the current step (§4.5 "bottom pane").
+    private func stepHeight(area: CGFloat) -> CGFloat {
+        CGFloat(BottomPane.height(
+            size: model.list.paneSize, fraction: model.bottomPaneFraction,
+            area: Double(area), minimumHeight: Double(minimumPaneHeight)))
+    }
+
+    @ViewBuilder
+    private func dragArea(area: CGFloat) -> some View {
+        switch layout {
+        case .right:
+            // §4.5 "column boundary drag": the band moves the list column's
+            // edge; a double click returns it to the default width.
+            DividerBandDragArea(
+                layout: .right,
+                onBegin: { columnWidth.beginDrag(windowWidth: Double(width), textSize: textSize) },
+                onDrag: { delta in columnWidth.updateDrag(delta: delta, windowWidth: Double(width)) },
+                onEnd: { _ in columnWidth.endDrag() },
+                onCancel: { columnWidth.cancelDrag() },
+                onDoubleClick: { columnWidth.resetToDefault() }
+            )
+        case .bottom:
+            // §4.5 "bottom pane": the pane follows the band and stays where
+            // it is released (near either end it minimizes or maximizes); a
+            // click on the minimized band opens it; a double click goes back
+            // to the default height.
+            DividerBandDragArea(
+                layout: .bottom,
+                onBegin: { dragStartHeight = stepHeight(area: area) },
+                onDrag: { delta in
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        dragHeight = min(max(dragStartHeight + CGFloat(delta), band), area)
+                    }
+                },
+                onEnd: { moved in
+                    if moved, let height = dragHeight {
+                        model.paneBandReleased(
+                            height: Double(height), area: Double(area), minimumHeight: Double(minimumPaneHeight))
+                    } else if !moved {
+                        model.paneBandClicked()
+                    }
+                    dragHeight = nil
+                },
+                onCancel: { dragHeight = nil },
+                onDoubleClick: { model.paneBandDoubleClicked() }
+            )
+        }
+    }
+}
+
+/// Places the split's three subviews — the list, the band, the pane — side
+/// by side (the right layout) or one above the other (the bottom layout).
+/// `paneBlockHeight` is the band and the pane together, in the bottom
+/// layout only.
+private struct SplitLayout: Layout {
+    let layout: PaneLayout
+    let listWidth: CGFloat
+    let paneBlockHeight: CGFloat
+    let band: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let frames: [CGRect]
+        switch layout {
+        case .right:
+            let list = min(listWidth, max(0, bounds.width - band))
+            frames = [
+                CGRect(x: bounds.minX, y: bounds.minY, width: list, height: bounds.height),
+                CGRect(x: bounds.minX + list, y: bounds.minY, width: band, height: bounds.height),
+                CGRect(x: bounds.minX + list + band, y: bounds.minY,
+                       width: max(0, bounds.width - list - band), height: bounds.height),
+            ]
+        case .bottom:
+            let block = min(max(paneBlockHeight, band), bounds.height)
+            let listHeight = bounds.height - block
+            frames = [
+                CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: listHeight),
+                CGRect(x: bounds.minX, y: bounds.minY + listHeight, width: bounds.width, height: band),
+                CGRect(x: bounds.minX, y: bounds.minY + listHeight + band,
+                       width: bounds.width, height: max(0, block - band)),
+            ]
+        }
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(at: frame.origin, anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
+// MARK: - Divider band
+
+/// The divider band (window-design.html `.divider` / `.vdivider`): the
+/// heading band's ground with a 1pt line along each long edge and a grip at
+/// its center (§9 sizes). Horizontal in the bottom layout, vertical in the
+/// right layout.
+struct DividerBandView: View {
+    let layout: PaneLayout
+    @State private var hovering = false
+
+    var body: some View {
+        let grip = RoundedRectangle(cornerRadius: 2)
+            .fill(Color.gray.opacity(hovering ? 0.7 : 0.45))
+        ZStack {
+            SurfaceColors.sectionBand
+            if layout == .bottom {
+                VStack(spacing: 0) {
+                    Rectangle().fill(SurfaceColors.line).frame(height: 1)
+                    Spacer(minLength: 0)
+                    Rectangle().fill(SurfaceColors.line).frame(height: 1)
+                }
+                grip.frame(width: CGFloat(BottomPane.gripLength), height: CGFloat(BottomPane.gripThickness))
+            } else {
+                HStack(spacing: 0) {
+                    Rectangle().fill(SurfaceColors.line).frame(width: 1)
+                    Spacer(minLength: 0)
+                    Rectangle().fill(SurfaceColors.line).frame(width: 1)
+                }
+                grip.frame(width: CGFloat(BottomPane.gripThickness), height: CGFloat(BottomPane.gripLength))
+            }
+        }
+        .onHover { hovering = $0 }
+    }
+}
+
+/// Hosts the AppKit view that tracks a band drag (cursor, screen-coordinate
+/// travel, click, double click). The callbacks are refreshed on every
+/// update, so they read the current sizes.
+struct DividerBandDragArea: NSViewRepresentable {
+    let layout: PaneLayout
+    let onBegin: () -> Void
+    let onDrag: (Double) -> Void
+    /// Whether the pointer moved past `BottomPane.dragStartDistance`
+    /// (false = a click).
+    let onEnd: (Bool) -> Void
+    let onCancel: () -> Void
+    let onDoubleClick: () -> Void
+
+    func makeNSView(context: Context) -> DividerBandDragView {
+        let view = DividerBandDragView()
+        apply(to: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: DividerBandDragView, context: Context) {
+        apply(to: nsView)
+    }
+
+    private func apply(to view: DividerBandDragView) {
+        view.axis = layout == .right ? .horizontal : .vertical
+        view.onBegin = onBegin
+        view.onDrag = onDrag
+        view.onEnd = onEnd
+        view.onCancel = onCancel
+        view.onDoubleClick = onDoubleClick
+    }
+}
+
+/// The band's drag area (§4.5 "column boundary drag" / "bottom pane", §9):
+/// nothing drawn, a resize cursor along the band's axis of travel. A single
+/// press starts a drag whose travel is read in screen coordinates (the view
+/// itself moves with the band, so its own coordinates would drift):
+/// rightward for the vertical band, upward for the horizontal band — both
+/// make the side it grows positive (the list column, the bottom pane). A
+/// double click is reported instead of a drag. It never lets a press move
+/// the window.
+final class DividerBandDragView: NSView {
+    enum Axis {
+        /// The vertical band: travel left and right.
+        case horizontal
+        /// The horizontal band: travel up and down.
+        case vertical
+    }
+
+    var axis: Axis = .horizontal {
+        didSet { if axis != oldValue { window?.invalidateCursorRects(for: self) } }
+    }
+    var onBegin: () -> Void = {}
+    var onDrag: (Double) -> Void = { _ in }
+    var onEnd: (Bool) -> Void = { _ in }
+    var onCancel: () -> Void = {}
+    var onDoubleClick: () -> Void = {}
+    /// The screen location of the pointer; injected for tests.
+    var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
+    private var start: NSPoint = .zero
+    private(set) var isDragging = false
+    /// The pointer moved past `BottomPane.dragStartDistance` in this drag.
+    private(set) var hasMoved = false
+
+    /// A transparent view moves the window by default in a window with a
+    /// hidden title bar; the band press must start the resize instead.
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private var cursor: NSCursor { axis == .horizontal ? .resizeLeftRight : .resizeUpDown }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: cursor)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount >= 2 {
+            isDragging = false
+            onDoubleClick()
+            return
+        }
+        isDragging = true
+        hasMoved = false
+        start = pointerLocation()
+        onBegin()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isDragging else { return }
+        // The pointer can leave the band while the size is held at an end of
+        // its range; the cursor stays the resize one until mouse-up.
+        cursor.set()
+        let location = pointerLocation()
+        let delta = axis == .horizontal ? location.x - start.x : location.y - start.y
+        if abs(delta) >= CGFloat(BottomPane.dragStartDistance) { hasMoved = true }
+        guard hasMoved else { return }
+        onDrag(Double(delta))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isDragging else { return }
+        isDragging = false
+        onEnd(hasMoved)
+    }
+
+    /// Leaving the window while the mouse is held (the window closes) means
+    /// no mouse-up arrives here: the drag ends without changing anything.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window == nil, isDragging else { return }
+        isDragging = false
+        onCancel()
+    }
+}
+
+// MARK: - Layout control (the window header row)
+
+/// The window header row's layout control (window-design.html `.lay`): two
+/// icons in one bordered segment — the conversation pane on the right, at
+/// the bottom. The chosen one has the ON ground of the app's toggles (the
+/// accent color while the window is key, gray while not — §4.5 "list
+/// surface colors").
+struct PaneLayoutControl: View {
+    let selected: PaneLayout
+    let isKey: Bool
+    let onSelect: (PaneLayout) -> Void
+    @Environment(\.surfaceScale) private var scale
+
+    static let order: [PaneLayout] = [.right, .bottom]
+
+    /// Each icon's tooltip and accessibility name.
+    static func tooltip(_ layout: PaneLayout) -> String {
+        layout == .right ? "Conversation on the right" : "Conversation at the bottom"
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(Self.order.enumerated()), id: \.element) { index, layout in
+                if index > 0 {
+                    Rectangle().fill(SurfaceColors.line).frame(width: 1, height: scale.layoutSegmentHeight)
+                }
+                segment(layout)
+            }
+        }
+        .background(SurfaceColors.card)
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(SurfaceColors.line, lineWidth: 1))
+    }
+
+    private func segment(_ layout: PaneLayout) -> some View {
+        let on = layout == selected
+        return Button { onSelect(layout) } label: {
+            PaneLayoutIconView(layout: layout, size: scale.layoutIcon, lineWidth: scale.layoutIconLine)
+                .frame(width: scale.layoutSegmentWidth, height: scale.layoutSegmentHeight)
+                .foregroundStyle(on ? SurfaceColors.controlOnForeground(isKey: isKey) : SurfaceColors.toggleOff)
+                .background(on ? SurfaceColors.controlOnGround(isKey: isKey) : Color.clear)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(Self.tooltip(layout))
+        .accessibilityLabel(Self.tooltip(layout))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A window with the conversation pane drawn on the right or at the
+/// bottom, the pane filled (window-design.html `i-pane-right` /
+/// `i-pane-bottom`, 16-unit box).
+struct PaneLayoutIconView: View {
+    let layout: PaneLayout
+    var size: CGFloat = 13
+    var lineWidth: CGFloat = 1.5
+
+    var body: some View {
+        ZStack {
+            PaneLayoutIconShape(layout: layout, part: .outline)
+                .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+            PaneLayoutIconShape(layout: layout, part: .pane).fill()
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+struct PaneLayoutIconShape: Shape {
+    enum Part { case outline, pane }
+
+    let layout: PaneLayout
+    let part: Part
+
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height) / 16
+        let ox = rect.minX + (rect.width - 16 * s) / 2
+        let oy = rect.minY + (rect.height - 16 * s) / 2
+        func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: ox + x * s, y: oy + y * s, width: w * s, height: h * s)
+        }
+        var path = Path()
+        switch part {
+        case .outline:
+            path.addRoundedRect(in: r(2, 2.5, 12, 11), cornerSize: CGSize(width: 2 * s, height: 2 * s))
+            if layout == .right {
+                path.move(to: CGPoint(x: ox + 9 * s, y: oy + 2.5 * s))
+                path.addLine(to: CGPoint(x: ox + 9 * s, y: oy + 13.5 * s))
+            } else {
+                path.move(to: CGPoint(x: ox + 2 * s, y: oy + 8.6 * s))
+                path.addLine(to: CGPoint(x: ox + 14 * s, y: oy + 8.6 * s))
+            }
+        case .pane:
+            let corner = 1.4 * s
+            let box = layout == .right ? r(9, 3.1, 4.4, 9.8) : r(2.6, 8.6, 10.8, 4.3)
+            path.addPath(Path(roundedRect: box, cornerRadii: layout == .right
+                ? RectangleCornerRadii(topLeading: 0, bottomLeading: 0, bottomTrailing: corner, topTrailing: corner)
+                : RectangleCornerRadii(topLeading: 0, bottomLeading: corner, bottomTrailing: corner, topTrailing: 0)))
+        }
+        return path
+    }
+}
+
+// MARK: - Bottom pane title row
+
+/// The bottom pane's title row (window-design.html `.dbar`): the
+/// conversation's label line and title (or the no-selection line) on the
+/// pane's ground, ⌄ / ⌃ at the right end, a 1pt line under it. A double
+/// click on the row maximizes the pane or brings it back (§4.5 "bottom
+/// pane").
+struct BottomPaneTitleRow: View {
+    enum Title: Equatable {
+        case conversation(labelAndElapsed: String, title: String)
+        case noSelection
+    }
+
+    @ObservedObject var model: MainSurfaceModel
+    let title: Title
+    @Environment(\.surfaceScale) private var scale
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: SurfaceMetrics.headerSpacing) {
+                titleText
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                PaneStepButtons(model: model, size: model.list.paneSize)
+            }
+            .frame(height: scale.bottomPaneTitleContentHeight)
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            .padding(.top, scale.bottomPaneTitleTop)
+            .padding(.bottom, scale.bottomPaneTitleBottom)
+            .background(DoubleClickArea { model.paneTitleDoubleClicked() })
+            Rectangle().fill(SurfaceColors.line).frame(height: 1)
+        }
+        .background(SurfaceColors.paneBackground)
+    }
+
+    @ViewBuilder
+    private var titleText: some View {
+        switch title {
+        case .conversation(let labelAndElapsed, let title):
+            VStack(alignment: .leading, spacing: scale.paneTitleSpacing) {
+                Text(labelAndElapsed)
+                    .font(.system(size: scale.paneLabelFont))
+                    .foregroundStyle(SurfaceColors.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(title)
+                    .font(.system(size: scale.paneTitleBottomFont, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        case .noSelection:
+            Text(ConversationPaneContent.noSelectionText)
+                .font(.system(size: scale.centeredLineFont))
+                .foregroundStyle(SurfaceColors.secondary)
+                .lineLimit(1)
+        }
+    }
+}
+
+/// ⌄ and ⌃ (§4.5 "bottom pane"): one step down and one step up. ⌃ is
+/// disabled while the pane is maximized.
+struct PaneStepButtons: View {
+    @ObservedObject var model: MainSurfaceModel
+    let size: PaneSize
+    @Environment(\.surfaceScale) private var scale
+
+    /// ⌄'s tooltip: it restores a maximized pane, else minimizes it.
+    static func downTooltip(_ size: PaneSize) -> String {
+        size == .maximized ? "Restore" : "Minimize"
+    }
+
+    static let upTooltip = "Maximize"
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button { model.paneStepDownClicked() } label: {
+                SurfaceIconView(icon: .chevronDown, size: scale.headerIcon, lineWidth: scale.headerIconLine)
+                    .frame(width: scale.headerButton, height: scale.headerButton)
+            }
+            .buttonStyle(HoverChipButtonStyle())
+            .foregroundStyle(SurfaceColors.secondary)
+            .help(Self.downTooltip(size))
+            .accessibilityLabel(Self.downTooltip(size))
+            let upEnabled = size != .maximized
+            Button { model.paneStepUpClicked() } label: {
+                SurfaceIconView(icon: .chevronUp, size: scale.headerIcon, lineWidth: scale.headerIconLine)
+                    .frame(width: scale.headerButton, height: scale.headerButton)
+            }
+            .buttonStyle(HoverChipButtonStyle(isEnabled: upEnabled))
+            .foregroundStyle(SurfaceColors.secondary)
+            .opacity(upEnabled ? 1 : 0.35)
+            .disabled(!upEnabled)
+            .help(Self.upTooltip)
+            .accessibilityLabel(Self.upTooltip)
+        }
+    }
+}
+
+/// Reports a double click on the empty parts of a row (the controls on it
+/// take their own clicks). It never moves the window.
+struct DoubleClickArea: NSViewRepresentable {
+    let onDoubleClick: () -> Void
+
+    func makeNSView(context: Context) -> DoubleClickView {
+        let view = DoubleClickView()
+        view.onDoubleClick = onDoubleClick
+        return view
+    }
+
+    func updateNSView(_ nsView: DoubleClickView, context: Context) {
+        nsView.onDoubleClick = onDoubleClick
+    }
+
+    final class DoubleClickView: NSView {
+        var onDoubleClick: () -> Void = {}
+
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 { onDoubleClick() }
+        }
+    }
+}

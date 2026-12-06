@@ -53,7 +53,7 @@
   .ic.s13 { width:13px; height:13px; stroke-width:1.5; }
   .ic.s14 { width:14px; height:14px; stroke-width:1.3; }
 
-  /* 器: ポップオーバー(矢印あり・幅 420)とウィンドウ(1 列 = 幅 420 / 2 列 = 幅 600 以上) */
+  /* 器: ポップオーバー(矢印あり・幅 420)とウィンドウ(下のレイアウト = .win.v / 右のレイアウト = .win.two) */
   .app { font-size:13px; line-height:1.35; color:var(--text); }
   .pop { position:relative; width:420px; height:640px; margin-top:10px; border-radius:11px; box-shadow:var(--shadow);
     background:var(--cardsbg); display:flex; flex-direction:column; }
@@ -64,22 +64,21 @@
   .win { width:420px; height:640px; border-radius:11px; box-shadow:var(--shadow); background:var(--cardsbg);
     display:flex; overflow:hidden; }
   .win.two { width:1040px; flex-direction:column; }
-  /* 2 列: 見出し行は 2 つの列にまたがる。検索欄は、次の要素(カウンタと ‹ ›、またはボタンの並び)の直前まで伸びる。ボタンは右端 */
+  .win.v { flex-direction:column; }
+  /* 見出し行は、ポップオーバーとウィンドウの幅の全体を使用する(どちらのレイアウトでも)。検索欄は、次の要素(カウンタと ‹ ›、またはボタンの並び)の直前まで伸びる。ボタンは右端 */
   /* ウィンドウの見出し行: 内容の上下の中心を信号機ボタンの中心(上端から 26px)にそろえ、上と下の余白を同じ値にする(検索欄 28px の上下に 12px ずつ。領域の高さ 52px) */
   .win .hrow { padding-top:12px; padding-bottom:12px; }
-  /* ウィンドウの 1 列の詳細ページのヘッダも同じ規則(上と下の余白は、内容の高さから計算した同じ値。下限 6px)。内容の高さは 32px(2 行の文字の領域)で、上下の余白は 10px ずつ(領域の高さ 52px) */
-  .win:not(.two) .hdr { padding-top:10px; padding-bottom:10px; }
-  .win:not(.two) .hdr .hx { height:32px; display:flex; flex-direction:column; justify-content:center; }
+  /* 右のレイアウトだけ、見出し行の下端に区切り線を引く(下のレイアウトでは、一覧の最初の帯の上の線が境界になる) */
   .win.two > .hrow { border-bottom:1px solid var(--line); background:var(--cardsbg); }
-  .win.two > .hrow .cnt { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--menu-text2); }
-  .win.two > .hrow .cnt .seg .nav { width:24px; height:18px; font-size:12px; }
+  /* 会話の中のヒットのカウンタと ‹ ›: 見出し行の検索欄と Refresh のボタンの間(ポップオーバーとウィンドウ、どちらのレイアウトでも) */
+  .hrow .cnt { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--menu-text2); flex:none; }
+  .hrow .cnt .seg .nav { width:24px; height:18px; font-size:12px; }
   .win.two > .body { flex:1; min-height:0; display:flex; }
   .col { width:420px; flex:none; display:flex; flex-direction:column; min-height:0; background:var(--cardsbg); }
-  .win.two .col { border-right:1px solid var(--line); }
   .main { flex:1; min-width:0; display:flex; flex-direction:column; background:var(--panebg); }
   .page { flex:1; min-height:0; display:flex; flex-direction:column; background:var(--panebg); }
 
-  /* 見出し行: (信号機ボタン)+ 検索欄 + Open in window(ポップオーバー)または Open in popover とピン(ウィンドウ)+ ⌄ */
+  /* 見出し行: (信号機ボタン)+ 検索欄 +(カウンタと ‹ ›)+ Refresh + Open in window(ポップオーバー)または ペインのレイアウトと Open in popover とピン(ウィンドウ)+ ⌄ */
   .hrow { display:flex; align-items:center; gap:8px; padding:10px 10px 8px; flex:none; }
   .tls { display:flex; gap:6px; padding-right:2px; flex:none; }
   .tl { width:11px; height:11px; border-radius:50%; }
@@ -109,12 +108,20 @@
   /* アイコンのボタンのホバー(.hov)と押している間(.prs): systemGray の 16% の背景(押している間もホバーと同じ)。⌄ のチップ(.chip)は、通常は灰色の 10% の背景 */
   .hb.chip { background:rgba(127,127,127,.10); }
   .hb.chip.hov, .hb.hov, .hb.chip.prs, .hb.prs { background:var(--hov); }
+  /* ペインのレイアウト(.lay。ウィンドウの見出し行だけ): 2 つのアイコン(左 = 右、右 = 下)を 1px の枠で囲んだ 1 つの部品。角丸 7px、
+     1 つのアイコンの場所は 26×22px、間に 1px の線。アイコンは 13px(i-pane-right / i-pane-bottom)。
+     選択中(.on)はピンの ON と同じ背景と記号の色(key でない間 .inact は灰色の背景と labelColor の記号)、選択していないアイコンはピンの OFF と同じ記号の色 */
+  .lay { display:inline-flex; border:1px solid var(--line); border-radius:7px; overflow:hidden; flex:none; background:var(--cardbg); }
+  .lay span { width:26px; height:22px; display:flex; align-items:center; justify-content:center; color:var(--text2l); }
+  .lay span + span { border-left:1px solid var(--line); }
+  .lay span.on { background:var(--acc); color:#fff; }
+  .lay span.on.inact { background:var(--on); color:var(--ink); }
 
   /* 一覧: 見出し + 行の枠(区画の行を 1 つの枠の中に並べる。行は、左に 3 行の文字 / 右に記号と時間の列) */
   .rows { position:relative; padding:0 10px 8px; flex:1; min-height:0; overflow:hidden; }
-  /* 一覧の上端の線(.rows.scrolled。1 列の一覧だけ): 先頭の内容が一覧の上端より上にある間だけ、一覧の上端に、
+  /* 一覧の上端の線(.rows.scrolled。下のレイアウトの一覧だけ): 先頭の内容が一覧の上端より上にある間だけ、一覧の上端に、
      区切り線の色(separatorColor)の 1px の線を、内容の上に重ねて描く(内容の配置を変えない)。一番上までスクロールしている間は引かない。
-     2 列の左の列には引かない(見出し行の下の区切り線が、一覧のすぐ上にある) */
+     右のレイアウトの一覧の列には引かない(見出し行の下の区切り線が、一覧のすぐ上にある) */
   .rows.scrolled::before { content:""; position:absolute; z-index:2; left:0; right:0; top:0; height:1px; background:var(--cardline); }
   .win.two .rows.scrolled::before { content:none; }
   .sec { display:flex; align-items:baseline; gap:6px; padding:10px 4px 6px; }
@@ -123,7 +130,7 @@
   /* 見出しの帯(Running と History。Archive の一覧の先頭の帯も同じ形): 一覧の幅いっぱい(左右の余白なし)・角を丸めない。
      高さ 30px(上端と下端の 1px の線を含む)。背景は帯の色、線は区切り線の色。左から、(Running の印)、名前、行数、右端に山形。
      内側は左 22px・右 19px(名前の左端 = 行の文字の左端、山形の右端 = 行の記号と時間の列の右端)、要素の間隔 8px。
-     帯の上と下の間隔は 8px。一覧の最初の帯は、上の間隔を持たない(見出し行のすぐ下)。2 列では、最初の帯の上端の線を引かない
+     帯の上と下の間隔は 8px。一覧の最初の帯は、上の間隔を持たない(見出し行のすぐ下)。右のレイアウトでは、最初の帯の上端の線を引かない
      (見出し行の下の区切り線が境目になる)。
      上下に隣り合う 2 つの要素の間隔は、上の要素の下の間隔と、下の要素の上の間隔の、大きいほうの値である(合算しない。
      行の枠は、上下の間隔を持たない)。閉じている見出し(.closed)は、名前を二次色にする */
@@ -222,8 +229,8 @@
   .rc .tm { font-size:11px; color:var(--menu-text2); line-height:1.45; white-space:nowrap; }
   .empty { padding:8px 4px; color:var(--menu-text2); font-size:12px; }
 
-  /* 固定フッター: 警告行 + メッセージ行 + キーの案内(2 列の左の列)。
-     1 列では、警告行とメッセージ行(.stat)の下に下部パネル(.actions)を置く */
+  /* 固定フッター: 警告行 + メッセージ行 + キーの案内(右のレイアウトの左の列)。
+     下のレイアウトでは、警告行とメッセージ行(.stat)の下に下部パネル(.actions)を置く */
   .foot { border-top:1px solid var(--line); flex:none; }
   .stat { flex:none; padding-bottom:7px; }
   .warn, .msgline { display:flex; align-items:center; gap:7px; padding:7px 12px 0; color:var(--menu-text2); font-size:12px; }
@@ -231,7 +238,7 @@
   .hints { display:flex; align-items:center; gap:14px; padding:7px 12px 9px; color:var(--menu-text2); font-size:11px; white-space:nowrap; }
   .hints .k { font-family:"SF Mono",ui-monospace,Menlo,monospace; font-size:10.5px; background:var(--card); border-radius:4px; padding:1px 5px; margin-right:5px; color:var(--text2); }
 
-  /* 会話ペイン: ヘッダ / 検索バー行 / メッセージ面 + ミニマップ / 下部パネル */
+  /* 会話ペイン: ヘッダ(右のレイアウト)またはタイトル行(下部ペイン)/ メッセージ面 + ミニマップ / 下部パネル */
   .hdr { padding:9px 10px 8px 10px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:8px; flex:none; }
   .hdr.pad { padding-left:16px; padding-top:11px; }
   .hdr .hx { flex:1; min-width:0; }
@@ -243,12 +250,30 @@
   .seg { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; flex:none; }
   .seg .nav { width:26px; height:22px; display:flex; align-items:center; justify-content:center; background:var(--card); color:var(--text2); }
   .seg .nav + .nav { border-left:1px solid var(--line); }
-  .findbar { display:flex; align-items:center; gap:8px; padding:5px 16px; font-size:11px; color:var(--menu-text2);
-    border-bottom:1px solid var(--line); flex:none; }
-  /* 1 列の詳細ページ: 左端に検索文字列の文、カウンタと ‹ › は右端 */
-  .findbar .qs { flex:1; min-width:0; display:flex; gap:4px; white-space:nowrap; }
-  .findbar .qs .qt { color:var(--text); overflow:hidden; text-overflow:ellipsis; }
-  .findbar .seg .nav { width:24px; height:18px; font-size:12px; }
+
+  /* 下のレイアウト: 見出し行の下に、一覧(.vbody > .rows)/ 帯(.divider)/ 下部ペイン(.bpane)。その下に警告行とメッセージ行、下部パネル */
+  .vbody { flex:1; min-height:0; display:flex; flex-direction:column; }
+  .vbody > .rows { flex:1; min-height:0; }
+  .bpane { flex:none; display:flex; flex-direction:column; min-height:0; background:var(--panebg); }
+  .bpane.max { flex:1; }
+  /* 帯(.divider): 太さ 9px(上端と下端の 1px の区切り線を含む)。背景は見出しの帯の色。中央のつまみは長さ 28px・太さ 3px・角丸、
+     灰色の 45%(ホバー中は 70%)。右のレイアウトの列の間の帯(.vdivider)は、同じ帯を縦にしたもの */
+  .divider { flex:none; height:9px; background:var(--band); border-top:1px solid var(--line); border-bottom:1px solid var(--line);
+    display:flex; align-items:center; justify-content:center; }
+  .divider::after { content:""; width:28px; height:3px; border-radius:2px; background:rgba(127,127,127,.45); }
+  .divider.hov::after, .vdivider.hov::after { background:rgba(127,127,127,.7); }
+  .vdivider { flex:none; width:9px; background:var(--band); border-left:1px solid var(--line); border-right:1px solid var(--line);
+    display:flex; align-items:center; justify-content:center; }
+  .vdivider::after { content:""; width:3px; height:28px; border-radius:2px; background:rgba(127,127,127,.45); }
+  /* 下部ペインのタイトル行(.dbar): 背景はメッセージ面と同じ。内側は上 7px・下 8px・左 14px・右 8px、下端に 1px の区切り線。
+     内容の高さは、2 行の文字の領域(32px)と ⌄ ⌃ のボタン(24px)の高いほう。右端に ⌄ ⌃(.sz。間隔 2px。⌃ が disabled の間 .off は不透明度 35%) */
+  .dbar { display:flex; align-items:center; gap:8px; padding:7px 8px 8px 14px; border-bottom:1px solid var(--line); background:var(--panebg); flex:none; }
+  .dbar .hx { flex:1; min-width:0; height:32px; display:flex; flex-direction:column; justify-content:center; }
+  .dbar .hp { font-size:11px; color:var(--menu-text2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dbar .ht { font-weight:650; font-size:13.5px; margin-top:1px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dbar .none { font-size:12px; color:var(--menu-text2); }
+  .sz { display:inline-flex; gap:2px; flex:none; }
+  .sz .hb.off { opacity:.35; }
 
   .docwrap { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
   .doc { flex:1; padding:12px 0 16px; }
@@ -369,6 +394,9 @@
   <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M11.7 1.9v2.6H9.1"/></symbol>
   <symbol id="i-window" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 6.2h12"/></symbol>
   <symbol id="i-popover" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2.2"/><path d="M2 5.6h12"/><path d="M8 11.6V8M6.1 9.7 8 7.8l1.9 1.9"/></symbol>
+  <!-- ペインのレイアウトのアイコン: ウィンドウの枠と、会話ペインの位置の塗り(右 = 右側の縦長、下 = 下側の横長) -->
+  <symbol id="i-pane-right" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M9 2.5v11"/><path d="M9 3.1h3a1.4 1.4 0 0 1 1.4 1.4v7a1.4 1.4 0 0 1-1.4 1.4H9z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pane-bottom" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2 8.6h12"/><path d="M2.6 8.6h10.8v2.9a1.4 1.4 0 0 1-1.4 1.4H4a1.4 1.4 0 0 1-1.4-1.4z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-star" viewBox="0 0 16 16"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6 4.2 13.6l.7-4.3-3.1-3 4.3-.6z"/></symbol>
   <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
   <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
@@ -381,12 +409,13 @@
 <div class="wrap">
   <div class="eyebrow">shiibar-cc — 確定デザイン</div>
   <h1>ポップオーバーとウィンドウの表示仕様</h1>
-  <p class="lede">ポップオーバーとウィンドウの見た目の正はこのファイル。挙動(開閉・幅による切り替え・
+  <p class="lede">ポップオーバーとウィンドウの見た目の正はこのファイル。挙動(開閉・ペインのレイアウト・下部ペイン・
     キー操作・一覧の区画・検索・会話ペイン・Resume / Branch / Jump)の正は DESIGN.md §4.5 / §4.6。
     トレイアイコンの見た目は menubar-design.html。</p>
-  <p class="lede">ポップオーバーとウィンドウは同じ内容を表示し、レイアウトは 1 種類である。
+  <p class="lede">ポップオーバーとウィンドウは同じ内容を表示する。
     実行中のセッションと過去の会話を 1 つの一覧に表示し、選択した会話の全文を会話ペインに表示する。
-    幅が狭いときは一覧のページと詳細ページを切り替え(1 列)、広いときは一覧と会話ペインを並べる(2 列)。</p>
+    会話ペインは、一覧の右(右のレイアウト)または一覧の下(下のレイアウト)に表示する。
+    ウィンドウは見出し行のアイコンでレイアウトを選び、ポップオーバーは常に下のレイアウトである。</p>
 
   <h2>デザイン原則</h2>
   <ul>
@@ -397,19 +426,18 @@
       会話ペインの本文のリンクと、<code>Show full message</code> / <code>Show less</code> のテキストボタンも、利用者のアクセントカラーで示す。
       <code>You</code> のラベルは <code>systemBlue</code> である。
       working と idle には色を使用しない — 記号と濃度で表す(DESIGN.md §3.1)</li>
-    <li><strong>レイアウトは 1 種類</strong>: ポップオーバー、細いウィンドウ、広いウィンドウは、
-      同じ構成要素(見出し行・一覧・会話ペイン・フッター)を表示する。幅によって変化するのは列の数だけである</li>
+    <li><strong>構成要素は共通</strong>: ポップオーバーとウィンドウは、どちらのレイアウトでも、
+      同じ構成要素(見出し行・一覧・会話ペイン・フッター)を表示する。レイアウトによって変化するのは会話ペインの位置だけで、
+      ウィンドウの幅ではレイアウトは変化しない</li>
     <li><strong>行のクリックは選択、実行は下部パネルのボタン</strong>: 行のクリックは、行を選択するだけである。
       Jump / Resume / Branch は、選択中の行を対象にするラベル付きのボタン 1 組だけを下部パネルに表示し、
-      行の中には配置しない。下部パネルは一覧のページと詳細ページで同じ位置にあり、
-      Branch と主ボタンは、ページを切り替えても移動しない(View は一覧のページだけに表示する)。ボタン以外の実行の操作は、↩ と ⌘↩(検索欄と一覧のどちらにフォーカスがあっても同じ)と、
+      行の中には配置しない。Branch と主ボタンは、下部ペインの段階を変えても移動しない。ボタン以外の実行の操作は、↩ と ⌘↩(検索欄と一覧のどちらにフォーカスがあっても同じ)と、
       行のダブルクリック(↩ と同じく、選択した行の Jump / Resume を実行する)と、⌘ を押しながらのダブルクリック
-      (⌘↩ と同じく、Branch を実行する)である。1 列で詳細ページを開くのは、下部パネルの View ボタンと
-      一覧にフォーカスがある間の → である。行の中には、詳細ページを開くボタンを配置しない
-      (DESIGN.md §4.5「実行のボタン」「詳細ページを開く操作」「行のクリック」「行のダブルクリック」)</li>
-    <li><strong>キーの割り当てを画面に表示する</strong>: 実行のキーと、詳細ページを開くキーは、下部パネルのボタンの中に表示する
-      (<code>Resume ↩</code> / <code>Jump ↩</code> / <code>Branch ⌘↩</code> / <code>View →</code>)。移動のキーは、キーの案内に表示する
-      (1 列では下部パネルの左側、2 列では左の列のフッター)。同じキーを 2 か所に表示しない。
+      (⌘↩ と同じく、Branch を実行する)である
+      (DESIGN.md §4.5「実行のボタン」「行のクリック」「行のダブルクリック」)</li>
+    <li><strong>キーの割り当てを画面に表示する</strong>: 実行のキーは、下部パネルのボタンの中に表示する
+      (<code>Resume ↩</code> / <code>Jump ↩</code> / <code>Branch ⌘↩</code>)。移動のキーは、キーの案内に表示する
+      (下のレイアウトでは下部パネルの左側、右のレイアウトでは左の列のフッター)。同じキーを 2 か所に表示しない。
       キーの案内とボタンは、検索欄にフォーカスがある間も同じである(↑ / ↓・↩・⌘↩ は、検索欄でも一覧の行を操作する)</li>
     <li><strong>会話ペインは長い文章の閲覧を主目的として構成する</strong>: 主な内容は「自分の短い依頼 →
       Claude の長い発言」の繰り返しである。どの発言にも <code>You</code> / <code>Claude</code> のラベルを付け、
@@ -427,12 +455,13 @@
   <h2>見出し行</h2>
   <ul>
     <li>ポップオーバーとウィンドウの上端は<strong>見出し行</strong> 1 行である。ポップオーバーは左から
-      <strong>検索欄 / Refresh / Open in window / ⌄</strong>、1 列のウィンドウは <strong>検索欄 / Refresh / Open in popover / ピン / ⌄</strong> を並べる
-      (Refresh は、ボタンの並びの左端にある。Open in popover は、ポップオーバーの Open in window と同じく、Refresh のすぐ右にあり、ピンはその右にある)。ウィンドウはタイトルバーを表示せず、
+      <strong>検索欄 / Refresh / Open in window / ⌄</strong>、ウィンドウは <strong>検索欄 / Refresh / ペインのレイアウト / Open in popover / ピン / ⌄</strong> を並べる
+      (Refresh は、ボタンの並びの左端にある。ウィンドウでは、Refresh の右にペインのレイアウトの 2 つのアイコン、その右に Open in popover、その右にピンがある)。ウィンドウはタイトルバーを表示せず、
       見出し行の左端に信号機ボタンを配置する(挙動は DESIGN.md §4.5「見出し行」)</li>
-    <li><strong>2 列のウィンドウの見出し行</strong>は、2 つの列にまたがって、ウィンドウの幅の全体を使用する。左から、信号機ボタン / 検索欄
-      (ポップオーバーと 1 列のウィンドウと同じく、次の要素の直前まで伸びる — DESIGN.md §4.5「見出し行」)/ 会話の中のヒットのカウンタと ‹ ›(検索中で、選択中の会話にヒットがある間だけ。表示している間は、その幅と間隔の分だけ、検索欄が短くなる)/
-      Refresh / Open in popover / ピン / ⌄ を並べる。見出し行の下に、区切り線を表示する(図は下記「2 列」)</li>
+    <li><strong>見出し行は、ポップオーバーとウィンドウの幅の全体を使用する</strong>(どちらのレイアウトでも同じ)。検索欄は、次の要素の直前まで伸びる。
+      検索欄の右に、会話の中のヒットのカウンタと ‹ ›(検索中で、会話ペインが表示している会話にヒットがある間だけ。表示している間は、その幅と間隔の分だけ、検索欄が短くなる)を表示し、
+      ボタンは右端に配置する(DESIGN.md §4.5「見出し行」)。右のレイアウトでは、見出し行の下に区切り線を表示する。
+      下のレイアウトでは、一覧の最初の帯の上の線が、見出し行との境界になる(図は下記「下のレイアウト」「右のレイアウト」)</li>
     <li><strong>Refresh</strong> のボタン: ほかの見出し行のボタンと同じ 24×24 で、アイコンは時計回りの円弧の矢印。ツールチップは <code>Refresh (⌘R)</code>。
       実行中は、アイコンが時計回りに回転し(1 秒で 1 回転)、ボタンは押せず、不透明度 40% で表示する(ツールチップは <code>Refreshing…</code>)。
       「視差効果を減らす」が ON の間は、回転しない(挙動は DESIGN.md §4.5「見出し行」/ §4.6)</li>
@@ -450,6 +479,12 @@
     <li><strong>Open in popover</strong>(ウィンドウの見出し行。ツールチップ <code>Open in popover</code>): 上の辺の近くにメニューバーの線があり、
       その下に上向きの矢印がある角丸の四角のアイコン。大きさ、線の太さ、背景の表示は、Open in window と同じである
       (どちらのボタンも、表示の形を変更する。DESIGN.md §4.5「表示の形」)</li>
+    <li><strong>ペインのレイアウト</strong>(ウィンドウの見出し行だけ。ツールチップ <code>Conversation on the right</code> / <code>Conversation at the bottom</code>):
+      2 つのアイコンを、1px の枠で囲んだ 1 つの部品(<code>.lay</code>。角丸 7px。1 つのアイコンの場所は 26×22px で、間に 1px の線)に並べる。左が右のレイアウト、右が下のレイアウトである。
+      アイコン(13px)は、ウィンドウの枠の中に、会話ペインの位置を塗りで示す(<code>i-pane-right</code> / <code>i-pane-bottom</code>)。
+      選択中のアイコンは、ピンの ON と同じ背景と記号の色(ウィンドウが key の間はアクセントカラーの背景と白の記号、key でない間は <code>systemGray</code> の 32% の背景と <code>labelColor</code> の記号)、
+      選択していないアイコンは、背景なしで、ピンの OFF と同じ二次色の記号である。ポップオーバーは常に下のレイアウトなので、この部品を表示しない
+      (DESIGN.md §4.5「ペインのレイアウト」)</li>
     <li><strong>ピン</strong>(ツールチップ <code>Keep on top</code>): 斜めに傾いた画びょう(16 の格子・線の太さ 1.2)。
       <strong>OFF = 輪郭だけ・二次色(<code>secondaryLabelColor</code>)。ホバーと押している間の背景は、ほかの見出し行のボタンと同じ /
       ON = 白の塗り + アクセントカラーの背景。ウィンドウが key でない間は、<code>labelColor</code> の塗り + <code>systemGray</code> の 32% の背景(どちらも、ホバーと押している間も変更しない)</strong>
@@ -473,11 +508,20 @@
         <span class="tls"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></span>
         <span class="search"><svg class="ic s13"><use href="#i-search"/></svg>Search (2+ characters)</span>
         <span class="hb"><svg class="ic"><use href="#i-refresh"/></svg></span>
+        <span class="lay"><span class="on"><svg class="ic s13"><use href="#i-pane-right"/></svg></span><span><svg class="ic s13"><use href="#i-pane-bottom"/></svg></span></span>
         <span class="hb"><svg class="ic"><use href="#i-popover"/></svg></span>
         <span class="hb tg"><svg class="ic"><use href="#i-pin"/></svg></span>
         <span class="hb chip"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
       </div></div>
-      <figcaption>ウィンドウの見出し行</figcaption>
+      <figcaption>ウィンドウの見出し行(右のレイアウトを選択している)</figcaption>
+    </figure>
+    <figure>
+      <div class="app strip side" style="width:auto"><div class="hrow" style="padding:10px">
+        <span class="lay"><span class="on"><svg class="ic s13"><use href="#i-pane-right"/></svg></span><span><svg class="ic s13"><use href="#i-pane-bottom"/></svg></span></span>
+        <span class="lay"><span><svg class="ic s13"><use href="#i-pane-right"/></svg></span><span class="on"><svg class="ic s13"><use href="#i-pane-bottom"/></svg></span></span>
+        <span class="lay"><span><svg class="ic s13"><use href="#i-pane-right"/></svg></span><span class="on inact"><svg class="ic s13"><use href="#i-pane-bottom"/></svg></span></span>
+      </div></div>
+      <figcaption>ペインのレイアウト(左から: 右を選択 / 下を選択 / 下を選択していて、ウィンドウが key でない間)</figcaption>
     </figure>
     <figure>
       <div class="app strip side" style="width:auto"><div class="hrow" style="padding:10px">
@@ -514,7 +558,7 @@
     </figure>
   </div>
 
-  <h2>一覧のページ(1 列): Running・Starred・Recent</h2>
+  <h2>一覧: Running・Starred・Recent</h2>
   <ul>
     <li>区画は上から <strong>Running</strong>、<strong>Starred</strong>(スター付きの会話)、<strong>Recent</strong>(それ以外の過去の会話)の 3 つである。
       Starred と Recent は、<strong>History</strong> の見出しの下に表示する。本ページの「History の行」は、Starred の行と Recent の行の総称である
@@ -560,7 +604,7 @@
       (選択中の行が未確認になった場合は、点を表示する。その行を選択し直す操作の 1 秒後に消える。会話ペインの中の操作では消えない。DESIGN.md §4.5「未確認を下ろす操作」)</li>
     <li><strong>クリック</strong>: スターと三点リーダー以外の部分をクリックすると、その行を選択する。
       選択中の行をクリックしたときは、選択を解除せず、一覧にフォーカスを移す
-      (ウィンドウが key でなかった場合は、key にする)。クリックでは詳細ページを開かない。
+      (ウィンドウが key でなかった場合は、key にする)。
       行のクリックは、一覧にフォーカスを移す(検索欄のカーソルは消える。
       DESIGN.md §4.5「行のクリック」「キー操作」)</li>
     <li><strong>ダブルクリック</strong>: スターと三点リーダー以外の部分をダブルクリックすると、
@@ -579,11 +623,10 @@
       区切り線は、ホバー中の行と選択中の行でも表示する(区切り線の左端は、選択中の背景の左端とそろう)。文字・経過時間・状態記号・スターの色は、
       選択中も変更しない。選択している行は 0 行または 1 行で、
       利用者が行を選択するまでは、どの行も選択していない(DESIGN.md §4.5「行の選択」)。見出しとフッターにはホバーの表示を付けない</li>
-    <li><strong>固定フッター</strong>(スクロールに含めない): 上から警告行、メッセージ行、<strong>下部パネル</strong>。
-      下部パネルは詳細ページと同じもので、左側にキーの案内、右側に選択中の行の View、Branch、主ボタンを配置する
-      (View は一覧のページだけに表示する)。
+    <li><strong>固定フッター</strong>(スクロールに含めない): 下のレイアウトでは、帯と下部ペインの下に、上から警告行、メッセージ行、<strong>下部パネル</strong>を配置する。
+      下部パネルは、左側にキーの案内、右側に選択中の行の Branch と主ボタンを配置する。
       行を選択していない間は、キーの案内だけを表示する(パネルの高さは変わらない)。
-      下部パネルの上端は 1px の区切り線(下記「固定フッター」「下部パネルの状態」)</li>
+      下部パネルの上端は 1px の区切り線(下記「固定フッター」「下部パネルの状態」)。右のレイアウトのフッターは、下記「右のレイアウト」</li>
     <li>UI 文言は英語。行の内容(依頼文・許可内容・タイトル)は利用者のデータをそのまま表示する</li>
   </ul>
   <div class="mock">
@@ -612,11 +655,12 @@
             <div class="row hov"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">検索の応答が遅い件</span><span class="lp">遅いクエリのログを見せて</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">2d</span></span></div>
           </div>
         </div>
+        <div class="divider"></div>
         <div class="stat"><div class="warn">⚠ Disconnected from daemon — reconnecting…</div></div>
-        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">View<span class="kc">→</span></span><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Jump<span class="kc">↩</span></span></div>
+        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Jump<span class="kc">↩</span></span></div>
       </div></div>
-      <figcaption>ポップオーバー · 一覧のページ。Running の先頭の行(waiting + 未確認)を選択していて、
-        一覧にフォーカスがある。下部パネルの主ボタンは Jump になり、その左に View と Branch を表示する。
+      <figcaption>ポップオーバー · 下部ペインを最小化している(一覧の下に帯だけが残る)。Running の先頭の行(waiting + 未確認)を選択していて、
+        一覧にフォーカスがある。下部パネルの主ボタンは Jump になり、その左に Branch を表示する。
         Running の 2 行目は、スター付きの実行中の会話(状態記号の左に黄色の塗りの星。Starred には表示しない)。
         History の見出しの下に、Starred(スター付きの会話)と Recent を表示する。区画ごとに、行を 1 つの枠の中に並べる。
         Recent の 1 行目は、daemon にエントリが無い実行中の会話(<code>· running</code> の印)、2 行目はホバー中(淡い灰色の背景・列の上に輪郭の星)。下部パネルの上は警告行の例</figcaption>
@@ -641,9 +685,10 @@
             <div class="row"><span class="rt"><span class="lb">example/infra</span><span class="tt">Docker image naming</span><span class="lp">Keep the registry prefix as it is</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">1w</span></span></div>
           </div>
         </div>
-        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">View<span class="kc">→</span></span><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
+        <div class="divider"></div>
+        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
       </div></div>
-      <figcaption>ポップオーバー · 検索中(「tag」)。行の形は検索していないときと同じで、ヒットの抜粋も件数も
+      <figcaption>ポップオーバー · 検索中(「tag」)。下部ペインは最小化している。行の形は検索していないときと同じで、ヒットの抜粋も件数も
         表示しない。3 行目は最後の発話のままである。Running と History の見出しは、帯の形のままで、
         山形を表示しない。History の見出しの下の 1 つの枠の中に、Starred の行(利用者が決めた順序)、Recent の行(新しい順)の順に表示し、
         Starred と Recent の見出しは表示しない。見出しの行数は、表示している行の数である(History は、Starred の行と Recent の行の合計)。
@@ -737,12 +782,12 @@
     <li><strong>見出しの帯</strong>(Running と History): 一覧の幅いっぱいで、左右に余白が無く、角を丸めない。高さは 30px(上端と下端の 1px の区切り線を含む)。
       内側は左 22px・右 19px(名前の左端が行の文字の左端に、山形の右端が行の記号と時間の列の右端にそろう)、見出しの中の要素の左右の間隔 8px。
       帯の上の間隔と下の間隔は、どちらも 8px である。<strong>一覧の最初の帯は、上の間隔を持たず、見出し行のすぐ下に配置する</strong>
-      (2 列では、見出し行の下の区切り線が境目になるので、最初の帯の上端の線を引かない)。
+      (右のレイアウトでは、見出し行の下の区切り線が境目になるので、最初の帯の上端の線を引かない)。
       背景は淡い灰色(色は例示 — 下記「実装ノート」)。帯は、一覧と一緒にスクロールする</li>
-    <li><strong>一覧の上端の線</strong>(1 列の一覧。ポップオーバーと 1 列のウィンドウ): 一覧をスクロールしていて、先頭の内容が一覧の上端より上にある間だけ、
+    <li><strong>一覧の上端の線</strong>(下のレイアウトの一覧。ポップオーバーと、下のレイアウトのウィンドウ): 一覧をスクロールしていて、先頭の内容が一覧の上端より上にある間だけ、
       一覧の上端に、区切り線の色の 1px の線を引く。一番上までスクロールしている間は引かない。線は内容の上に重ねて描き、内容の配置を変えない。
       行の枠が見出し行の下で切れるときに、枠が見出し行の下に続いているように見えないようにする。
-      2 列の左の列には引かない(見出し行の下の区切り線が、一覧のすぐ上にある。DESIGN.md §4.5「一覧は 3 つの区画」)</li>
+      右のレイアウトの一覧の列には引かない(見出し行の下の区切り線が、一覧のすぐ上にある。DESIGN.md §4.5「一覧は 3 つの区画」)</li>
     <li><strong>文字と線の見出し</strong>(Starred と Recent): 背景と上下の線が無い。左右の端は行の枠にそろえ、内側は上下 4px・左 12px・右 9px である
       (名前の左端と山形の右端は、帯と同じ位置になる)。行数と山形の間の残りの幅に、区切り線の色の 1px の線を、上下の中央に引く
       (要素の左右の間隔は 8px)。上の間隔は 6px、下の間隔は 4px である</li>
@@ -965,11 +1010,12 @@
             <div class="row"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Old layout experiment</span><span class="lp">Keep the header as one row</span></span><span class="rc"><span class="sym"><svg class="more"><use href="#i-more"/></svg></span><span class="tm">2mo</span></span></div>
           </div>
         </div>
-        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">View<span class="kc">→</span></span><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
+        <div class="divider"></div>
+        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
       </div></div>
       <figcaption>ポップオーバー · Archive の一覧。先頭の帯 <code>‹ Archived</code> のクリックで、通常の一覧に戻る。
         検索欄のプレースホルダは <code>Search archived</code>。行の右上は三点リーダーだけで、メニューの項目は <code>Unarchive</code> である。
-        行の選択と下部パネルは、通常の一覧の History の行と同じである</figcaption>
+        行の選択と下部パネルは、通常の一覧の History の行と同じである(下部ペインは最小化している)</figcaption>
     </figure>
   </div>
 
@@ -990,15 +1036,12 @@
           表示する。回転する <code>✻</code> は使用しない — グリフ循環スピナーは working を意味する</li>
       </ul></li>
     <li><strong>キーの案内</strong>(二次色 11px・常に表示する): キーの表記はモノスペースの小さなチップ、
-      その右に動作の名前。1 列では下部パネルの左側(一覧のページと詳細ページの両方)、
-      2 列では左の列のフッターに表示する。キーの案内は移動のキーだけを示す
-      (実行のキーと、詳細ページを開く → は、下部パネルのボタンの中に表示する)。表示する組み合わせは、次のとおりである
+      その右に動作の名前。下のレイアウトでは下部パネルの左側(下部ペインのどの段階でも同じ)、
+      右のレイアウトでは左の列のフッターに表示する。キーの案内は移動のキーだけを示す
+      (実行のキーは、下部パネルのボタンの中に表示する)。表示する組み合わせは、どちらのレイアウトでも次のとおりである
       (DESIGN.md §4.5「固定フッター」。検索欄にフォーカスがある間も同じ):
       <ul>
-        <li>1 列の一覧のページ(下部パネルの左側): <code>↑↓ Move</code></li>
-        <li>2 列(左の列のフッター): <code>↑↓ Move</code></li>
-        <li>1 列の詳細ページ(下部パネルの左側): <code>⌥↑↓ Prev / Next</code> / <code>← Back</code>
-          (詳細ページを表示している間は、検索欄にフォーカスが移動しないので、フォーカスは常に一覧にある。下記「キー操作」)</li>
+        <li><code>↑↓ Move</code></li>
       </ul></li>
     <li><strong>表示していない会話の数</strong>: Recent の行が上限(DESIGN.md §9)を超えたときは、
       Recent の行の枠の下に 1 行(二次色 12px・中央寄せ。枠の下端との間隔は 6px)— <code>242 more — search to narrow down</code>
@@ -1016,18 +1059,18 @@
       <div class="app strip side">
         <div class="stat"><div class="warn">⚠ Disconnected from daemon — reconnecting…</div>
           <div class="msgline">✓ Refresh done</div></div>
-        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">View<span class="kc">→</span></span><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
+        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
       </div>
-      <figcaption>1 列の一覧のページ: 警告行 + メッセージ行(Refresh の正常終了)+ 下部パネル</figcaption>
+      <figcaption>下のレイアウト: 警告行 + メッセージ行(Refresh の正常終了)+ 下部パネル</figcaption>
     </figure>
     <figure>
       <div class="app strip side">
-        <div class="actions" style="border-top:0"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec ph">View<span class="kc">→</span></span><span class="btn sec ph">Branch<span class="kc">⌘↩</span></span><span class="btn ph">Resume<span class="kc">↩</span></span></div>
-        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">View<span class="kc">→</span></span><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
+        <div class="actions" style="border-top:0"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec ph">Branch<span class="kc">⌘↩</span></span><span class="btn ph">Resume<span class="kc">↩</span></span></div>
+        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
         <div class="foot"><div class="hints"><span><span class="k">↑↓</span>Move</span></div></div>
       </div>
-      <figcaption>キーの案内(上から: 1 列で行を選択していない / 1 列で行を選択している / 2 列の左の列のフッター。
-        どれも、検索欄と一覧のどちらにフォーカスがあっても同じ)。1 列では下部パネルの左側に配置し、
+      <figcaption>キーの案内(上から: 下のレイアウトで行を選択していない / 下のレイアウトで行を選択している / 右のレイアウトの左の列のフッター。
+        どれも、検索欄と一覧のどちらにフォーカスがあっても同じ)。下のレイアウトでは下部パネルの左側に配置し、
         行を選択していない間は、ボタンを表示しない(パネルの高さは変わらない)</figcaption>
     </figure>
     <figure>
@@ -1040,7 +1083,7 @@
         </div>
         <div style="height:36px"></div>
         <div class="stat"><div class="msgline">Indexing 340 of 4,200…</div></div>
-        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec ph">View<span class="kc">→</span></span><span class="btn sec ph">Branch<span class="kc">⌘↩</span></span><span class="btn ph">Resume<span class="kc">↩</span></span></div>
+        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec ph">Branch<span class="kc">⌘↩</span></span><span class="btn ph">Resume<span class="kc">↩</span></span></div>
       </div>
       <figcaption>全構築中(検索欄は無効・メッセージ行に進捗)。キーの案内は <code>↑↓ Move</code> で、
         行を選択していないので、下部パネルにボタンを表示しない</figcaption>
@@ -1054,126 +1097,167 @@
     </figure>
   </div>
 
-  <h2>詳細ページ(1 列): 選択した会話の会話ペイン</h2>
+  <h2>下のレイアウト: 下部ペイン</h2>
   <ul>
-    <li>1 列では、一覧のページの下部パネルの View ボタン、または一覧にフォーカスがある間の → で、選択中の行の詳細ページを<strong>右からスライド</strong>して表示する。
-      戻るボタン、または一覧にフォーカスがある間の ← で、一覧のページに戻る(DESIGN.md §4.5「幅による切り替え」「キー操作」。時間は §9)</li>
-    <li><strong>ヘッダ</strong>: 左から <strong>戻るボタン</strong>(チップ)/ <strong>フォルダとタイトル</strong>
-      (1 行目 = フォルダラベル · 経過時間・二次色 11px、2 行目 = タイトル・13.5px・セミボールド。フォルダラベルは、一覧の行のラベルと同じ文字で、<code>running</code> の印は表示しない。DESIGN.md §4.6)/
-      <strong>一覧の中での位置</strong>(<code>2 / 4</code>・二次色 11px)/
-      <strong>前後の会話へ移動するボタン</strong>(上向きと下向きのセグメンテッドコントロール。⌥↑ / ⌥↓ と同じ)。
-      ヘッダ下の区切り線は常に表示する(DESIGN.md §4.6「会話ペインの表示」)</li>
-    <li><strong>検索バー行</strong>(会話内にヒットがあるときだけ): 左端に <strong>検索文字列の文</strong>
-      <code>Matches for “tag”</code>(<code>Matches for</code> は二次色、引用符で囲んだ検索文字列は通常の色。
-      長い検索文字列は途中を省略する。表示だけで変更できないので、背景・枠・虫眼鏡のアイコンを付けない)、
-      右端にカウンタ <code>N of M</code> と <strong>‹ › のセグメンテッドコントロール</strong>
-      (ツールチップ <code>Previous match</code> / <code>Next match</code>)</li>
-    <li>その下がメッセージ面。古い順に並び、下端が最新である。右端はミニマップ、
-      最後のメッセージの下に終端マーカー。↑ / ↓ は会話をスクロールする(Space と Page Up / Page Down も同じ)。
-      前後の会話への切り替えは ⌥↑ / ⌥↓ である(DESIGN.md §4.5「キー操作」)</li>
-    <li><strong>下部パネル</strong>は常に表示する。左側にキーの案内、右端が主ボタン(Resume または Jump)、
-      その左が Branch(下記「下部パネルの状態」)。View は表示しない。Branch と主ボタンの位置と大きさは
-      一覧のページの下部パネルと同じで、ページを切り替えても移動しない。警告行とメッセージ行は、下部パネルのすぐ上に表示する</li>
-    <li>詳細ページに見出し行は無い。検索欄と見出し行のボタンは、一覧のページに戻って操作する</li>
-    <li>ウィンドウが 1 列の幅のときも同じ表示で、ヘッダの左端に信号機ボタンを配置する</li>
+    <li>挙動の正は DESIGN.md §4.5「ペインのレイアウト」「下部ペイン」。ポップオーバーは常に下のレイアウトで、ウィンドウは見出し行のペインのレイアウトで下を選んだときである。
+      見出し行の下に、上から <strong>一覧 / 帯 / 下部ペイン(会話ペイン)/ 警告行とメッセージ行 / 下部パネル</strong> を配置する</li>
+    <li><strong>帯</strong>(<code>.divider</code>): 太さ 9px(上端と下端の 1px の区切り線を含む)で、背景は一覧の見出しの帯と同じ色。中央に<strong>つまみ</strong>
+      (長さ 28px・太さ 3px の角丸の線。灰色の 45%、ホバー中は 70%)を表示する。帯の上では、カーソルを上下リサイズの形にする。
+      上下にドラッグすると、離した位置で止まる。帯とタイトル行の高さの合計の近く、または見出し行の下端の近くで離すと、最小化または最大化になる。
+      帯のダブルクリックで、既定の高さ(見出し行と下部パネルの間の半分)に戻る(距離と寸法は DESIGN.md §9)</li>
+    <li><strong>タイトル行</strong>(<code>.dbar</code>): 下部ペインの上端。背景は会話ペインのメッセージ面と同じで、下端に 1px の区切り線を引く。
+      内側は上 7px・下 8px・左 14px・右 8px。左に 2 行(1 行目 = フォルダラベル · 経過時間・二次色 11px、2 行目 = タイトル・13.5px・セミボールド。
+      <code>running</code> の印は表示しない。DESIGN.md §4.6「会話ペインの表示」)、右端に <strong>⌄</strong> と <strong>⌃</strong>
+      (見出し行のボタンと同じ 24×24 のアイコンのボタンで、間隔 2px。ホバー中と押している間は、見出し行のボタンと同じ灰色の背景)。
+      行を選択していない間は、2 行の代わりに <code>No conversation selected</code>(二次色 12px)を表示する(⌄ と ⌃ は表示する)。
+      タイトル行のダブルクリックで、最大化と通常を切り替える</li>
+    <li><strong>段階</strong>は、最小化・通常・最大化の 3 つである。⌄ は 1 段階下げ(ツールチップは、最大化の間は <code>Restore</code>、通常の間は <code>Minimize</code>)、
+      ⌃ は 1 段階上げる(ツールチップは <code>Maximize</code>。最大化の間は disabled で、不透明度 35%)。一覧にフォーカスがある間の ⌘↓ / ⌘↑ も同じである。
+      <strong>最小化</strong>では、帯だけを一覧の下に残す(帯のクリックで、元の高さの通常に戻る)。
+      <strong>最大化</strong>では、見出し行と下部パネルの間の全体を下部ペインにし、一覧を表示しない(見出し行は表示したままにし、帯は見出し行のすぐ下に残る)</li>
+    <li>タイトル行の下がメッセージ面。古い順に並び、下端が最新である。右端はミニマップ、
+      最後のメッセージの下に終端マーカー。一覧にフォーカスがある間の Space / ⇧Space / Page Up / Page Down は、会話をスクロールする(DESIGN.md §4.5「キー操作」)</li>
+    <li>会話の中のヒットのカウンタと ‹ › は、見出し行の検索欄の右に表示する。下部ペインの中には表示しない(下記「検索」)</li>
+    <li><strong>下部パネル</strong>は、どの段階でも画面の下端に表示する。左側にキーの案内、右端が主ボタン(Resume または Jump)、
+      その左が Branch(下記「下部パネルの状態」)。警告行とメッセージ行は、下部パネルのすぐ上に表示する</li>
   </ul>
   <div class="mock">
     <figure>
-      <div class="app pop"><div class="clip"><div class="page">
-        <div class="hdr">
-          <span class="hb chip"><svg class="ic"><use href="#i-back"/></svg></span>
-          <div class="hx"><div class="hp">demo/menubar-app · 3h ago</div><div class="ht">Filter tasks in the menu</div></div>
-          <span class="pos">2 / 4</span>
-          <span class="seg"><span class="nav"><svg class="ic s13"><use href="#i-up"/></svg></span><span class="nav"><svg class="ic s13"><use href="#i-chev"/></svg></span></span>
+      <div class="app pop"><div class="clip">
+        <div class="hrow">
+          <span class="search"><svg class="ic s13"><use href="#i-search"/></svg><span class="q">tag</span><span class="clr"></span></span>
+          <span class="cnt"><span>3 of 3</span><span class="seg"><span class="nav">‹</span><span class="nav">›</span></span></span>
+          <span class="hb"><svg class="ic"><use href="#i-refresh"/></svg></span>
+          <span class="hb"><svg class="ic"><use href="#i-window"/></svg></span>
+          <span class="hb chip"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
         </div>
-        <div class="findbar"><span class="qs"><span>Matches for</span><span class="qt">“tag”</span></span><span>3 of 3</span><span class="seg"><span class="nav">‹</span><span class="nav">›</span></span></div>
-        <div class="docwrap">
-          <div class="doc">
-            <div class="msg band"><div class="who you">You<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div><div class="mt">タスクを絞り込む方法を教えて</div></div>
-            <div class="msg ans"><div class="who ai">Claude<span class="cp"><span class="cpd">Copied</span><svg class="ic s14"><use href="#i-check"/></svg></span></div>
-              <p>タスクにタグを付けてから、一覧のコマンドで絞り込みます。</p>
-              <pre>todo <span class="hl">tag</span> 42 urgent
+        <div class="vbody">
+          <div class="rows">
+            <div class="sec plain"><b>History</b><span>3</span></div>
+            <div class="group">
+              <div class="row"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">検索の応答が遅い件</span><span class="lp">遅いクエリのログを見せて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">2d</span></span></div>
+              <div class="row sel"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Filter tasks in the menu</span><span class="lp">複数のタグを同時に指定できる? 一覧が長くなってきたので絞り込みたい</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">3h</span></span></div>
+              <div class="row"><span class="rt"><span class="lb">example/infra</span><span class="tt">Docker image naming</span><span class="lp">Keep the registry prefix as it is</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">1w</span></span></div>
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="bpane" style="height:340px">
+            <div class="dbar"><div class="hx"><div class="hp">demo/menubar-app · 3h ago</div><div class="ht">Filter tasks in the menu</div></div><span class="sz"><span class="hb"><svg class="ic"><use href="#i-chev"/></svg></span><span class="hb"><svg class="ic"><use href="#i-up"/></svg></span></span></div>
+            <div class="docwrap">
+              <div class="doc">
+                <div class="msg band"><div class="who you">You<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div><div class="mt">タスクを絞り込む方法を教えて</div></div>
+                <div class="msg ans"><div class="who ai">Claude<span class="cp"><span class="cpd">Copied</span><svg class="ic s14"><use href="#i-check"/></svg></span></div>
+                  <p>タスクにタグを付けてから、一覧のコマンドで絞り込みます。</p>
+                  <pre>todo <span class="hl">tag</span> 42 urgent
 todo list --<span class="hl">tag</span>s urgent,work</pre>
-              <p><code>todo list</code> と <code>todo count</code> の両方で、同じ条件を指定できます。<code>todo help</code> で、指定できる条件を確認できます。</p></div>
-            <div class="msg band"><div class="who you">You<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div><div class="mt">複数のタグを同時に指定できる? 一覧が長くなってきたので絞り込みたい</div></div>
-            <div class="msg ans"><div class="who ai">Claude<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div>
-              <p>はい。タグをカンマで区切ると、すべてのタグに一致するタスクだけを表示します。<code>todo help</code> の説明のとおり、<code>urgent,work</code> の形式で指定します。追加した <span class="hlcur">tag</span> は、次の一覧から使用できます。</p></div>
-            <div class="endcap">Latest message · 3h ago</div>
-          </div>
-          <div class="mm">
-            <span class="m band" style="top:2%; height:5%"></span><span class="m txt" style="top:9%; height:6%"></span>
-            <span class="m codeb" style="top:16%; height:8%"></span>
-            <span class="m hit" style="top:18%"></span><span class="m hit" style="top:21%"></span>
-            <span class="m txt" style="top:26%; height:12%"></span><span class="m band" style="top:42%; height:7%"></span>
-            <span class="m txt" style="top:52%; height:12%"></span><span class="m hit cur" style="top:61%"></span>
-            <span class="m thumb" style="top:1%; height:98%"></span>
+                  <p><code>todo list</code> と <code>todo count</code> の両方で、同じ条件を指定できます。<code>todo help</code> で、指定できる条件を確認できます。</p></div>
+                <div class="msg band"><div class="who you">You<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div><div class="mt">複数のタグを同時に指定できる? 一覧が長くなってきたので絞り込みたい</div></div>
+                <div class="msg ans"><div class="who ai">Claude<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div>
+                  <p>はい。タグをカンマで区切ると、すべてのタグに一致するタスクだけを表示します。<code>todo help</code> の説明のとおり、<code>urgent,work</code> の形式で指定します。追加した <span class="hlcur">tag</span> は、次の一覧から使用できます。</p></div>
+                <div class="endcap">Latest message · 3h ago</div>
+              </div>
+              <div class="mm">
+                <span class="m band" style="top:2%; height:5%"></span><span class="m txt" style="top:9%; height:6%"></span>
+                <span class="m codeb" style="top:16%; height:8%"></span>
+                <span class="m hit" style="top:18%"></span><span class="m hit" style="top:21%"></span>
+                <span class="m txt" style="top:26%; height:12%"></span><span class="m band" style="top:42%; height:7%"></span>
+                <span class="m txt" style="top:52%; height:12%"></span><span class="m hit cur" style="top:61%"></span>
+                <span class="m thumb" style="top:1%; height:98%"></span>
+              </div>
+            </div>
           </div>
         </div>
-        <div class="actions"><div class="hints"><span><span class="k">⌥↑↓</span>Prev / Next</span><span><span class="k">←</span>Back</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
-      </div></div></div>
-      <figcaption>ポップオーバー · 詳細ページ。「tag」で検索中に、検索結果の 2 番目の会話を表示している。
-        検索バー行の左端に <code>Matches for “tag”</code>、右端にカウンタと ‹ ›。
+        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
+      </div></div>
+      <figcaption>ポップオーバー · 下のレイアウト · 通常の段階。「tag」で検索した結果の 2 番目の会話を選択していて、一覧にフォーカスがある。
+        カウンタと ‹ › は、見出し行の検索欄と Refresh のボタンの間に表示する。
         初期位置は最新のヒットなので、カウンタは 3 of 3 になる</figcaption>
     </figure>
     <figure>
-      <div class="app win"><div class="col"><div class="page">
-        <div class="hdr">
+      <div class="app win v">
+        <div class="hrow">
           <span class="tls"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></span>
-          <span class="hb chip"><svg class="ic"><use href="#i-back"/></svg></span>
-          <div class="hx"><div class="hp">example/mobile-app · 12m ago</div><div class="ht">Add retry to the upload client</div></div>
-          <span class="pos">2 / 89</span>
-          <span class="seg"><span class="nav"><svg class="ic s13"><use href="#i-up"/></svg></span><span class="nav"><svg class="ic s13"><use href="#i-chev"/></svg></span></span>
+          <span class="search"><svg class="ic s13"><use href="#i-search"/></svg>Search (2+ characters)</span>
+          <span class="hb"><svg class="ic"><use href="#i-refresh"/></svg></span>
+          <span class="lay"><span><svg class="ic s13"><use href="#i-pane-right"/></svg></span><span class="on"><svg class="ic s13"><use href="#i-pane-bottom"/></svg></span></span>
+          <span class="hb"><svg class="ic"><use href="#i-popover"/></svg></span>
+          <span class="hb tg"><svg class="ic"><use href="#i-pin"/></svg></span>
+          <span class="hb chip"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
         </div>
-        <div class="docwrap">
-          <div class="doc">
-            <div class="msg band"><div class="who you">You<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div><div class="mt">Add retry to the upload client</div></div>
-            <div class="msg ans"><div class="who ai">Claude<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div>
-              <p>I'll wrap the request in a retry loop. Which errors should be retried?</p></div>
-            <div class="msg ans"><div class="who ai">Claude<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div>
-              <p>The client currently treats every non-2xx response as fatal. Timeouts and 5xx responses are the usual candidates… <span class="expand">Show full message</span></p></div>
-            <div class="msg band"><div class="who you">You<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div><div class="mt">Use exponential backoff, at most 5 attempts</div></div>
-            <div class="msg ans"><div class="who ai">Claude<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div>
-              <p>Done. The delay doubles from 200 ms and the loop stops after the fifth attempt.</p></div>
-            <div class="endcap">Latest message · 12m ago</div>
+        <div class="vbody">
+          <div class="rows">
+            <div class="sec"><b>Running</b><span>2</span><span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span></div>
+            <div class="group">
+              <div class="row"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">Claude needs your permission</span><span class="lp">本番に適用する前に dry-run の結果を見せて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg><use href="#s-wait" style="color:var(--wait)"/></svg></span></span><span class="tm">4m</span></span></div>
+              <div class="row sel"><span class="rt"><span class="lb">example/mobile-app</span><span class="tt">Add retry to the upload client</span><span class="lp">Use exponential backoff, at most 5 attempts</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg><use href="#s-glyph"/></svg></span></span><span class="tm">12m</span></span></div>
+            </div>
           </div>
-          <div class="mm">
-            <span class="m band" style="top:2%; height:5%"></span><span class="m txt" style="top:9%; height:5%"></span>
-            <span class="m txt" style="top:16%; height:9%"></span><span class="m band" style="top:28%; height:5%"></span>
-            <span class="m txt" style="top:35%; height:6%"></span>
-            <span class="m thumb" style="top:1%; height:98%"></span>
+          <div class="divider"></div>
+          <div class="bpane" style="height:360px">
+            <div class="dbar"><div class="hx"><div class="hp">example/mobile-app · 12m ago</div><div class="ht">Add retry to the upload client</div></div><span class="sz"><span class="hb"><svg class="ic"><use href="#i-chev"/></svg></span><span class="hb"><svg class="ic"><use href="#i-up"/></svg></span></span></div>
+            <div class="docwrap">
+              <div class="doc">
+                <div class="msg band"><div class="who you">You<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div><div class="mt">Add retry to the upload client</div></div>
+                <div class="msg ans"><div class="who ai">Claude<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div>
+                  <p>I'll wrap the request in a retry loop. Which errors should be retried?</p></div>
+                <div class="msg ans"><div class="who ai">Claude<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div>
+                  <p>The client currently treats every non-2xx response as fatal. Timeouts and 5xx responses are the usual candidates… <span class="expand">Show full message</span></p></div>
+                <div class="msg band"><div class="who you">You<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div><div class="mt">Use exponential backoff, at most 5 attempts</div></div>
+                <div class="msg ans"><div class="who ai">Claude<span class="cp"><svg class="ic s14"><use href="#i-copy"/></svg></span></div>
+                  <p>Done. The delay doubles from 200 ms and the loop stops after the fifth attempt.</p></div>
+                <div class="endcap">Latest message · 12m ago</div>
+              </div>
+              <div class="mm">
+                <span class="m band" style="top:2%; height:5%"></span><span class="m txt" style="top:9%; height:5%"></span>
+                <span class="m txt" style="top:16%; height:9%"></span><span class="m band" style="top:28%; height:5%"></span>
+                <span class="m txt" style="top:35%; height:6%"></span>
+                <span class="m thumb" style="top:1%; height:98%"></span>
+              </div>
+            </div>
           </div>
         </div>
-        <div class="actions"><div class="hints"><span><span class="k">⌥↑↓</span>Prev / Next</span><span><span class="k">←</span>Back</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Jump<span class="kc">↩</span></span></div>
-      </div></div></div>
-      <figcaption>ウィンドウ · 1 列の幅 · 詳細ページ。検索していないので、検索バー行は表示しない。
+        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Jump<span class="kc">↩</span></span></div>
+      </div>
+      <figcaption>ウィンドウ · 下のレイアウト · 通常の段階。検索していないので、見出し行にカウンタは無い。
         Running の行の会話を表示しているので、主ボタンは Jump。Claude の発言が連続するときも、
         発言ごとにラベルを付ける。2 つ目の発言は畳まれている</figcaption>
     </figure>
+    <figure>
+      <div class="app strip" style="width:420px; padding:0; gap:0">
+        <div class="divider"></div>
+        <div class="dbar"><div class="hx"><div class="hp">demo/menubar-app · 3h ago</div><div class="ht">Filter tasks in the menu</div></div><span class="sz"><span class="hb"><svg class="ic"><use href="#i-chev"/></svg></span><span class="hb"><svg class="ic"><use href="#i-up"/></svg></span></span></div>
+        <div class="dbar"><div class="hx"><div class="hp">demo/menubar-app · 3h ago</div><div class="ht">Filter tasks in the menu</div></div><span class="sz"><span class="hb"><svg class="ic"><use href="#i-chev"/></svg></span><span class="hb off"><svg class="ic"><use href="#i-up"/></svg></span></span></div>
+        <div class="dbar"><div class="hx"><span class="none">No conversation selected</span></div><span class="sz"><span class="hb"><svg class="ic"><use href="#i-chev"/></svg></span><span class="hb"><svg class="ic"><use href="#i-up"/></svg></span></span></div>
+      </div>
+      <figcaption>上から: 帯(最小化の間は、これだけが一覧の下に残る)/ タイトル行(通常。⌄ は <code>Minimize</code>)/
+        タイトル行(最大化。⌄ は <code>Restore</code>、⌃ は disabled)/ 行を選択していない間のタイトル行</figcaption>
+    </figure>
   </div>
 
-  <h2>2 列(ウィンドウの幅が 600pt 以上)</h2>
+  <h2>右のレイアウト</h2>
   <ul>
-    <li>左の列は、一覧と固定フッターで構成し、幅は、ウィンドウの幅を変更しても変化しない(右の列の最小の幅 320pt を確保できない幅のウィンドウでは、右の列を 320pt にして、残りを左の列にする)。
-      ただし、固定フッターにはキーの案内だけを表示する(実行のボタンは右の列の下部パネルにある)。
-      右の列は会話ペインで、ウィンドウの幅を変更すると右の列だけが伸縮する
-      (しきい値と幅は DESIGN.md §9)。列の境界は 1px の区切り線で、左右にドラッグすると、左の列の幅を
-      変更できる(境界のダブルクリックで既定の幅に戻す。DESIGN.md §4.5「幅による切り替え」)</li>
-    <li>ウィンドウの幅を変更して 1 列と 2 列が切り替わっても、キーの操作対象は変化しない。
-      一覧にフォーカスがある状態で切り替わった場合は、一覧にフォーカスを保持する。
-      検索欄にフォーカスがある状態で切り替わった場合は、検索欄にフォーカスを保持する
-      (DESIGN.md §4.5「幅による切り替え」の「幅を変更したとき」)</li>
+    <li>挙動の正は DESIGN.md §4.5「ペインのレイアウト」。ウィンドウだけのレイアウトで、見出し行のペインのレイアウトで右を選んだときである。
+      左の列は、一覧と固定フッターで構成し、幅は、ウィンドウの幅を変更しても変化しない(右の列の最小の幅を確保できない幅のウィンドウでは、右の列を最小の幅にして、残りを左の列にする)。
+      固定フッターにはキーの案内だけを表示する(実行のボタンは右の列の下部パネルにある)。
+      右の列は会話ペインで、ウィンドウの幅を変更すると右の列だけが伸縮する(幅は DESIGN.md §9)。右のレイアウトには、下部ペインの段階は無い</li>
+    <li>2 つの列の間は、下のレイアウトと同じ<strong>帯</strong>を縦にしたもの(<code>.vdivider</code>。幅 9px、左端と右端に 1px の区切り線、中央に長さ 28px・太さ 3px の縦のつまみ)。
+      帯の上では、カーソルを左右リサイズの形にする。左右にドラッグすると、左の列の幅を変更でき、帯のダブルクリックで既定の幅に戻す
+      (DESIGN.md §4.5「列の境界のドラッグ」)</li>
+    <li>レイアウトを切り替えても、キーの操作対象は変化しない。
+      一覧にフォーカスがある状態で切り替えた場合は、一覧にフォーカスを保持する(下部パネルのボタンの表示は変化しない)。
+      検索欄にフォーカスがある状態で切り替えた場合は、検索欄にフォーカスを保持する
+      (DESIGN.md §4.5「ペインのレイアウト」の「レイアウトを切り替えたとき」)</li>
     <li>右の列のヘッダは<strong>フォルダとタイトルだけ</strong>を表示する(1 行目 = フォルダラベル · 経過時間、2 行目 = タイトル。タイトルは 15px)。
-      戻るボタン・位置・前後の移動は配置しない(左の列が同じ役割を持つ)</li>
-    <li>見出しの帯は、左の列の幅いっぱいである(右端は列の境界の線に接する)。一覧の最初の帯は、見出し行の下の区切り線のすぐ下に配置し、
+      ⌄ と ⌃ は配置しない</li>
+    <li>見出しの帯は、左の列の幅いっぱいである(右端は列の間の帯に接する)。一覧の最初の帯は、見出し行の下の区切り線のすぐ下に配置し、
       上端の線を引かない</li>
-    <li>見出し行は、2 つの列にまたがる。右の列に検索バー行は無く、カウンタと ‹ › は、見出し行の検索欄と Refresh のボタンの間に表示する</li>
-    <li>下部パネルの左側には何も配置しない(キーの案内は左の列のフッターにある)。View は表示しない
-      (選択中の会話は右の列に表示している)</li>
+    <li>会話の中のヒットのカウンタと ‹ › は、見出し行の検索欄と Refresh のボタンの間に表示する</li>
+    <li>下部パネルの左側には何も配置しない(キーの案内は左の列のフッターにある)</li>
     <li>行を選択していない間は、右の列にヘッダも下部パネルも表示せず、中央に
       <code>No conversation selected</code>(二次色 12px)だけを表示する</li>
     <li>選択中の行に <code>session_id</code> が無いときは、ヘッダと下部パネルを通常どおり表示し、
       メッセージ面の中央に <code>No conversation to show</code>(二次色 12px)だけを表示する
-      (1 列の詳細ページも同じ)</li>
+      (下部ペインも同じ)</li>
   </ul>
   <div class="mock">
     <figure>
@@ -1183,8 +1267,9 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
           <span class="search"><svg class="ic s13"><use href="#i-search"/></svg><span><span class="q">tag</span><span class="caret"></span></span><span class="clr"></span></span>
           <span class="cnt"><span>3 of 3</span><span class="seg"><span class="nav">‹</span><span class="nav">›</span></span></span>
           <span class="hb"><svg class="ic"><use href="#i-refresh"/></svg></span>
+          <span class="lay"><span class="on"><svg class="ic s13"><use href="#i-pane-right"/></svg></span><span><svg class="ic s13"><use href="#i-pane-bottom"/></svg></span></span>
           <span class="hb"><svg class="ic"><use href="#i-popover"/></svg></span>
-          <span class="hb"><svg class="ic"><use href="#i-pin"/></svg></span>
+          <span class="hb tg"><svg class="ic"><use href="#i-pin"/></svg></span>
           <span class="hb chip"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
         </div>
         <div class="body">
@@ -1203,6 +1288,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
           </div>
           <div class="foot"><div class="hints"><span><span class="k">↑↓</span>Move</span></div></div>
         </div>
+        <div class="vdivider"></div>
         <div class="main">
           <div class="hdr pad"><div class="hx"><div class="hp">demo/menubar-app · 3h ago</div><div class="ht">Filter tasks in the menu</div></div></div>
           <div class="docwrap">
@@ -1232,12 +1318,12 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
         </div>
         </div>
       </div>
-      <figcaption>ウィンドウ · 2 列 ·「tag」で検索中。
+      <figcaption>ウィンドウ · 右のレイアウト ·「tag」で検索中。
         左の列は、検索中の一覧である(Running と History の帯は山形を表示せず、最初の帯は上端の線を引かない。History の見出しの下の 1 つの枠の中に、
         Starred の行、Recent の行の順に表示する)。
         検索欄にフォーカスがある間も、左の列のフッターのキーの案内は <code>↑↓ Move</code> で、右の列の下部パネルにボタンを表示し、
         選択中の行の背景はアクセントカラーである(一覧にフォーカスがある間と同じ)。
-        見出し行は 2 つの列にまたがり、検索欄は、会話の中のヒットのカウンタと ‹ › の直前まで伸びる(カウンタを表示していない間は、Refresh のボタンの直前まで)。検索欄と Refresh のボタンの間に、会話の中のヒットのカウンタと ‹ › を表示する</figcaption>
+        見出し行はウィンドウの幅の全体を使用し、検索欄は、会話の中のヒットのカウンタと ‹ › の直前まで伸びる(カウンタを表示していない間は、Refresh のボタンの直前まで)。検索欄と Refresh のボタンの間に、会話の中のヒットのカウンタと ‹ › を表示する</figcaption>
     </figure>
   </div>
 
@@ -1245,27 +1331,23 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
   <ul>
     <li>挙動の正は DESIGN.md §4.6「下部パネル」・「Jump」。ここでは形だけを示す:
       右端 = 主ボタン(Resume または Jump)、その左 = Branch(副ボタン・枠線のみ)。対象は選択中の行である。
-      1 列の一覧のページでは、Branch の左に <strong>View</strong>(副ボタン・Branch と同じ見た目)を表示する。
-      View は、選択中の行の詳細ページを開く(一覧にフォーカスがある間の → と同じ)。disabled の状態は無い。
-      1 列の詳細ページと 2 列の右の列には、View を表示しない(会話を表示しているため)。
       パネルの高さは変化しない(disabled のボタンの理由を表示している間を除く)。Resume と Jump は同幅
       (行を移動してボタンが替わっても、端の位置が移動しない)</li>
     <li><strong>ボタンの中のショートカット</strong>: ラベルに続けて、そのボタンを実行するキーを表示する —
-      主ボタンは <code>Resume ↩</code> / <code>Jump ↩</code>、Branch は <code>Branch ⌘↩</code>、View は <code>View →</code>。
+      主ボタンは <code>Resume ↩</code> / <code>Jump ↩</code>、Branch は <code>Branch ⌘↩</code>。
       記号はラベルより淡い色(通常のウェイト)で表示し、disabled の間も表示する。
-      Enter と ⌘Enter は、検索欄にフォーカスがある間もボタンを実行する。→ は、一覧にフォーカスがある間だけ View を実行する(DESIGN.md §4.5「キー操作」)。
-      <strong>検索欄にフォーカスがある間も、行を選択していれば、ボタンを表示する</strong>(1 列でも 2 列でも同じ)</li>
-    <li>表示する場所は、1 列の一覧のページの下端・1 列の詳細ページの下端・2 列の右の列の下端である。
-      画面に表示する実行のボタンは常に 1 組で、Branch と主ボタンは、一覧のページと詳細ページで位置と大きさが同じ</li>
-    <li>1 列では、左側にキーの案内を配置する(一覧のページは一覧の案内、詳細ページは
-      <code>⌥↑↓ Prev / Next</code> / <code>← Back</code>)。2 列の右の列では、左側には何も配置しない</li>
-    <li>1 列の一覧のページで行を選択していない間は、ボタンを表示せず、キーの案内だけを表示する
+      Enter と ⌘Enter は、検索欄にフォーカスがある間もボタンを実行する(DESIGN.md §4.5「キー操作」)。
+      <strong>検索欄にフォーカスがある間も、行を選択していれば、ボタンを表示する</strong>(どちらのレイアウトでも同じ)</li>
+    <li>表示する場所は、下のレイアウトの画面の下端と、右のレイアウトの右の列の下端である。
+      画面に表示する実行のボタンは常に 1 組で、下部ペインの段階を変えても、Branch と主ボタンの位置と大きさは変わらない</li>
+    <li>下のレイアウトでは、左側にキーの案内を配置する。右のレイアウトの右の列では、左側には何も配置しない</li>
+    <li>下のレイアウトで行を選択していない間は、ボタンを表示せず、キーの案内だけを表示する
       (パネルの高さは変わらない)</li>
     <li>disabled の主ボタンは標準の灰色の形にする(DESIGN.md §4.6 / §8.42)。disabled の Jump の理由
       <code>Running in a terminal Shiibar CC can't drive</code> は、ボタンの行のすぐ上の行に、キーの案内と同じ大きさの淡色の文字で、右寄せで表示する
       (同じ文言をツールチップにも設定する。表示している間は、パネルが 1 行分高くなる。ボタンの行の配置は変わらない。DESIGN.md §4.6「下部パネル」)。disabled の Jump を表示するのは、ジャンプできないセッション
       (対応ターミナル以外で実行しているセッション)の Running の行と、Starred または Recent に残る実行中の会話である。
-      これらの行の Enter とダブルクリックは、Jump の代わりに、その会話を表示する(1 列の一覧のページでは詳細ページを開き、2 列では会話ペインにフォーカスを移す。
+      これらの行の Enter とダブルクリックは、Jump の代わりに、その会話を表示する(会話ペインにフォーカスを移す。下部ペインを最小化している間は、通常の段階にしてから移す。
       DESIGN.md §4.5「行のダブルクリック」)</li>
     <li>Settings の <code>Terminal</code> で選択したターミナルを使用できないときは、Resume と Branch を disabled にして、
       同じ位置に理由を表示する(理由が 2 つある場合は 2 行。DESIGN.md §4.6「Resume と Branch」)</li>
@@ -1273,32 +1355,22 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
   <div class="mock">
     <figure>
       <div class="app strip" style="width:420px; padding:0; gap:0">
-        <div class="actions" style="border-top:0"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec ph">View<span class="kc">→</span></span><span class="btn sec ph">Branch<span class="kc">⌘↩</span></span><span class="btn ph">Resume<span class="kc">↩</span></span></div>
-        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">View<span class="kc">→</span></span><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
-        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">View<span class="kc">→</span></span><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Jump<span class="kc">↩</span></span></div>
+        <div class="actions" style="border-top:0"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec ph">Branch<span class="kc">⌘↩</span></span><span class="btn ph">Resume<span class="kc">↩</span></span></div>
+        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
+        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Jump<span class="kc">↩</span></span></div>
         <div class="reasonline">Running in a terminal Shiibar CC can't drive</div>
-        <div class="actions noline"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">View<span class="kc">→</span></span><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn dis">Jump<span class="kc">↩</span></span></div>
+        <div class="actions noline"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn dis">Jump<span class="kc">↩</span></span></div>
       </div>
-      <figcaption>1 列の一覧のページ(上から: 行を選択していない / History の行の会話 / Running の行にある会話 /
+      <figcaption>下のレイアウト(上から: 行を選択していない / History の行の会話 / Running の行にある会話 /
         ジャンプできないセッションの Running の行、または Starred / Recent に残る実行中の会話。どれも一覧にフォーカスがある状態。
-        行を選択している間は、View・Branch・主ボタンを表示する。
+        行を選択している間は、Branch と主ボタンを表示する。
         主ボタンが disabled の間も、ボタンの中の <code>↩</code> は表示する。disabled の Jump の段は、ボタンの行の上に理由を表示するので、ほかの段より 1 行分高い)</figcaption>
-    </figure>
-    <figure>
-      <div class="app strip" style="width:420px; padding:0; gap:0">
-        <div class="actions" style="border-top:0"><div class="hints"><span><span class="k">⌥↑↓</span>Prev / Next</span><span><span class="k">←</span>Back</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
-        <div class="actions"><div class="hints"><span><span class="k">⌥↑↓</span>Prev / Next</span><span><span class="k">←</span>Back</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Jump<span class="kc">↩</span></span></div>
-        <div class="reasonline">Running in a terminal Shiibar CC can't drive</div>
-        <div class="actions noline"><div class="hints"><span><span class="k">⌥↑↓</span>Prev / Next</span><span><span class="k">←</span>Back</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn dis">Jump<span class="kc">↩</span></span></div>
-      </div>
-      <figcaption>1 列の詳細ページ(上 = History の行の会話 / 中 = Running の行にある会話 /
-        下 = ジャンプできないセッションの Running の行、または Starred / Recent に残る実行中の会話。ボタンの行の上に理由を表示する)。View は表示しない</figcaption>
     </figure>
     <figure>
       <div class="app strip" style="width:420px; padding:0; gap:0">
         <div class="actions" style="border-top:0"><span class="sp"></span><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
       </div>
-      <figcaption>2 列の右の列(左側には何も配置しない。View は表示しない)</figcaption>
+      <figcaption>右のレイアウトの右の列(左側には何も配置しない)</figcaption>
     </figure>
   </div>
 
@@ -1328,7 +1400,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       アイコンの左 4px に <code>Copied</code> を表示する(<code>.cpd</code>。枠線と背景を持つ角丸の表示で、
       ラベルの行の高さと、ほかの要素の位置を変更しない。選択とコピーの対象に含めない。
       表示時間は DESIGN.md §9、コピーする内容は §4.6「発言ごとのコピー」)。
-      上記「詳細ページ(1 列)」のポップオーバーの図では、2 番目の発言が、押した直後の状態である</li>
+      上記「下のレイアウト」のポップオーバーの図では、2 番目の発言が、押した直後の状態である</li>
     <li><strong>選択とコピー</strong>(文法の正は DESIGN.md §4.6「選択とコピー」): 選択ハイライトは
       メッセージをまたいで連続する。ラベル・展開 / 畳みのボタン・コピーのボタンは
       選択に含まれない。右クリックメニューは Copy(⌘C)/ Copy as Markdown(⇧⌘C)の 2 項目だけ</li>
@@ -1374,7 +1446,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
   <h2>検索(2 文字以上): ヒットの位置は会話ペインが示す</h2>
   <ul>
     <li>挙動の正は DESIGN.md §4.6(「検索の適用範囲」・「検索欄」・「ヒットナビゲーション」)。
-      ここでは形だけを示す(モックは上記「一覧のページ」「詳細ページ」「2 列」の検索中の図)</li>
+      ここでは形だけを示す(モックは上記「一覧」「下のレイアウト」「右のレイアウト」の検索中の図)</li>
     <li><strong>検索は 1 つ</strong>: 見出し行の検索欄の検索文字列が、一覧の絞り込みと、会話内のヒットの両方に
       適用される</li>
     <li><strong>一覧の行の形は空クエリのときと同じ</strong>。ヒットの抜粋も件数も表示しない。
@@ -1382,12 +1454,9 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       山形と Running の印を表示しない。History の見出しの下には、Starred の行(利用者が決めた順序)と Recent の行(新しい順)を、
       この順に、1 つの枠の中に表示し、Starred と Recent の見出しは表示しない。検索中は、行をドラッグできない</li>
     <li>ハイライトはすべての検索語を同じ色で表示し、現在位置だけ濃くする</li>
-    <li>検索バー行(ヘッダの下)は macOS 標準の文書内検索の形: カウンタ <code>N of M</code> + <strong>‹ › の
-      セグメンテッドコントロール</strong>(内容サイズ — バーの幅いっぱいに広げない)。
-      N は、会話の先頭のヒットを 1 として数える。2 列では、検索バー行を表示せず、カウンタと ‹ › を見出し行の検索欄と Refresh のボタンの間に配置する。
-      1 列の詳細ページでは、左端に <code>Matches for “tag”</code> の文を表示し(<code>Matches for</code> は二次色、
-      引用符で囲んだ検索文字列は通常の色。長い検索文字列は途中を省略する)、カウンタと ‹ › を右端に配置する。
-      この文は表示だけで、入力欄と区別できるように背景・枠・虫眼鏡のアイコンを付けない</li>
+    <li>会話の中のヒットのカウンタは macOS 標準の文書内検索の形: カウンタ <code>N of M</code> + <strong>‹ › の
+      セグメンテッドコントロール</strong>(内容サイズ。ツールチップ <code>Previous match</code> / <code>Next match</code>)。
+      N は、会話の先頭のヒットを 1 として数える。ポップオーバーとウィンドウ、どちらのレイアウトでも、カウンタと ‹ › は見出し行の検索欄と Refresh のボタンの間に配置する</li>
     <li>ヒットの分布はミニマップに線で表示する(現在位置だけ濃い線)。畳まれたメッセージの表示していない部分に
       ヒットがあるときは、展開ボタンに件数バッジ <code>N matches</code>(ハイライト色)</li>
   </ul>
@@ -1413,31 +1482,30 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
   <ul>
     <li>挙動の正は DESIGN.md §4.5「キー操作」。キーの動作は、検索欄にフォーカスがあるかどうかで 2 通りに分かれる。
       ただし、行の操作のキー(↑ / ↓・↩・⌘↩)は、検索欄にフォーカスがある間も一覧にフォーカスがある間と同じである(フォーカスは検索欄に残る)。
-      「一覧にフォーカスがある」は、検索欄にフォーカスが無い状態を指す(詳細ページと、会話ペインにフォーカスがある場合を含む)。
+      「一覧にフォーカスがある」は、検索欄にフォーカスが無い状態を指す(会話ペインにフォーカスがある場合を含む)。
       検索欄にフォーカスがある間は検索欄にカーソルを表示し、一覧にフォーカスがある間は表示しない</li>
-    <li>移動のキーはキーの案内に、実行のキー(↩ と ⌘↩)と詳細ページを開くキー(→)は下部パネルのボタンの中に表示する</li>
+    <li>移動のキーはキーの案内に、実行のキー(↩ と ⌘↩)は下部パネルのボタンの中に表示する</li>
   </ul>
   <table class="keys">
     <tr><th>キー</th><th>検索欄にフォーカスがある間</th><th>一覧にフォーカスがある間</th></tr>
-    <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>一覧にフォーカスがある間と同じ(検索欄のカーソルは移動しない)</td><td>前後の行に選択を移動する(閉じている区画の行は対象にしない)。選択なしの間は、先頭の行を選択する。1 列の詳細ページでは、会話をスクロールする(Space と Page Up / Page Down も同じ)</td></tr>
-    <tr><td><kbd>⌥↑</kbd> <kbd>⌥↓</kbd></td><td>検索欄のカーソルを移動する</td><td>1 列の詳細ページで、表示する会話を前後の行の会話に切り替える(選択も移動する。スライドはしない。端では何もしない)。それ以外では何もしない</td></tr>
-    <tr><td><kbd>↩</kbd></td><td>一覧にフォーカスがある間と同じ(主ボタンが disabled の Jump である行で会話を表示する場合を除き、フォーカスは検索欄に残る)</td><td>Jump または Resume(下部パネルの主ボタンと同じ)。選択なしの間は、先頭の行を選択する(行が 1 つも無いときは何もしない)。主ボタンが disabled の Jump である行では、会話を表示する(1 列の一覧のページでは詳細ページを開き、2 列では会話ペインにフォーカスを移す)</td></tr>
+    <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>一覧にフォーカスがある間と同じ(検索欄のカーソルは移動しない)</td><td>前後の行に選択を移動する(閉じている区画の行は対象にしない)。選択なしの間は、先頭の行を選択する</td></tr>
+    <tr><td><kbd>⌘↑</kbd> <kbd>⌘↓</kbd></td><td>検索欄のカーソルを移動する</td><td>下のレイアウトで、下部ペインの段階を 1 段階上げる / 下げる(タイトル行の ⌃ / ⌄ と同じ。最小化 → 通常を含む)。右のレイアウトでは何もしない</td></tr>
+    <tr><td><kbd>space</kbd> <kbd>⇧space</kbd> <kbd>page up</kbd> <kbd>page down</kbd></td><td>検索欄に入力する(space)</td><td>会話ペインに会話を表示している間は、会話をスクロールする。表示していない間は何もしない</td></tr>
+    <tr><td><kbd>↩</kbd></td><td>一覧にフォーカスがある間と同じ(主ボタンが disabled の Jump である行で会話を表示する場合を除き、フォーカスは検索欄に残る)</td><td>Jump または Resume(下部パネルの主ボタンと同じ)。選択なしの間は、先頭の行を選択する(行が 1 つも無いときは何もしない)。主ボタンが disabled の Jump である行では、会話を表示する(会話ペインにフォーカスを移す。下部ペインを最小化している間は、通常の段階にしてから移す)</td></tr>
     <tr><td><kbd>⌘↩</kbd></td><td>一覧にフォーカスがある間と同じ</td><td>Branch(下部パネルの Branch と同じ)</td></tr>
-    <tr><td><kbd>→</kbd></td><td>検索欄のカーソルを移動する</td><td>1 列の一覧のページで、選択中の行の詳細ページを開く(下部パネルの View と同じ。選択なしの間は何もしない)</td></tr>
-    <tr><td><kbd>←</kbd></td><td>検索欄のカーソルを移動する</td><td>1 列の詳細ページで、一覧のページに戻る</td></tr>
+    <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>検索欄のカーソルを移動する</td><td>何もしない</td></tr>
     <tr><td>文字の入力 / <kbd>delete</kbd></td><td>検索欄に入力する</td><td>何もしない</td></tr>
     <tr><td><kbd>⌘G</kbd> <kbd>⇧⌘G</kbd></td><td>会話内の次のヒット / 前のヒット(会話ペインを表示している間だけ)</td><td>同じ</td></tr>
-    <tr><td><kbd>⌘F</kbd></td><td>何もしない</td><td>検索欄にフォーカスを移す。1 列の詳細ページでは、一覧のページに戻ってから移す</td></tr>
-    <tr><td><kbd>⌘=</kbd> / <kbd>⌘+</kbd> / <kbd>⌘−</kbd> / <kbd>⌘0</kbd></td><td>文字の大きさを変更する(下記「文字の大きさ」)。どのページでも同じ</td><td>同じ</td></tr>
+    <tr><td><kbd>⌘F</kbd></td><td>何もしない</td><td>検索欄にフォーカスを移す(下部ペインの段階は変更しない)</td></tr>
+    <tr><td><kbd>⌘=</kbd> / <kbd>⌘+</kbd> / <kbd>⌘−</kbd> / <kbd>⌘0</kbd></td><td>文字の大きさを変更する(下記「文字の大きさ」)。どのレイアウトと段階でも同じ</td><td>同じ</td></tr>
     <tr><td><kbd>esc</kbd></td><td>検索欄に文字があるときは、文字を消去する(フォーカスは検索欄に残る)。文字が無いときは、一覧にフォーカスがある間と同じ</td><td>行のドラッグ中は、ドラッグの取り消しだけを実行する。Archive の一覧を表示している間は、通常の一覧に戻る操作だけを実行する。それ以外では、選択中の行があれば選択を解除し、選択なしの間はポップオーバーを閉じる(ウィンドウでは何もしない)</td></tr>
   </table>
   <ul>
-    <li>検索欄で 2 通りに分かれるのは、文字の入力と、検索欄のカーソルを移動するキー(← / →・⌥↑ / ⌥↓)と、⌘F と、検索欄に文字がある間の esc である</li>
+    <li>検索欄で 2 通りに分かれるのは、文字の入力と、検索欄のカーソルを移動するキー(← / →・⌘↑ / ⌘↓)と、会話をスクロールするキー(space / ⇧space / page up / page down)と、⌘F と、検索欄に文字がある間の esc である</li>
     <li><strong>一覧にフォーカスを移す操作</strong>: 行のクリック、行のドラッグの開始。
       <strong>検索欄にフォーカスを移す操作</strong>: 検索欄のクリック、⌘F</li>
-    <li>Tab と ⇧Tab は標準のフォーカスの移動である。1 列の詳細ページを表示している間は、
-      一覧のページのビュー(検索欄など)を、Tab と ⇧Tab の移動先にしない(DESIGN.md §4.5「キー操作」)</li>
-    <li>対応するボタンが disabled のとき、↩ と ⌘↩ は何もしない(選択なしの間の ↩ は先頭の行を選択し、⌘↩ は何もしない)。
+    <li>Tab と ⇧Tab は標準のフォーカスの移動である(見出し行は、どのレイアウトと段階でも表示しているので、検索欄は常に移動先になる。DESIGN.md §4.5「キー操作」)</li>
+    <li>対応するボタンが disabled のとき、↩ と ⌘↩ は何もしない(主ボタンが disabled の Jump である行の ↩ を除く。選択なしの間の ↩ は先頭の行を選択し、⌘↩ は何もしない)。
       日本語入力の変換が未確定の間は、すべてのキーを日本語入力に渡す</li>
   </ul>
 
@@ -1514,17 +1582,17 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       範囲と既定は DESIGN.md §9、挙動は同 §4.5「文字の大きさ」/ §4.6「会話ペインの文字の大きさ」</li>
     <li><strong>対象はポップオーバーとウィンドウの全体</strong>(一覧、見出し行、下部パネル、会話ペイン)。
       本ページの寸法は、文字の大きさが 13 のときの値である。文字の大きさ、行の高さ、上下の余白、アイコン、検索欄の高さ、
-      見出し行のボタンと会話ペインのヘッダの戻るボタン(大きさとアイコン)、
+      見出し行のボタンと下部ペインのタイトル行の ⌄ ⌃(大きさとアイコン)、ペインのレイアウトの部品(アイコンの場所とアイコン)、下部ペインのタイトル行の高さ、
       行の記号と時間の列の幅、
-      ポップオーバーの幅と 2 列のときの一覧の列の既定の幅は、13 に対する比率で連動する。左右の余白、角の半径、
-      枠線の太さ、ボタンの左右の間隔、ミニマップの幅は固定である</li>
+      ポップオーバーの幅と右のレイアウトの一覧の列の既定の幅は、13 に対する比率で連動する。左右の余白、角の半径、
+      枠線の太さ、ボタンの左右の間隔、ミニマップの幅、帯の太さとつまみは固定である</li>
     <li>フォントの切り替えは持たない — Markdown の描画により、コードは常にモノスペースで表示されるため</li>
   </ul>
 
   <h2>実装ノート</h2>
   <ul>
     <li>本ページのモックの寸法は紙面上の例示である。ポップオーバーの大きさ・ウィンドウの初回と最小の大きさ・
-      2 列になる幅・一覧の列の幅は DESIGN.md §9 が正</li>
+      右のレイアウトの最小の幅・一覧の列の幅・下部ペインの既定の高さ・帯の寸法は DESIGN.md §9 が正</li>
     <li><strong>ポップオーバーは OS 標準の NSPopover</strong>(矢印あり)。モックの矢印と影は例示で、
       実装は OS の描画に従う</li>
     <li><strong>ポップオーバーの高さの変更</strong>: 下端のドラッグ領域(高さは DESIGN.md §9)には、
@@ -1533,7 +1601,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       (DESIGN.md §4.5「ポップオーバー」)</li>
     <li><strong>会話ペインのメッセージ面は WKWebView</strong>(DESIGN.md §4.6「描画エンジン」/ §8.38)。本ページの
       メッセージ面の CSS(ラベル・帯・コードブロック・表・ハイライト)は紙面の例示であると同時に、
-      実装のスタイルシートの元になる。会話ペインのヘッダ・検索バー行・下部パネル・一覧はネイティブ</li>
+      実装のスタイルシートの元になる。会話ペインのヘッダ・下部ペインのタイトル行・帯・下部パネル・一覧はネイティブ</li>
     <li>本ページの色の CSS 値(選択の背景・行の枠の背景と枠線・区切り線・ハイライト色・帯の明度・ホバーの濃度・ドラッグできない理由の表示の背景と文字を含む)は
       紙面上の例示で、実装はシステムの色に追従させる(ライトとダークの両方で、行の枠・区切り線・選択中の行・
       ホバー中の行・見出しの帯・一覧の背景を判別できる値にする)。
@@ -1554,7 +1622,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       帯と行の枠は、色に加えて、形(端から端までの帯と線、角丸の枠)で区別する</li>
     <li>行の状態記号は文字グリフ(<code>✻</code> は素の U+273B)と自前描画の吹き出しで構成する。
       寸法は本ページの SVG(20 単位のボックス)が正</li>
-    <li>ヘッダ下の区切り線は検索バー行の有無によらず常に表示する(DESIGN.md §4.6)</li>
+    <li>会話ペインのヘッダと下部ペインのタイトル行の下の区切り線は、常に表示する(DESIGN.md §4.6「会話ペインの表示」)</li>
     <li>下部パネル(高さ不変・disabled は標準の灰色の形・Resume / Jump 同幅)の文法は
       DESIGN.md §4.6 / §8.42 / §8.48</li>
     <li>会話ペインのヘッダの 1 行目はフォルダラベル(一覧の行のラベルと同じ文字)+ 経過時間、2 行目はタイトルである(規則と理由は DESIGN.md §4.6)</li>

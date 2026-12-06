@@ -4,8 +4,9 @@ import ShiibarCcCore
 import XCTest
 @testable import ShiibarCcApp
 
-/// The remembered two-column list column width and the boundary drag area
-/// (DESIGN.md §4.5 "column boundary drag", §8.53, §9). In-memory defaults
+/// The remembered list column width of the right layout and the divider
+/// band's drag area (DESIGN.md §4.5 "column boundary drag" / "bottom
+/// pane", §8.53, §9). In-memory defaults
 /// only: nothing reaches `UserDefaults.standard`. No window is shown.
 @MainActor
 final class ListColumnWidthStoreTests: XCTestCase {
@@ -24,7 +25,7 @@ final class ListColumnWidthStoreTests: XCTestCase {
         let cases: [(String, Any?, Double?)] = [
             ("missing", nil, nil),
             ("width", 512.0, 512),
-            ("below the minimum", 279.0, 279),
+            ("below the minimum", 239.0, 239),
             ("zero", 0.0, nil),
             ("negative", -3.0, nil),
             ("string", "512", nil),
@@ -39,10 +40,10 @@ final class ListColumnWidthStoreTests: XCTestCase {
     }
 
     func testRememberedBelowTheMinimumIsShownAtTheMinimum() {
-        defaults.set(279.0, forKey: MainSurfaceDefaultsKeys.listColumnWidth)
+        defaults.set(239.0, forKey: MainSurfaceDefaultsKeys.listColumnWidth)
         let store = ListColumnWidthStore(defaults: defaults)
-        XCTAssertEqual(store.shownWidth(windowWidth: 1400, textSize: .default), 280)
-        XCTAssertEqual(stored as? Double, 279)
+        XCTAssertEqual(store.shownWidth(windowWidth: 1400, textSize: .default), 240)
+        XCTAssertEqual(stored as? Double, 239)
     }
 
     // MARK: - Drag
@@ -70,7 +71,7 @@ final class ListColumnWidthStoreTests: XCTestCase {
         // A click on a column shown clamped keeps the remembered value.
         defaults.set(700.0, forKey: MainSurfaceDefaultsKeys.listColumnWidth)
         let clamped = ListColumnWidthStore(defaults: defaults)
-        clamped.beginDrag(windowWidth: 1000, textSize: .default)
+        clamped.beginDrag(windowWidth: 900, textSize: .default)
         clamped.endDrag()
         XCTAssertEqual(stored as? Double, 700)
         XCTAssertEqual(clamped.shownWidth(windowWidth: 1400, textSize: .default), 700)
@@ -85,15 +86,14 @@ final class ListColumnWidthStoreTests: XCTestCase {
         XCTAssertNil(stored)
     }
 
-    func testLeavingTwoColumnsDuringADragStoresNothing() {
+    func testLeavingTheRightLayoutDuringADragStoresNothing() {
         let model = makeModel()
         let store = model.listColumnWidth
-        model.windowWidthChanged(1400)
+        model.layoutClicked(.right)
         store.beginDrag(windowWidth: 1400, textSize: model.textSize.size)
         store.updateDrag(delta: 60, windowWidth: 1400)
-        // Narrowing the window below the 600pt threshold ends the drag.
-        model.windowWidthChanged(599)
-        XCTAssertEqual(ColumnMode.forWindowWidth(599), .one)
+        // Switching to the bottom layout ends the drag.
+        model.layoutClicked(.bottom)
         XCTAssertNil(store.drag, "the drag ends")
         store.endDrag()
         XCTAssertNil(stored, "nothing is remembered")
@@ -103,7 +103,6 @@ final class ListColumnWidthStoreTests: XCTestCase {
         let model = makeModel()
         let store = model.listColumnWidth
         model.surfaceDidShow(.window)
-        model.windowWidthChanged(1400)
         store.beginDrag(windowWidth: 1400, textSize: model.textSize.size)
         store.updateDrag(delta: 60, windowWidth: 1400)
         model.surfaceDidHide(.window)
@@ -120,7 +119,7 @@ final class ListColumnWidthStoreTests: XCTestCase {
         XCTAssertEqual(store.shownWidth(windowWidth: 1400, textSize: .default), 820)
         // The window narrows with no pointer move: the right column keeps
         // its minimum.
-        XCTAssertEqual(store.shownWidth(windowWidth: 1000, textSize: .default), 680)
+        XCTAssertEqual(store.shownWidth(windowWidth: 1000, textSize: .default), 720)
     }
 
     // MARK: - Double click
@@ -180,19 +179,19 @@ final class ListColumnWidthStoreTests: XCTestCase {
     }
 
     func testDragViewNeverMovesTheWindow() {
-        let view = ColumnBoundaryDragView()
+        let view = DividerBandDragView()
         XCTAssertFalse(view.mouseDownCanMoveWindow)
         XCTAssertTrue(view.acceptsFirstMouse(for: nil))
     }
 
     func testDragViewReportsScreenTravel() {
-        let view = ColumnBoundaryDragView()
+        let view = DividerBandDragView()
         var pointerX: CGFloat = 100
         view.pointerLocation = { NSPoint(x: pointerX, y: 0) }
         var log: [String] = []
         view.onBegin = { log.append("begin") }
         view.onDrag = { log.append("drag \($0)") }
-        view.onEnd = { log.append("end") }
+        view.onEnd = { log.append("end \($0)") }
         view.onDoubleClick = { log.append("double") }
 
         view.mouseDown(with: mouseEvent(.leftMouseDown, clickCount: 1))
@@ -201,16 +200,47 @@ final class ListColumnWidthStoreTests: XCTestCase {
         pointerX = 70
         view.mouseDragged(with: mouseEvent(.leftMouseDragged, clickCount: 1))
         view.mouseUp(with: mouseEvent(.leftMouseUp, clickCount: 1))
-        XCTAssertEqual(log, ["begin", "drag 30.0", "drag -30.0", "end"])
+        XCTAssertEqual(log, ["begin", "drag 30.0", "drag -30.0", "end true"])
+    }
+
+    /// The horizontal band of the bottom layout travels up and down.
+    func testVerticalDragViewReportsVerticalTravel() {
+        let view = DividerBandDragView()
+        view.axis = .vertical
+        var pointer = NSPoint(x: 0, y: 300)
+        view.pointerLocation = { pointer }
+        var drags: [Double] = []
+        view.onDrag = { drags.append($0) }
+        view.mouseDown(with: mouseEvent(.leftMouseDown, clickCount: 1))
+        pointer = NSPoint(x: 50, y: 250)
+        view.mouseDragged(with: mouseEvent(.leftMouseDragged, clickCount: 1))
+        XCTAssertEqual(drags, [-50])
+    }
+
+    /// §9: a press that moves less than 4pt before mouse-up is a click
+    /// (the minimized band opens the pane), not a drag.
+    func testDragViewTreatsASmallMoveAsAClick() {
+        let view = DividerBandDragView()
+        view.axis = .vertical
+        var pointer = NSPoint(x: 0, y: 300)
+        view.pointerLocation = { pointer }
+        var log: [String] = []
+        view.onDrag = { _ in log.append("drag") }
+        view.onEnd = { log.append("end \($0)") }
+        view.mouseDown(with: mouseEvent(.leftMouseDown, clickCount: 1))
+        pointer = NSPoint(x: 0, y: 303)
+        view.mouseDragged(with: mouseEvent(.leftMouseDragged, clickCount: 1))
+        view.mouseUp(with: mouseEvent(.leftMouseUp, clickCount: 1))
+        XCTAssertEqual(log, ["end false"])
     }
 
     func testDragViewDoubleClickResetsWithoutADrag() {
-        let view = ColumnBoundaryDragView()
+        let view = DividerBandDragView()
         view.pointerLocation = { .zero }
         var log: [String] = []
         view.onBegin = { log.append("begin") }
         view.onDrag = { _ in log.append("drag") }
-        view.onEnd = { log.append("end") }
+        view.onEnd = { log.append("end \($0)") }
         view.onDoubleClick = { log.append("double") }
 
         view.mouseDown(with: mouseEvent(.leftMouseDown, clickCount: 1))
@@ -218,15 +248,15 @@ final class ListColumnWidthStoreTests: XCTestCase {
         view.mouseDown(with: mouseEvent(.leftMouseDown, clickCount: 2))
         view.mouseDragged(with: mouseEvent(.leftMouseDragged, clickCount: 2))
         view.mouseUp(with: mouseEvent(.leftMouseUp, clickCount: 2))
-        XCTAssertEqual(log, ["begin", "end", "double"])
+        XCTAssertEqual(log, ["begin", "end false", "double"])
     }
 
     func testDragViewRemovedFromItsWindowCancelsTheDrag() {
-        let view = ColumnBoundaryDragView()
+        let view = DividerBandDragView()
         view.pointerLocation = { .zero }
         var log: [String] = []
         view.onBegin = { log.append("begin") }
-        view.onEnd = { log.append("end") }
+        view.onEnd = { _ in log.append("end") }
         view.onCancel = { log.append("cancel") }
 
         // Not dragging: nothing happens.

@@ -96,18 +96,18 @@ final class ListScrollTests: XCTestCase {
         }
     }
 
-    /// The line is drawn only in one column: in two columns the header
-    /// row's boundary line already sits right above the list (DESIGN.md
-    /// §4.5).
-    func testTopEdgeLineOnlyInOneColumn() {
-        let cases: [(name: String, scrolled: Bool, columns: ColumnMode, expected: Bool)] = [
-            ("one column, scrolled", true, .one, true),
-            ("one column, at the top", false, .one, false),
-            ("two columns, scrolled", true, .two, false),
-            ("two columns, at the top", false, .two, false),
+    /// The line is drawn only in the bottom layout: in the right layout the
+    /// header row's boundary line already sits right above the list
+    /// (DESIGN.md §4.5).
+    func testTopEdgeLineOnlyInTheBottomLayout() {
+        let cases: [(name: String, scrolled: Bool, layout: PaneLayout, expected: Bool)] = [
+            ("bottom, scrolled", true, .bottom, true),
+            ("bottom, at the top", false, .bottom, false),
+            ("right, scrolled", true, .right, false),
+            ("right, at the top", false, .right, false),
         ]
         for c in cases {
-            XCTAssertEqual(ListViewport.drawsTopEdgeLine(isScrolledFromTop: c.scrolled, columns: c.columns), c.expected, c.name)
+            XCTAssertEqual(ListViewport.drawsTopEdgeLine(isScrolledFromTop: c.scrolled, layout: c.layout), c.expected, c.name)
         }
     }
 

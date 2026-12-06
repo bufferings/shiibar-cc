@@ -1,11 +1,12 @@
-// The conversation pane (DESIGN.md §4.6 "conversation pane", §4.5 "row
-// click" / "switching by width"; visual spec: docs/window-design.html
-// "detail page", "two columns", "bottom panel states"): header, find bar,
-// the message surface (the shared WKWebView page), and the bottom panel.
-// The bottom panel view is shared with the one-column list page (§4.6
-// "bottom panel"). Everything shown comes from `ConversationPaneModel` /
-// `BottomPanelModel` (Core) and the model's hits; this file only lays it
-// out.
+// The conversation pane (DESIGN.md §4.6 "conversation pane", §4.5 "pane
+// layout" / "bottom pane"; visual spec: docs/window-design.html "right
+// layout", "bottom layout", "bottom panel states"): the header (the right
+// layout) or the title row with ⌄ / ⌃ (the bottom layout), the message
+// surface (the shared WKWebView page), and — in the right layout — the
+// bottom panel. The bottom panel view is shared with the bottom layout's
+// panel at the surface's bottom (§4.6 "bottom panel"). Everything shown
+// comes from `ConversationPaneModel` / `BottomPanelModel` (Core) and the
+// model's hits; this file only lays it out.
 
 import AppKit
 import ConversationsWebPaneKit
@@ -17,139 +18,48 @@ struct ConversationPaneView: View {
     @ObservedObject var model: MainSurfaceModel
     let pane: ConversationPaneModel
     let surface: MainSurface
+    let layout: PaneLayout
     @Environment(\.surfaceScale) private var scale
-
-    /// One column (the detail page) vs the two-column right column.
-    private var isDetailPage: Bool { pane.showsBackButton }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            // §4.6: the hairline under the header shows always.
-            Rectangle().fill(SurfaceColors.line).frame(height: 1)
-            // Two columns: the counter and ‹ › sit in the window-wide header
-            // row instead (`HeaderRowLayout`).
-            if isDetailPage, pane.showsMessages, !model.hits.isEmpty, model.paneLoadError == nil {
-                findBar
+            switch layout {
+            case .right:
+                header
+                // §4.6: the hairline under the header shows always.
                 Rectangle().fill(SurfaceColors.line).frame(height: 1)
+            case .bottom:
+                BottomPaneTitleRow(model: model, title: .conversation(
+                    labelAndElapsed: pane.labelAndElapsed, title: pane.title))
             }
             messageSurface
-            if isDetailPage {
-                // §4.5: in the one-column detail page the warning rows and
-                // the message line sit right above the bottom panel.
-                PanelStatusLinesView(model: model)
+            if layout == .right {
+                BottomPanelView(model: model, panel: pane.bottomPanel)
             }
-            BottomPanelView(model: model, panel: pane.bottomPanel)
         }
     }
 
-    // MARK: Header
+    // MARK: Header (the right layout)
 
     private var header: some View {
-        HStack(spacing: SurfaceMetrics.headerSpacing) {
-            // The traffic lights' place; in full screen there are none there.
-            if isDetailPage && surface == .window && !model.isFullScreen(surface) {
-                Color.clear.frame(width: SurfaceMetrics.trafficLightsWidth - SurfaceMetrics.headerSpacing, height: 1)
-            }
-            if pane.showsBackButton {
-                Button { model.backClicked() } label: {
-                    SurfaceIconView(icon: .back, size: scale.headerIcon, lineWidth: scale.headerIconLine)
-                        .frame(width: scale.headerButton, height: scale.headerButton)
-                }
-                .buttonStyle(HoverChipButtonStyle(restingOpacity: 0.10))
+        // §4.6: the label line above the title, in the order of the list
+        // row's label and title (§4.5).
+        VStack(alignment: .leading, spacing: scale.paneTitleSpacing) {
+            Text(pane.labelAndElapsed)
+                .font(.system(size: scale.paneLabelFont))
                 .foregroundStyle(SurfaceColors.secondary)
-                .help(ConversationPaneModel.backTooltip)
-            }
-            // §4.6: the label line above the title, in the order of the list
-            // row's label and title (§4.5).
-            VStack(alignment: .leading, spacing: scale.paneTitleSpacing) {
-                Text(pane.labelAndElapsed)
-                    .font(.system(size: scale.paneLabelFont))
-                    .foregroundStyle(SurfaceColors.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(pane.title)
-                    .font(.system(size: isDetailPage ? scale.paneTitleDetailFont : scale.paneTitleColumnFont,
-                                  weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if pane.showsBackButton {
-                if let position = pane.positionText {
-                    Text(position)
-                        .font(.system(size: scale.panePositionFont).monospacedDigit())
-                        .foregroundStyle(SurfaceColors.secondary)
-                }
-                ConversationStepper(
-                    canGoPrevious: pane.canGoPrevious,
-                    canGoNext: pane.canGoNext,
-                    onPrevious: { model.previousConversationClicked() },
-                    onNext: { model.nextConversationClicked() }
-                )
-            }
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text(pane.title)
+                .font(.system(size: scale.paneTitleColumnFont, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
         }
-        // The window's detail page: the row is at least its nominal height,
-        // so the equal space above and below centers it on the traffic
-        // lights.
-        .frame(minHeight: isWindowDetailPage ? scale.windowDetailPaneHeaderRowHeight : nil)
-        .padding(.leading, isDetailPage ? 10 : 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 16)
         .padding(.trailing, 10)
-        .padding(.top, headerTopPadding)
-        .padding(.bottom, headerBottomPadding)
-        // Only the window's detail page has no header row above it, so its
-        // pane header is the place to drag the window; in two columns the
-        // window-wide header row is.
-        .background(surface == .window && isDetailPage ? WindowDragArea() : nil)
-    }
-
-    private var isWindowDetailPage: Bool { surface == .window && isDetailPage }
-
-    /// `.hdr` 9pt (`.hdr.pad` 11pt in two columns) at text size 13. The
-    /// window's detail page follows the window header rule: its row on the
-    /// traffic lights with equal space above and below (§4.5 "header
-    /// row"); in two columns the header sits under the window-wide header
-    /// row.
-    private var headerTopPadding: CGFloat {
-        if isWindowDetailPage {
-            return scale.windowDetailPaneHeaderPadding
-        }
-        return isDetailPage ? scale.paneHeaderTopDetail : scale.paneHeaderTopColumn
-    }
-
-    private var headerBottomPadding: CGFloat {
-        isWindowDetailPage ? scale.windowDetailPaneHeaderPadding : scale.paneHeaderBottom
-    }
-
-    // MARK: Find bar (§4.6 "hit navigation")
-
-    /// One-column detail page only: `Matches for “tag”` at the left end (no
-    /// ground, border or icon — it is not an input), the counter and the
-    /// control at the right end.
-    private var findBar: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 4) {
-                Text(FindBarQueryText.prefix)
-                    .foregroundStyle(SurfaceColors.secondary)
-                    .fixedSize()
-                Text(FindBarQueryText.quotedTerm(model.query))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            Spacer(minLength: 8)
-            Text(model.hitCounterText ?? "")
-                .foregroundStyle(SurfaceColors.secondary)
-                .fixedSize()
-            FindNavigationControl(
-                onPrevious: { model.navigateToOlderHit() },
-                onNext: { model.navigateToNewerHit() }
-            )
-            .fixedSize()
-        }
-        .font(.system(size: scale.findBarFont))
-        .padding(.horizontal, 16)
-        .padding(.vertical, scale.findBarVertical)
+        .padding(.top, scale.paneHeaderTopColumn)
+        .padding(.bottom, scale.paneHeaderBottom)
     }
 
     // MARK: Message surface
@@ -193,8 +103,8 @@ struct ConversationPaneView: View {
 
 // MARK: - Bottom panel (§4.6)
 
-/// The warning rows and the message line right above a one-column bottom
-/// panel (the list page and the detail page — §4.5 "fixed footer").
+/// The warning rows and the message line right above the bottom layout's
+/// bottom panel (§4.5 "fixed footer").
 struct PanelStatusLinesView: View {
     @ObservedObject var model: MainSurfaceModel
     @Environment(\.surfaceScale) private var scale
@@ -207,10 +117,10 @@ struct PanelStatusLinesView: View {
 }
 
 /// The bottom panel (window-design.html `.actions`): key hints on the left,
-/// the buttons on the right — View (one-column list page only), Branch and
-/// the primary button, in `panel.slots` order. One view for the one-column
-/// list page, the detail page and the two-column right column, so Branch and
-/// the primary button sit at the same position and size everywhere (§4.6). While the
+/// the buttons on the right — Branch and the primary button, in
+/// `panel.slots` order. One view for the bottom layout's panel at the
+/// surface's bottom and the right layout's pane, so Branch and the primary
+/// button sit at the same position and size everywhere (§4.6). While the
 /// buttons are not shown (no selection) they
 /// are replaced by invisible placeholders of the same size: the panel height
 /// and the hints' width do not change. When the width runs short the
@@ -275,11 +185,6 @@ struct BottomPanelView: View {
     private func slotButtons(_ buttons: BottomPanelButtons) -> some View {
         ForEach(panel.slots, id: \.self) { slot in
             switch slot {
-            case .view:
-                PanelSecondaryButton(
-                    title: BottomPanelModel.viewTitle, shortcut: BottomPanelModel.viewShortcut,
-                    isEnabled: true, tooltip: nil
-                ) { model.viewClicked() }
             case .branch:
                 PanelSecondaryButton(
                     title: buttons.branch.kind.title, shortcut: buttons.branch.kind.shortcut,
@@ -298,42 +203,7 @@ struct BottomPanelView: View {
         branch: RowButton(kind: .branch, invocation: nil, tooltip: ""))
 }
 
-/// The detail header's previous / next conversation control (window-design
-/// `.seg`: up / down chevrons, disabled at the ends).
-private struct ConversationStepper: View {
-    let canGoPrevious: Bool
-    let canGoNext: Bool
-    let onPrevious: () -> Void
-    let onNext: () -> Void
-    @Environment(\.surfaceScale) private var scale
-
-    var body: some View {
-        HStack(spacing: 0) {
-            segment(.chevronUp, enabled: canGoPrevious, tooltip: ConversationPaneModel.previousTooltip, action: onPrevious)
-            Rectangle().fill(SurfaceColors.line).frame(width: 1, height: scale.stepperSegmentHeight)
-            segment(.chevronDown, enabled: canGoNext, tooltip: ConversationPaneModel.nextTooltip, action: onNext)
-        }
-        .background(SurfaceColors.chip)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(SurfaceColors.line, lineWidth: 1))
-    }
-
-    private func segment(_ icon: SurfaceIcon, enabled: Bool, tooltip: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            SurfaceIconView(icon: icon, size: scale.stepperIcon, lineWidth: scale.stepperIconLine)
-                .frame(width: scale.stepperSegmentWidth, height: scale.stepperSegmentHeight)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(HoverChipButtonStyle(cornerRadius: 0, isEnabled: enabled))
-        .foregroundStyle(SurfaceColors.secondary)
-        .opacity(enabled ? 1 : 0.35)
-        .disabled(!enabled)
-        .help(tooltip)
-    }
-}
-
-/// The hit navigation's ‹ › control (the one-column find bar and the
-/// two-column header row): the native momentary segmented control from the
+/// The hit navigation's ‹ › control (the header row): the native momentary segmented control from the
 /// kit (content-sized, per-segment tooltips — §4.6 / §8.38(8)).
 struct FindNavigationControl: NSViewRepresentable {
     let onPrevious: () -> Void
@@ -435,13 +305,13 @@ private struct PanelPrimaryButton: View {
     private static let horizontalPadding: CGFloat = 14
 }
 
-/// A secondary panel button — View and Branch (`.btn.sec`: outline only,
+/// A secondary panel button — Branch (`.btn.sec`: outline only,
 /// content-sized, regular weight).
 private struct PanelSecondaryButton: View {
     let title: String
     let shortcut: String
     let isEnabled: Bool
-    /// nil = no tooltip (View: §4.6 names none).
+    /// nil = no tooltip.
     let tooltip: String?
     let action: () -> Void
     @State private var hovering = false

@@ -217,10 +217,10 @@ final class UnifiedListMarkReadTests: XCTestCase {
         ]
     }
 
-    private func populated(columns: ColumnMode = .one, unreviewedA: Bool = true, unreviewedP: Bool = true)
+    private func populated(columns: PaneSetup = .listOnly, unreviewedA: Bool = true, unreviewedP: Bool = true)
         -> UnifiedListState {
         var state = UnifiedListState(home: UL.home, now: UL.now)
-        state.handle(.columnsChanged(columns))
+        state.apply(columns)
         state.handle(.agentsUpdated(agents(unreviewedA: unreviewedA, unreviewedP: unreviewedP)))
         state.handle(.historyDelivered([UL.summary("h1"), UL.summary("h2")], isFiltered: false))
         return state
@@ -255,10 +255,10 @@ final class UnifiedListMarkReadTests: XCTestCase {
                 return $0.handle(.selectFirstRow)
             }, expected: "iterm2:A"),
             Case(name: "Enter with list focus", select: { $0.handle(.selectFirstRow) }, expected: "iterm2:A"),
-            Case(name: "next conversation on the detail page", select: { state in
-                state.openDetailPage(.running(target: "iterm2:A"))
+            Case(name: "↓ to the next row", select: { state in
+                state.handle(.rowClicked(.running(target: "iterm2:A")))
                 state.handle(.markReadDue(id: state.markReadTimerID ?? -1))
-                return state.handle(.nextConversation)
+                return state.handle(.moveDown)
             }, expected: "process:4242"),
             Case(name: "notification click",
                  select: { $0.handle(.notificationClicked(target: "process:4242", hasSearchText: false)) },
@@ -340,7 +340,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
         let closedTimer = closed.markReadTimerID
         closed.handle(.surfaceHidden)
         XCTAssertNil(closed.markReadTimerID)
-        closed.handle(.columnsChanged(.two))
+        closed.handle(.layoutChanged(.right))
         closed.handle(.clockTicked(now: UL.now + 60))
         XCTAssertNil(closed.markReadTimerID, "a selection kept from before closing starts nothing")
         XCTAssertEqual(closed.selection?.key, undrivable)
@@ -355,7 +355,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
     }
 
     func testConversationPaneFocusAndSearchFocusDoNotMarkRead() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         state.handle(.rowClicked(undrivable))
         XCTAssertEqual(fire(&state), [.markRead(target: "process:4242")])
         // The flag rises again; focus moves around without a selecting
@@ -405,18 +405,11 @@ final class UnifiedListMarkReadTests: XCTestCase {
         XCTAssertEqual(double.handle(.markReadDue(id: firstTimer ?? -1)), [], "the earlier timer was replaced")
         XCTAssertEqual(fire(&double), [.markRead(target: "process:4242")])
 
-        // Enter on a row that cannot be jumped to, on every page.
-        let pages: [(String, ColumnMode, Bool)] = [
-            ("one column, list page", .one, false), ("one column, detail page", .one, true),
-            ("two columns", .two, false),
-        ]
-        for (name, columns, detail) in pages {
-            var state = populated(columns: columns)
-            if detail {
-                state.openDetailPage(undrivable)
-            } else {
-                state.handle(.rowClicked(undrivable))
-            }
+        // Enter on a row that cannot be jumped to, in every pane setup.
+        for setup in PaneSetup.allCases {
+            let name = "\(setup)"
+            var state = populated(columns: setup)
+            state.handle(.rowClicked(undrivable))
             let before = state.markReadTimerID
             state.perform(.showConversation)
             XCTAssertNotNil(state.markReadTimerID, name)
@@ -435,7 +428,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
     // MARK: - rekey
 
     func testRekeyCarriesTheSelectionAndKeepsTheTimer() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         state.handle(.rowClicked(undrivable))
         let timer = state.markReadTimerID
         let effects = state.handle(.targetRekeyed(from: "process:4242", to: "ghostty:/dev/ttys004"))
@@ -466,7 +459,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
     /// Without a rekey, a row whose target disappeared is the ended row:
     /// its selection does not move to a new target with the same session.
     func testARemovalCarriesNothingOver() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         state.handle(.rowClicked(undrivable))
         state.handle(.agentsUpdated([
             UL.agent("iterm2:A", session: "sa", unreviewed: true, createdAt: 20),
@@ -488,16 +481,15 @@ final class UnifiedListMarkReadTests: XCTestCase {
     // MARK: - Notification click
 
     func testNotificationClickOpensTheRowFromAnyListState() {
-        var state = populated(columns: .one)
-        // Running closed, searching, a detail page of another conversation.
+        var state = populated(columns: .listOnly)
+        // Running closed, searching, the pane showing another conversation.
         state.handle(.headingClicked(.running))
         state.handle(.queryValidityChanged(true))
         state.handle(.historyDelivered([UL.summary("h1")], isFiltered: true))
         XCTAssertFalse(state.runningRows.contains { $0.id == undrivable }, "the filtered result hides it")
-        state.openDetailPage(.conversation(sessionID: "h1"))
+        state.showPane(.conversation(sessionID: "h1"))
         let effects = state.handle(.notificationClicked(target: "process:4242", hasSearchText: true))
         XCTAssertEqual(state.selection?.key, undrivable)
-        XCTAssertEqual(state.page, .list, "another conversation was shown: back to the list page")
         XCTAssertFalse(state.isSearching)
         XCTAssertTrue(state.isSectionShown(.running))
         XCTAssertTrue(effects.contains(.clearSearchText))
@@ -521,12 +513,12 @@ final class UnifiedListMarkReadTests: XCTestCase {
         XCTAssertEqual(state.selection?.key, undrivable)
     }
 
-    func testNotificationClickKeepsTheDetailPageOfTheSameConversationAndTheSelection() {
-        var detail = populated()
-        detail.openDetailPage(undrivable)
-        let effects = detail.handle(.notificationClicked(target: "process:4242", hasSearchText: false))
-        XCTAssertEqual(detail.page, .detail)
-        XCTAssertEqual(detail.selection?.key, undrivable)
+    func testNotificationClickKeepsThePaneOfTheSameConversationAndTheSelection() {
+        var shown = populated()
+        shown.showPane(undrivable)
+        let effects = shown.handle(.notificationClicked(target: "process:4242", hasSearchText: false))
+        XCTAssertEqual(shown.selection?.key, undrivable)
+        XCTAssertEqual(shown.paneSize, .normal)
         XCTAssertFalse(effects.contains(.clearSearchText))
 
         // Already selected (active): stays selected; the timer starts over.

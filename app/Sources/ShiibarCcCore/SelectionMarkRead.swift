@@ -23,8 +23,7 @@ public enum SelectionMarkRead {
     public enum Trigger: Equatable, Sendable {
         /// An operation §4.5 counts as the user selecting the row: a row
         /// click (a click on the selected row and a double-click included),
-        /// ↑ / ↓, Enter selecting the first row, switching to the previous
-        /// / next conversation on the detail page, Enter showing the
+        /// ↑ / ↓, Enter selecting the first row, Enter showing the
         /// conversation of a row that cannot be jumped to, and a
         /// notification click that selects the row.
         case userSelection

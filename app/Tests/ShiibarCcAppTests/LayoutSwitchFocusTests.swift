@@ -4,18 +4,18 @@ import SwiftUI
 import XCTest
 @testable import ShiibarCcApp
 
-/// The key target across a change of the window's column count (DESIGN.md
-/// §4.5 "switching by width" / "when the width changes", "key operations"),
-/// and Tab / Shift-Tab while the one-column detail page covers the list
-/// page: the main surface view is hosted in a window the way the app hosts
-/// it, and the window is resized across the two-column width. The window is
+/// The key target across a switch of the window's pane layout (DESIGN.md
+/// §4.5 "pane layout", "key operations"), the header row's geometry, and
+/// Tab / Shift-Tab from the conversation pane: the main surface view is
+/// hosted in a window the way the app hosts it, and the layout is switched
+/// with the header row's icons. The window is
 /// ordered in at an offscreen position without activating the app or
 /// becoming key: a focus request reaches the search field only in a
 /// visible window, so a hidden window would not show a focus move. Every
 /// outward action is a spy — no daemon request, state dir, or
 /// `UserDefaults.standard`.
 @MainActor
-final class ColumnSwitchFocusTests: XCTestCase {
+final class LayoutSwitchFocusTests: XCTestCase {
     /// Keeps the frame given to it: AppKit would move a window placed
     /// outside every screen back onto one.
     private final class OffscreenWindow: NSWindow {
@@ -30,8 +30,8 @@ final class ColumnSwitchFocusTests: XCTestCase {
     private var shows: [StubDaemonRequester.Sent] { requester.shows }
 
     private let height: CGFloat = 640
-    private var oneColumnWidth: CGFloat { CGFloat(MainWindowMetrics.initialWidth) }
-    private var twoColumnWidth: CGFloat { CGFloat(ColumnMode.twoColumnMinimumWidth) + 200 }
+    private var narrowWidth: CGFloat { CGFloat(MainWindowMetrics.initialWidth) }
+    private var wideWidth: CGFloat { CGFloat(MainWindowMetrics.rightLayoutMinimumWidth) + 200 }
 
     override func setUp() {
         super.setUp()
@@ -73,9 +73,13 @@ final class ColumnSwitchFocusTests: XCTestCase {
 
     /// The window as `MainSurfaceController.openWindow` sets it up: the
     /// same content view, the window shown, the initial focus request (the
-    /// search field on the list page), and the conversations delivered
-    /// (one by default).
-    private func openWindow(width: CGFloat, conversations: [String] = ["s1"]) throws -> (MainSurfaceModel, NSWindow) {
+    /// search field), and the conversations delivered (one by default).
+    /// `layout` and `paneSize` are the saved layout and bottom pane step.
+    private func openWindow(
+        width: CGFloat, layout: PaneLayout = .bottom, paneSize: PaneSize = .minimized, conversations: [String] = ["s1"]
+    ) throws -> (MainSurfaceModel, NSWindow) {
+        defaults.set(layout.rawValue, forKey: MainSurfaceDefaultsKeys.paneLayout)
+        defaults.set(paneSize.rawValue, forKey: MainSurfaceDefaultsKeys.bottomPaneSize)
         let model = makeModel()
         let window = OffscreenWindow(
             contentRect: NSRect(x: -40000, y: -40000, width: width, height: height),
@@ -85,7 +89,7 @@ final class ColumnSwitchFocusTests: XCTestCase {
         return try show(hosting, in: window, surface: .window, model: model, conversations: conversations)
     }
 
-    /// The popover's content (always one column), hosted in a plain
+    /// The popover's content (always the bottom layout), hosted in a plain
     /// borderless offscreen window as the popover hosts it.
     private func openPopoverContent(conversations: [String] = ["s1"]) throws -> (MainSurfaceModel, NSWindow) {
         let model = makeModel()
@@ -137,10 +141,11 @@ final class ColumnSwitchFocusTests: XCTestCase {
         }
     }
 
-    private func resize(_ window: NSWindow, model: MainSurfaceModel, to width: CGFloat, expecting columns: ColumnMode) {
-        window.setContentSize(NSSize(width: width, height: height))
-        pump(until: { model.list.columns == columns })
-        XCTAssertEqual(model.list.columns, columns)
+    /// A click on one of the header row's layout icons.
+    private func switchLayout(_ model: MainSurfaceModel, to layout: PaneLayout) {
+        model.layoutClicked(layout)
+        pump(until: { model.list.layout == layout })
+        XCTAssertEqual(model.list.layout, layout)
     }
 
     /// The list has focus: the window itself is the first responder
@@ -178,37 +183,26 @@ final class ColumnSwitchFocusTests: XCTestCase {
 
     // MARK: - List focus
 
-    func testListFocusInOneColumnStaysOnTheListWhenTheWindowWidensAndNarrows() throws {
-        let (model, window) = try openWindow(width: oneColumnWidth)
-        XCTAssertEqual(model.list.columns, .one)
-        let field = try searchField(in: window)
-        focusListWithSelectedRow(model, in: window)
+    func testListFocusStaysOnTheListAcrossLayoutSwitches() throws {
+        for paneSize in [PaneSize.minimized, .normal] {
+            let (model, window) = try openWindow(width: wideWidth, paneSize: paneSize)
+            XCTAssertEqual(model.list.layout, .bottom)
+            let field = try searchField(in: window)
+            focusListWithSelectedRow(model, in: window)
 
-        resize(window, model: model, to: twoColumnWidth, expecting: .two)
-        XCTAssertTrue(window.firstResponder === window, "the list keeps focus in two columns")
-        XCTAssertNotNil(model.list.selection)
+            switchLayout(model, to: .right)
+            XCTAssertTrue(window.firstResponder === window, "\(paneSize): the list keeps focus in the right layout")
+            XCTAssertNotNil(model.list.selection)
 
-        resize(window, model: model, to: oneColumnWidth, expecting: .one)
-        XCTAssertTrue(window.firstResponder === window, "the list keeps focus back in one column")
-        XCTAssertNotNil(model.list.selection)
-        XCTAssertTrue(try searchField(in: window) === field, "the search field is the same view in both column modes")
+            switchLayout(model, to: .bottom)
+            XCTAssertTrue(window.firstResponder === window, "\(paneSize): the list keeps focus back at the bottom")
+            XCTAssertNotNil(model.list.selection)
+            XCTAssertTrue(try searchField(in: window) === field, "the search field is the same view in both layouts")
+            window.orderOut(nil)
+        }
     }
 
-    func testListFocusInTwoColumnsStaysOnTheListWhenTheWindowNarrowsAndWidens() throws {
-        let (model, window) = try openWindow(width: twoColumnWidth)
-        XCTAssertEqual(model.list.columns, .two)
-        focusListWithSelectedRow(model, in: window)
-
-        resize(window, model: model, to: oneColumnWidth, expecting: .one)
-        XCTAssertTrue(window.firstResponder === window, "the list keeps focus in one column")
-        XCTAssertNotNil(model.list.selection)
-
-        resize(window, model: model, to: twoColumnWidth, expecting: .two)
-        XCTAssertTrue(window.firstResponder === window, "the list keeps focus back in two columns")
-        XCTAssertNotNil(model.list.selection)
-    }
-
-    // MARK: - Sections and the row drag keep the list page
+    // MARK: - Sections and the row drag keep the search field
 
     /// A drag of a row onto `hit` and its drop, with the pumps between.
     private func dragAndDrop(_ model: MainSurfaceModel, surface: MainSurface, row: String, onto hit: ListPointerHit) {
@@ -237,7 +231,7 @@ final class ColumnSwitchFocusTests: XCTestCase {
         for surface in [MainSurface.window, .popover] {
             let conversations = ["s1", "s2", "s3"]
             let (model, window) = surface == .window
-                ? try openWindow(width: oneColumnWidth, conversations: conversations)
+                ? try openWindow(width: narrowWidth, conversations: conversations)
                 : try openPopoverContent(conversations: conversations)
             let field = try searchField(in: window)
             window.makeFirstResponder(nil)
@@ -274,7 +268,7 @@ final class ColumnSwitchFocusTests: XCTestCase {
     /// here: an app that is not active has no key window, and the test must
     /// not activate it.)
     func testMakingTheSurfaceKeyKeepsItsFirstResponder() throws {
-        let (_, window) = try openWindow(width: oneColumnWidth)
+        let (_, window) = try openWindow(width: narrowWidth)
         let other = OffscreenWindow(
             contentRect: NSRect(x: -42000, y: -42000, width: 200, height: 100),
             styleMask: [.titled], backing: .buffered, defer: true)
@@ -295,8 +289,8 @@ final class ColumnSwitchFocusTests: XCTestCase {
 
     // MARK: - Search field focus
 
-    func testSearchFieldFocusKeepsItsTextAndCaretAcrossColumnChanges() throws {
-        let (model, window) = try openWindow(width: oneColumnWidth)
+    func testSearchFieldFocusKeepsItsTextAndCaretAcrossLayoutSwitches() throws {
+        let (model, window) = try openWindow(width: wideWidth)
         model.query = "abc"
         pump()
         let field = try searchField(in: window)
@@ -305,13 +299,13 @@ final class ColumnSwitchFocusTests: XCTestCase {
         let caret = NSRange(location: 1, length: 0)
         try XCTUnwrap(field.currentEditor()).selectedRange = caret
 
-        resize(window, model: model, to: twoColumnWidth, expecting: .two)
-        XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window), "the search field keeps focus in two columns")
+        switchLayout(model, to: .right)
+        XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window), "the search field keeps focus on the right")
         XCTAssertEqual(field.stringValue, "abc")
         XCTAssertEqual(field.currentEditor()?.selectedRange, caret)
 
-        resize(window, model: model, to: oneColumnWidth, expecting: .one)
-        XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window), "the search field keeps focus back in one column")
+        switchLayout(model, to: .bottom)
+        XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window), "the search field keeps focus at the bottom")
         XCTAssertEqual(field.stringValue, "abc")
         XCTAssertEqual(field.currentEditor()?.selectedRange, caret)
         XCTAssertEqual(model.query, "abc")
@@ -326,81 +320,65 @@ final class ColumnSwitchFocusTests: XCTestCase {
         frameInWindow(try XCTUnwrap(Self.find(RefreshIconNSView.self, in: try XCTUnwrap(window.contentView))))
     }
 
-    /// The header row spans the window in two columns and sits on the list
-    /// page in one: the same search field stays (with its focus) across the
-    /// 600pt threshold, its left edge stays, and its width changes only by
-    /// the window width's change (the field fills the row in both modes).
-    func testHeaderSearchFieldIsKeptAndFillsTheRowAcrossColumnChanges() throws {
-        let narrow = CGFloat(ColumnMode.twoColumnMinimumWidth) - 1
-        let wide = CGFloat(ColumnMode.twoColumnMinimumWidth)
-        let (model, window) = try openWindow(width: narrow)
-        XCTAssertEqual(model.list.columns, .one)
+    /// The header row spans the window in both layouts: the same search
+    /// field stays (with its focus) across a switch, and its frame does not
+    /// move (the row's elements are the same in both layouts).
+    func testHeaderSearchFieldIsKeptAcrossLayoutSwitches() throws {
+        let (model, window) = try openWindow(width: wideWidth)
         let field = try searchField(in: window)
         let host = try XCTUnwrap(field.superview)
-        let oneColumn = frameInWindow(host)
-        XCTAssertGreaterThan(oneColumn.width, 0)
+        let bottom = frameInWindow(host)
+        XCTAssertGreaterThan(bottom.width, 0)
 
-        resize(window, model: model, to: wide, expecting: .two)
+        switchLayout(model, to: .right)
         pump()
         XCTAssertTrue(try searchField(in: window) === field, "the header keeps its search field")
         XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window))
-        let twoColumns = frameInWindow(host)
-        XCTAssertEqual(twoColumns.minX, oneColumn.minX, accuracy: 0.5, "the left edge stays")
-        XCTAssertEqual(twoColumns.width - oneColumn.width, wide - narrow, accuracy: 0.5,
-                       "the width changes by the window's change")
+        XCTAssertEqual(frameInWindow(host).minX, bottom.minX, accuracy: 0.5, "the left edge stays")
+        XCTAssertEqual(frameInWindow(host).width, bottom.width, accuracy: 0.5, "the width stays")
 
-        resize(window, model: model, to: oneColumnWidth, expecting: .one)
+        switchLayout(model, to: .bottom)
         pump()
         XCTAssertTrue(try searchField(in: window) === field)
         XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window))
-        XCTAssertEqual(frameInWindow(host).minX, oneColumn.minX, accuracy: 0.5)
+        XCTAssertEqual(frameInWindow(host).minX, bottom.minX, accuracy: 0.5)
     }
 
-    /// Two columns without the counter: the field ends one gap left of the
-    /// Refresh button, and the ⌄ button stays inside the window, at 600 and
-    /// 1200pt and at text sizes 9, 13 and 18.
-    func testTwoColumnFieldFillsUpToTheButtons() throws {
-        for width in [CGFloat(ColumnMode.twoColumnMinimumWidth), 1200] {
-            let (model, window) = try openWindow(width: width)
-            XCTAssertEqual(model.list.columns, .two)
+    /// Without the counter the field ends one gap left of the Refresh
+    /// button, and the ⌄ button stays inside the window: in the right
+    /// layout at its 520pt minimum and at 1200pt, and in the bottom layout
+    /// at the window's 360pt minimum, at text sizes 9, 13 and 18. The row
+    /// stays centered on the traffic lights.
+    func testFieldFillsUpToTheButtons() throws {
+        let cases: [(PaneLayout, CGFloat)] = [
+            (.right, CGFloat(MainWindowMetrics.rightLayoutMinimumWidth)),
+            (.right, 1200),
+            (.bottom, CGFloat(MainWindowMetrics.minimumWidth)),
+        ]
+        for (layout, width) in cases {
+            let (model, window) = try openWindow(width: width, layout: layout)
+            XCTAssertEqual(model.list.layout, layout)
             let host = try XCTUnwrap(try searchField(in: window).superview)
             let anchor = try XCTUnwrap(Self.find(MenuAnchorNSView.self, in: try XCTUnwrap(window.contentView)))
             for points in [9, 13, 18] {
                 setTextSize(model, points)
+                let name = "\(layout) \(width) at \(points)"
                 let refresh = try refreshButtonFrame(in: window)
                 XCTAssertEqual(frameInWindow(host).maxX, refresh.minX - SurfaceMetrics.headerSpacing, accuracy: 0.5,
-                               "\(width) at \(points): one gap before Refresh")
+                               "\(name): one gap before Refresh")
+                XCTAssertGreaterThan(host.frame.width, 0, name)
                 XCTAssertLessThanOrEqual(frameInWindow(anchor).maxX, width - SurfaceMetrics.headerSide + 0.5,
-                                         "\(width) at \(points): ⌄ inside the window")
+                                         "\(name): ⌄ inside the window")
+                let button = SurfaceScale(ratio: CGFloat(points) / 13).headerButton
+                XCTAssertEqual(anchor.frame.width, button, accuracy: 0.5, "\(name): the button follows the text size")
+                // §4.5 "header row": the row is centered on the traffic
+                // lights, 26pt below the window's top.
+                let contentHeight = try XCTUnwrap(window.contentView).frame.height
+                XCTAssertEqual(contentHeight - frameInWindow(host).midY, 26, accuracy: 0.5, name)
+                XCTAssertEqual(contentHeight - frameInWindow(anchor).midY, 26, accuracy: 0.5,
+                               "\(name): the buttons are centered on the field")
             }
             window.orderOut(nil)
-        }
-    }
-
-    /// At the window's 360pt minimum (one column) the search field takes
-    /// what the traffic-light space and the four buttons (following the
-    /// text size) leave, the ⌄ button stays inside the window, and the row
-    /// stays centered on the traffic lights.
-    func testOneColumnHeaderFitsAtTheWindowMinimum() throws {
-        let width = CGFloat(MainWindowMetrics.minimumWidth)
-        let (model, window) = try openWindow(width: width)
-        XCTAssertEqual(model.list.columns, .one)
-        let host = try XCTUnwrap(try searchField(in: window).superview)
-        let anchor = try XCTUnwrap(Self.find(MenuAnchorNSView.self, in: try XCTUnwrap(window.contentView)))
-        for points in [9, 13, 18] {
-            setTextSize(model, points)
-            let button = SurfaceScale(ratio: CGFloat(points) / 13).headerButton
-            // 360 − 2 × 10 − 70 − 4 buttons − 5 × 8: 134 at 13.
-            XCTAssertEqual(host.frame.width, 230 - 4 * button, accuracy: 0.5, "\(points)")
-            XCTAssertEqual(anchor.frame.width, button, accuracy: 0.5, "\(points): the button follows the text size")
-            // §4.5 "header row": the row is centered on the traffic lights,
-            // 26pt below the window's top, at every text size.
-            let contentHeight = try XCTUnwrap(window.contentView).frame.height
-            XCTAssertEqual(contentHeight - host.convert(host.bounds, to: nil).midY, 26, accuracy: 0.5, "\(points)")
-            XCTAssertEqual(contentHeight - anchor.convert(anchor.bounds, to: nil).midY, 26, accuracy: 0.5,
-                           "\(points): the buttons are centered on the field")
-            XCTAssertLessThanOrEqual(anchor.convert(anchor.bounds, to: nil).maxX,
-                                     width - SurfaceMetrics.headerSide + 0.5, "\(points)")
         }
     }
 
@@ -413,14 +391,14 @@ final class ColumnSwitchFocusTests: XCTestCase {
         XCTAssertEqual(model.textSize.size.points, points)
     }
 
-    /// Two columns with the hit counter shown: the field ends one gap left
-    /// of the counter, the counter ends one gap left of Refresh, and the ⌄
-    /// button stays inside the window, at 600 and 1200pt and at text sizes
-    /// 9, 13 and 18.
-    func testTwoColumnFieldFillsUpToTheHitCounter() throws {
-        for width in [CGFloat(ColumnMode.twoColumnMinimumWidth), 1200] {
-            let (model, window) = try openWindow(width: width)
-            XCTAssertEqual(model.list.columns, .two)
+    /// The right layout with the hit counter shown: the field ends one gap
+    /// left of the counter, the counter ends one gap left of Refresh, and
+    /// the ⌄ button stays inside the window, at 520 and 1200pt and at text
+    /// sizes 9, 13 and 18.
+    func testFieldFillsUpToTheHitCounter() throws {
+        for width in [CGFloat(MainWindowMetrics.rightLayoutMinimumWidth), 1200] {
+            let (model, window) = try openWindow(width: width, layout: .right)
+            XCTAssertEqual(model.list.layout, .right)
             let searchesBefore = searches.count
             model.query = "needle"
             pump(until: { self.searches.count > searchesBefore })
@@ -438,9 +416,9 @@ final class ColumnSwitchFocusTests: XCTestCase {
             let anchor = try XCTUnwrap(Self.find(MenuAnchorNSView.self, in: contentView))
             for points in [9, 13, 18] {
                 setTextSize(model, points)
-                XCTAssertEqual(model.list.columns, .two, "\(points)")
+                XCTAssertEqual(model.list.layout, .right, "\(points)")
                 // The counter is its text, a gap, then the ‹ › control (the
-                // only segmented control in the window in two columns).
+                // only segmented control in the window).
                 // Layout places the control by its alignment rect; its frame
                 // extends past that rect by an amount that differs between
                 // macOS versions.
@@ -471,36 +449,26 @@ final class ColumnSwitchFocusTests: XCTestCase {
 
     // MARK: - Conversation pane focus
 
-    func testPaneFocusOnTheOneColumnDetailPageDoesNotMoveToTheSearchFieldWhenTheWindowWidens() throws {
-        let (model, window) = try openWindow(width: oneColumnWidth)
-        focusListWithSelectedRow(model, in: window)
-        model.viewClicked()
-        pump()
-        XCTAssertEqual(model.list.page, .detail)
-        focusPane(model, in: window)
-
-        resize(window, model: model, to: twoColumnWidth, expecting: .two)
-        XCTAssertFalse(MainSurfaceController.isSearchFieldFocused(in: window), "the search field does not take focus")
-    }
-
-    func testPaneFocusInTwoColumnsDoesNotMoveToTheSearchFieldWhenTheWindowNarrows() throws {
-        let (model, window) = try openWindow(width: twoColumnWidth)
+    func testPaneFocusDoesNotMoveToTheSearchFieldAcrossLayoutSwitches() throws {
+        let (model, window) = try openWindow(width: wideWidth, paneSize: .normal)
         focusListWithSelectedRow(model, in: window)
         focusPane(model, in: window)
 
-        resize(window, model: model, to: oneColumnWidth, expecting: .one)
+        switchLayout(model, to: .right)
+        XCTAssertFalse(MainSurfaceController.isSearchFieldFocused(in: window), "the search field does not take focus")
+        switchLayout(model, to: .bottom)
         XCTAssertFalse(MainSurfaceController.isSearchFieldFocused(in: window), "the search field does not take focus")
     }
 
-    // MARK: - Focus requests after a column change
+    // MARK: - Focus requests after a layout switch
 
-    func testCommandFAfterAColumnChangeFocusesTheSearchFieldWithTheCaretAtTheEnd() throws {
+    func testCommandFAfterALayoutSwitchFocusesTheSearchFieldWithTheCaretAtTheEnd() throws {
         // ⌘F (§4.5 "key operations"): the request reaches the field in the
         // new layout, with the caret at the end of the kept text.
-        let (model, window) = try openWindow(width: oneColumnWidth)
+        let (model, window) = try openWindow(width: wideWidth)
         model.query = "abc"
         focusListWithSelectedRow(model, in: window)
-        resize(window, model: model, to: twoColumnWidth, expecting: .two)
+        switchLayout(model, to: .right)
         XCTAssertTrue(window.firstResponder === window)
 
         _ = model.handleKey(key: .other(charactersIgnoringModifiers: "f"), modifiers: [.command], surface: .window,
@@ -510,41 +478,13 @@ final class ColumnSwitchFocusTests: XCTestCase {
         XCTAssertEqual(try searchField(in: window).currentEditor()?.selectedRange, NSRange(location: 3, length: 0))
     }
 
-    func testThePopoversContentFocusesTheSearchFieldWhenItOpensOnTheListPage() throws {
-        // §4.5 "popover": opening on the list page focuses the search field.
+    func testThePopoversContentFocusesTheSearchFieldWhenItOpens() throws {
+        // §4.5 "popover": opening focuses the search field.
         let (_, window) = try openPopoverContent()
         XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window))
     }
 
-    // MARK: - Tab on the one-column detail page (§4.5 "key operations")
-
-    /// Opens the selected row's detail page with the conversation pane
-    /// focused, as View does.
-    private func openDetailPageWithPaneFocused(_ model: MainSurfaceModel, in window: NSWindow) {
-        focusListWithSelectedRow(model, in: window)
-        model.viewClicked()
-        pump()
-        XCTAssertEqual(model.list.page, .detail)
-        focusPane(model, in: window)
-        XCTAssertNotNil(detailBottomPanelButtons(model), "the detail page shows the buttons")
-    }
-
-    private func detailBottomPanelButtons(_ model: MainSurfaceModel) -> BottomPanelButtons? {
-        guard case .conversation(let pane) = model.list.paneContent else { return nil }
-        return pane.bottomPanel.buttons
-    }
-
-    /// A Tab (or Shift-Tab) key press delivered to the window, as AppKit
-    /// delivers a typed key to the first responder.
-    private func pressTab(in window: NSWindow, shift: Bool) throws {
-        let event = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-            characters: shift ? "\u{19}" : "\t", charactersIgnoringModifiers: shift ? "\u{19}" : "\t",
-            isARepeat: false, keyCode: 48))
-        window.sendEvent(event)
-        pump()
-    }
+    // MARK: - Tab from the conversation pane (§4.5 "key operations")
 
     /// Whether a run of key view steps (the window's own Tab traversal),
     /// starting from the current first responder, focuses the search field.
@@ -561,82 +501,21 @@ final class ColumnSwitchFocusTests: XCTestCase {
         return reached
     }
 
-    private func assertTabNeverReachesTheSearchField(
-        _ model: MainSurfaceModel, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line
-    ) throws {
-        for shift in [false, true] {
+    /// The header row stays on screen in every layout and step (the
+    /// maximized bottom pane included): the search field stays a Tab target
+    /// from the pane.
+    func testTabFromThePaneReachesTheSearchField() throws {
+        let cases: [(PaneLayout, PaneSize)] = [(.right, .normal), (.bottom, .normal), (.bottom, .maximized)]
+        for (layout, paneSize) in cases {
+            let (model, window) = try openWindow(width: wideWidth, layout: layout, paneSize: paneSize)
+            focusListWithSelectedRow(model, in: window)
             focusPane(model, in: window)
-            for _ in 0..<4 {
-                try pressTab(in: window, shift: shift)
-                XCTAssertFalse(MainSurfaceController.isSearchFieldFocused(in: window),
-                               "a typed \(shift ? "Shift-Tab" : "Tab") skips the hidden search field", file: file, line: line)
-            }
+            XCTAssertTrue(keyViewStepsReachTheSearchField(in: window, count: 6, backward: false),
+                          "\(layout) \(paneSize): Tab reaches the search field")
             focusPane(model, in: window)
-            XCTAssertFalse(keyViewStepsReachTheSearchField(in: window, count: 6, backward: shift),
-                           "the key view loop skips the hidden search field (\(shift ? "backward" : "forward"))",
-                           file: file, line: line)
+            XCTAssertTrue(keyViewStepsReachTheSearchField(in: window, count: 6, backward: true),
+                          "\(layout) \(paneSize): Shift-Tab reaches the search field")
+            window.orderOut(nil)
         }
-        pump()
-        XCTAssertFalse(model.list.isSearchFieldFocused, "the model does not see search field focus", file: file, line: line)
-        XCTAssertEqual(model.list.page, .detail, file: file, line: line)
-        XCTAssertNotNil(detailBottomPanelButtons(model), "the buttons stay shown", file: file, line: line)
-    }
-
-    /// Back on the list page the field takes focus again: by ⌘F, and by a
-    /// Tab from the list (the window as first responder).
-    private func assertTheSearchFieldTakesFocusAfterGoingBack(
-        _ model: MainSurfaceModel, in window: NSWindow, surface: MainSurface,
-        file: StaticString = #filePath, line: UInt = #line
-    ) throws {
-        model.backClicked()
-        pump(until: { model.list.page == .list })
-        XCTAssertEqual(model.list.page, .list, file: file, line: line)
-
-        window.makeFirstResponder(nil)
-        pump()
-        XCTAssertTrue(keyViewStepsReachTheSearchField(in: window, count: 6, backward: false),
-                      "Tab reaches the search field on the list page", file: file, line: line)
-
-        window.makeFirstResponder(nil)
-        pump()
-        XCTAssertFalse(MainSurfaceController.isSearchFieldFocused(in: window), file: file, line: line)
-        _ = model.handleKey(key: .other(charactersIgnoringModifiers: "f"), modifiers: [.command], surface: surface,
-                            hasMarkedText: false, searchFieldFocused: false)
-        pump(until: { MainSurfaceController.isSearchFieldFocused(in: window) })
-        XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window), "⌘F focuses the search field",
-                      file: file, line: line)
-        pump(until: { model.list.isSearchFieldFocused })
-        XCTAssertTrue(model.list.isSearchFieldFocused, file: file, line: line)
-    }
-
-    func testTabOnTheWindowsDetailPageNeverFocusesTheHiddenSearchField() throws {
-        let (model, window) = try openWindow(width: oneColumnWidth)
-        let field = try searchField(in: window)
-        openDetailPageWithPaneFocused(model, in: window)
-        try assertTabNeverReachesTheSearchField(model, in: window)
-        try assertTheSearchFieldTakesFocusAfterGoingBack(model, in: window, surface: .window)
-        XCTAssertTrue(try searchField(in: window) === field, "the list page is not built anew")
-    }
-
-    func testTabOnThePopoversDetailPageNeverFocusesTheHiddenSearchField() throws {
-        let (model, window) = try openPopoverContent()
-        let field = try searchField(in: window)
-        openDetailPageWithPaneFocused(model, in: window)
-        try assertTabNeverReachesTheSearchField(model, in: window)
-        try assertTheSearchFieldTakesFocusAfterGoingBack(model, in: window, surface: .popover)
-        XCTAssertTrue(try searchField(in: window) === field, "the list page is not built anew")
-    }
-
-    func testTabFromThePaneReachesTheSearchFieldInTwoColumns() throws {
-        // Two columns show the list column beside the pane: the search
-        // field stays a Tab target.
-        let (model, window) = try openWindow(width: twoColumnWidth)
-        focusListWithSelectedRow(model, in: window)
-        focusPane(model, in: window)
-        XCTAssertTrue(keyViewStepsReachTheSearchField(in: window, count: 6, backward: false),
-                      "Tab reaches the search field")
-        focusPane(model, in: window)
-        XCTAssertTrue(keyViewStepsReachTheSearchField(in: window, count: 6, backward: true),
-                      "Shift-Tab reaches the search field")
     }
 }

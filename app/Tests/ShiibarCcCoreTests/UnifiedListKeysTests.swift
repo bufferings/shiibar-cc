@@ -3,8 +3,8 @@ import XCTest
 @testable import ShiibarCcCore
 
 /// Key interpretation (M44 T1; DESIGN.md §4.5 "key operations" table): every
-/// table row × focus location (search field / list) × columns × page ×
-/// rows present × selection × button enabled/disabled × marked text ×
+/// table row × focus location (search field / list) × layout × bottom
+/// pane shown or minimized × rows present × selection × button enabled/disabled × marked text ×
 /// popover/window, checked against an oracle written row by row from the
 /// table.
 final class UnifiedListKeysTests: XCTestCase {
@@ -14,14 +14,16 @@ final class UnifiedListKeysTests: XCTestCase {
         let modifiers: ListKeyModifiers
     }
 
-    /// One entry per table row (↑ / ↓, ⌥↑ / ⌥↓, → / ←, ⌘G / ⇧⌘G split; typing as a
-    /// letter, a shifted letter, an option character, Space and Delete),
-    /// plus ⇧⌘Enter (not assigned) and the text-size grammar.
+    /// One entry per table row (↑ / ↓, ⌘↑ / ⌘↓, → / ←, ⌘G / ⇧⌘G split;
+    /// Space, ⇧Space, Page Up and Page Down; typing as a letter, a shifted
+    /// letter, an option character and Delete), plus ⇧⌘Enter and ⌥↑ (not
+    /// assigned) and the text-size grammar.
     private let tableKeys: [KeyCase] = [
         KeyCase(name: "↑", key: .upArrow, modifiers: []),
         KeyCase(name: "↓", key: .downArrow, modifiers: []),
+        KeyCase(name: "⌘↑", key: .upArrow, modifiers: [.command]),
+        KeyCase(name: "⌘↓", key: .downArrow, modifiers: [.command]),
         KeyCase(name: "⌥↑", key: .upArrow, modifiers: [.option]),
-        KeyCase(name: "⌥↓", key: .downArrow, modifiers: [.option]),
         KeyCase(name: "Enter", key: .returnKey, modifiers: []),
         KeyCase(name: "⌘Enter", key: .returnKey, modifiers: [.command]),
         KeyCase(name: "⇧⌘Enter", key: .returnKey, modifiers: [.command, .shift]),
@@ -31,6 +33,9 @@ final class UnifiedListKeysTests: XCTestCase {
         KeyCase(name: "⇧A", key: .other(charactersIgnoringModifiers: "A"), modifiers: [.shift]),
         KeyCase(name: "⌥a", key: .other(charactersIgnoringModifiers: "a"), modifiers: [.option]),
         KeyCase(name: "Space", key: .other(charactersIgnoringModifiers: " "), modifiers: []),
+        KeyCase(name: "⇧Space", key: .other(charactersIgnoringModifiers: " "), modifiers: [.shift]),
+        KeyCase(name: "Page Up", key: .other(charactersIgnoringModifiers: "\u{F72C}"), modifiers: []),
+        KeyCase(name: "Page Down", key: .other(charactersIgnoringModifiers: "\u{F72D}"), modifiers: []),
         KeyCase(name: "Delete", key: .delete, modifiers: []),
         KeyCase(name: "⌘G", key: .other(charactersIgnoringModifiers: "g"), modifiers: [.command]),
         KeyCase(name: "⇧⌘G", key: .other(charactersIgnoringModifiers: "G"), modifiers: [.command, .shift]),
@@ -51,54 +56,55 @@ final class UnifiedListKeysTests: XCTestCase {
         let field = c.searchFieldFocused
         switch name {
         // Either focus: move the selection (in the search field too —
-        // swallowed, no caret move); the one-column detail page scrolls the
-        // conversation (the pane's standard behavior, like Space and Page
-        // Up / Page Down).
+        // swallowed, no caret move), in every layout and step (a maximized
+        // pane too).
         case "↑", "↓":
-            if c.columns == .one && c.page == .detail { return .passToConversationPane }
             return .perform(name == "↑" ? .moveUp : .moveDown)
-        // Search field: text editing (not intercepted). List: the one-column
-        // detail page switches to the previous / next row's conversation;
-        // nothing anywhere else.
-        case "⌥↑", "⌥↓":
+        // Search field: text editing (not intercepted). List: the bottom
+        // pane one step up / down in the bottom layout; nothing in the right
+        // layout.
+        case "⌘↑", "⌘↓":
             if field { return .passThrough }
-            guard c.columns == .one && c.page == .detail else { return .ignore }
-            return .perform(name == "⌥↑" ? .previousConversation : .nextConversation)
+            guard c.layout == .bottom else { return .ignore }
+            return .perform(name == "⌘↑" ? .paneStepUp : .paneStepDown)
+        // Not assigned.
+        case "⌥↑":
+            return .passThrough
         case "Enter":
             // Either focus, and focus stays where it is.
             // No selection: the first row (§8.66); no rows: nothing.
             if !c.hasSelection { return c.hasRows ? .perform(.selectFirstRow) : .ignore }
             // A row the app cannot jump to (its primary is the disabled
-            // Jump): show its conversation, every page (§4.5 "key
-            // operations"; the one-column detail page shows nothing more).
+            // Jump): show its conversation (§4.5 "key operations").
             if c.primaryShowsConversation { return .perform(.showConversation) }
-            // Jump / Resume, every page; nothing with a disabled button.
+            // Jump / Resume; nothing with a disabled button.
             return c.primaryEnabled ? .perform(.primary) : .ignore
         case "⌘Enter":
             // Either focus: Branch.
             return (c.hasSelection && c.branchEnabled) ? .perform(.branch) : .ignore
         case "⇧⌘Enter":
             return .passThrough
-        case "→":
-            if field { return .passThrough } // caret movement
-            return (c.columns == .one && c.page == .list && c.hasSelection) ? .perform(.openDetail) : .ignore
-        case "←":
-            if field { return .passThrough }
-            return (c.columns == .one && c.page == .detail) ? .perform(.back) : .ignore
-        case "a", "⇧A", "⌥a", "Space", "Delete":
+        case "→", "←":
+            // Search field: caret movement. List: nothing.
+            return field ? .passThrough : .ignore
+        case "Space", "⇧Space", "Page Up", "Page Down":
+            // List: the conversation pane scrolls while it shows a
+            // conversation. Search field (and no conversation): as typing
+            // or an unassigned key.
+            return (!field && c.conversationPaneVisible) ? .passToConversationPane : .passThrough
+        case "a", "⇧A", "⌥a", "Delete":
             // Search field: text editing. List: the table assigns nothing;
-            // the focused view gets the key unchanged (the conversation pane
-            // scrolls with Space) and the app swallows it when no view takes
-            // it (`isTyping`).
+            // the focused view gets the key unchanged and the app swallows
+            // it when no view takes it (`isTyping`).
             return .passThrough
         case "⌘G": return c.conversationPaneVisible ? .perform(.nextMatch) : .ignore
         case "⇧⌘G": return c.conversationPaneVisible ? .perform(.previousMatch) : .ignore
         case "⌘F": return field ? .ignore : .perform(.focusSearch)
-        // Refresh with either focus and on every page (§4.6).
+        // Refresh with either focus (§4.6).
         case "⌘R": return .perform(.refresh)
         // The first that applies: the search field's text is cleared; the
         // Archive view returns to the normal list only; a selection is
-        // cleared (on every page, with either focus); the popover closes.
+        // cleared (with either focus); the popover closes.
         case "Esc":
             if field && c.hasSearchText { return .perform(.clearSearchText) }
             if c.isArchiveView { return .perform(.leaveArchiveView) }
@@ -113,8 +119,9 @@ final class UnifiedListKeysTests: XCTestCase {
         }
     }
 
-    /// Every reachable context: the detail page exists only in one column
-    /// and only with a selection; a selection needs rows except while a
+    /// Every reachable context: the popover is always the bottom layout; the
+    /// pane shows a conversation only with a selection and not while the
+    /// bottom pane is minimized; a selection needs rows except while a
     /// just-ended Running row awaits the refetch (selected but not listed);
     /// buttons are enabled only with a selection. The selected row's primary
     /// is enabled, disabled, or the disabled Jump of a row the app cannot
@@ -122,10 +129,9 @@ final class UnifiedListKeysTests: XCTestCase {
     private var contexts: [ListKeyContext] {
         var result: [ListKeyContext] = []
         let bools = [false, true]
-        for columns in [ColumnMode.one, .two] {
-            for page in (columns == .one ? [ListPage.list, .detail] : [.list]) {
+        for layout in [PaneLayout.bottom, .right] {
+            for minimized in (layout == .bottom ? bools : [false]) {
                 for hasSelection in bools {
-                    if page == .detail && !hasSelection { continue }
                     for hasRows in bools {
                         let primaryStates: [(enabled: Bool, showsConversation: Bool)] = hasSelection
                             ? [(true, false), (false, false), (false, true)] : [(false, false)]
@@ -133,18 +139,18 @@ final class UnifiedListKeysTests: XCTestCase {
                             for branchEnabled in (hasSelection ? bools : [false]) {
                                 for searchFieldFocused in bools {
                                     for hasMarkedText in bools {
-                                        for isPopover in (columns == .one ? bools : [false]) {
+                                        for isPopover in (layout == .bottom ? bools : [false]) {
                                             for isArchiveView in bools {
                                               for hasSearchText in bools {
-                                                let paneVisible = columns == .two ? hasSelection : page == .detail
                                                 result.append(ListKeyContext(
-                                                    columns: columns, page: page,
+                                                    layout: layout,
                                                     searchFieldFocused: searchFieldFocused, hasRows: hasRows,
                                                     hasSelection: hasSelection,
                                                     primaryEnabled: primaryEnabled,
                                                     primaryShowsConversation: primaryShowsConversation,
                                                     branchEnabled: branchEnabled,
-                                                    conversationPaneVisible: paneVisible, isPopover: isPopover,
+                                                    conversationPaneVisible: hasSelection && !minimized,
+                                                    isPopover: isPopover,
                                                     hasMarkedText: hasMarkedText, isArchiveView: isArchiveView,
                                                     hasSearchText: hasSearchText))
                                               }
@@ -164,11 +170,11 @@ final class UnifiedListKeysTests: XCTestCase {
     func testTableRowsAcrossEveryContext() {
         let all = contexts
         // Per focus × marked text × normal list or Archive view (8
-        // combinations), each with and without search text: one column list page (no selection 2 rows-states ×
-        // 2 surfaces + selection 2 × 6 buttons × 2) = 28, detail page 2 × 6
-        // × 2 = 24, two columns 2 + 2 × 6 = 14. Buttons: 3 primary states ×
-        // Branch enabled / disabled.
-        XCTAssertEqual(all.count, (28 + 24 + 14) * 8 * 2)
+        // combinations), each with and without search text: per layout and
+        // step, no selection 2 row-states + selection 2 × 6 buttons = 14;
+        // the bottom layout has 2 steps × 2 surfaces, the right layout 1.
+        // Buttons: 3 primary states × Branch enabled / disabled.
+        XCTAssertEqual(all.count, (14 * 4 + 14) * 8 * 2)
         for keyCase in tableKeys {
             for context in all {
                 XCTAssertEqual(
@@ -181,18 +187,16 @@ final class UnifiedListKeysTests: XCTestCase {
 
     /// §4.5 "key operations": with list focus, Enter on a row whose primary
     /// is the disabled Jump of a row the app cannot jump to shows its
-    /// conversation on every page (the one-column detail page included);
-    /// ⌘Enter still runs Branch, or nothing while Branch is disabled. The
-    /// same in the search field.
+    /// conversation in both layouts; ⌘Enter still runs Branch, or nothing
+    /// while Branch is disabled. The same in the search field.
     func testEnterOnARowThatCannotJumpShowsTheConversation() {
-        let pages: [(ColumnMode, ListPage)] = [(.one, .list), (.one, .detail), (.two, .list)]
-        for (columns, page) in pages {
+        for layout in [PaneLayout.bottom, .right] {
             for branchEnabled in [false, true] {
-                let name = "\(columns), \(page), Branch enabled: \(branchEnabled)"
+                let name = "\(layout), Branch enabled: \(branchEnabled)"
                 var context = ListKeyContext(
-                    columns: columns, page: page, searchFieldFocused: false, hasRows: true, hasSelection: true,
+                    layout: layout, searchFieldFocused: false, hasRows: true, hasSelection: true,
                     primaryEnabled: false, primaryShowsConversation: true, branchEnabled: branchEnabled,
-                    conversationPaneVisible: columns == .two || page == .detail, isPopover: false,
+                    conversationPaneVisible: true, isPopover: false,
                     hasMarkedText: false)
                 XCTAssertEqual(UnifiedListKeys.decide(key: .returnKey, modifiers: [], context: context),
                                .perform(.showConversation), name)
@@ -220,8 +224,8 @@ final class UnifiedListKeysTests: XCTestCase {
             ("⇧Tab", .other(charactersIgnoringModifiers: "\u{19}"), [.shift]),
             ("F5 (function-key range)", .other(charactersIgnoringModifiers: "\u{F708}"), []),
             ("Home (function-key range)", .other(charactersIgnoringModifiers: "\u{F729}"), []),
-            ("Page Down (pane scrolling)", .other(charactersIgnoringModifiers: "\u{F72D}"), []),
-            ("Space (pane scrolling)", .other(charactersIgnoringModifiers: " "), []),
+            ("⌥Page Down", .other(charactersIgnoringModifiers: "\u{F72D}"), [.option]),
+            ("⌥Space", .other(charactersIgnoringModifiers: " "), [.option]),
             ("a", .other(charactersIgnoringModifiers: "a"), []),
             ("Delete", .delete, []),
             ("empty characters", .other(charactersIgnoringModifiers: ""), []),
@@ -236,7 +240,8 @@ final class UnifiedListKeysTests: XCTestCase {
             ("⌥Enter", .returnKey, [.option]),
             ("⌃⌘Enter", .returnKey, [.command, .control]),
             ("⇧⌘Enter (not assigned)", .returnKey, [.command, .shift]),
-            ("⌘↑", .upArrow, [.command]),
+            ("⌥↑", .upArrow, [.option]),
+            ("⌥↓", .downArrow, [.option]),
             ("⇧↓ (extend text selection)", .downArrow, [.shift]),
             ("⇧⌥↑ (extend text selection)", .upArrow, [.option, .shift]),
             ("⌘⌥↓", .downArrow, [.option, .command]),
@@ -253,55 +258,52 @@ final class UnifiedListKeysTests: XCTestCase {
             ("r", .other(charactersIgnoringModifiers: "r"), []),
         ]
         for searchFieldFocused in [false, true] {
-            for (columns, page) in [(ColumnMode.one, ListPage.list), (.one, .detail), (.two, .list)] {
+            for layout in [PaneLayout.bottom, .right] {
                 let context = ListKeyContext(
-                    columns: columns, page: page, searchFieldFocused: searchFieldFocused, hasRows: true,
+                    layout: layout, searchFieldFocused: searchFieldFocused, hasRows: true,
                     hasSelection: true, primaryEnabled: true, branchEnabled: true,
-                    conversationPaneVisible: columns == .two || page == .detail,
-                    isPopover: columns == .one, hasMarkedText: false)
+                    conversationPaneVisible: true,
+                    isPopover: layout == .bottom, hasMarkedText: false)
                 for (name, key, modifiers) in cases {
                     XCTAssertEqual(UnifiedListKeys.decide(key: key, modifiers: modifiers, context: context), .passThrough,
-                                   "\(name), search field focused: \(searchFieldFocused), \(columns) \(page)")
+                                   "\(name), search field focused: \(searchFieldFocused), \(layout)")
                 }
             }
         }
     }
 
     /// §4.5 "key operations": ⌘R runs Refresh while the search field has
-    /// focus, while the list has focus and on the one-column detail page,
-    /// in the popover and in the window; while an input method has
-    /// uncommitted text it goes to the input method, like every other key.
-    func testCommandRRefreshesInEveryFocusAndPage() {
+    /// focus and while the list has focus, in the popover and in the window,
+    /// in both layouts; while an input method has uncommitted text it goes
+    /// to the input method, like every other key.
+    func testCommandRRefreshesInEveryFocusAndLayout() {
         struct Case {
             let name: String
-            let columns: ColumnMode
-            let page: ListPage
+            let layout: PaneLayout
             let searchFieldFocused: Bool
             let hasMarkedText: Bool
             let isPopover: Bool
             let expected: ListKeyDecision
         }
         let cases = [
-            Case(name: "popover list page, search field", columns: .one, page: .list, searchFieldFocused: true,
+            Case(name: "popover, search field", layout: .bottom, searchFieldFocused: true,
                  hasMarkedText: false, isPopover: true, expected: .perform(.refresh)),
-            Case(name: "popover list page, list", columns: .one, page: .list, searchFieldFocused: false,
+            Case(name: "popover, list", layout: .bottom, searchFieldFocused: false,
                  hasMarkedText: false, isPopover: true, expected: .perform(.refresh)),
-            Case(name: "popover detail page", columns: .one, page: .detail, searchFieldFocused: false,
-                 hasMarkedText: false, isPopover: true, expected: .perform(.refresh)),
-            Case(name: "window two columns, search field", columns: .two, page: .list, searchFieldFocused: true,
+            Case(name: "window right layout, search field", layout: .right, searchFieldFocused: true,
                  hasMarkedText: false, isPopover: false, expected: .perform(.refresh)),
-            Case(name: "window two columns, list", columns: .two, page: .list, searchFieldFocused: false,
+            Case(name: "window right layout, list", layout: .right, searchFieldFocused: false,
                  hasMarkedText: false, isPopover: false, expected: .perform(.refresh)),
-            Case(name: "window one-column detail page", columns: .one, page: .detail, searchFieldFocused: false,
+            Case(name: "window bottom layout, list", layout: .bottom, searchFieldFocused: false,
                  hasMarkedText: false, isPopover: false, expected: .perform(.refresh)),
-            Case(name: "marked text in the search field", columns: .one, page: .list, searchFieldFocused: true,
+            Case(name: "marked text in the search field", layout: .bottom, searchFieldFocused: true,
                  hasMarkedText: true, isPopover: true, expected: .passThrough),
         ]
         for c in cases {
             let context = ListKeyContext(
-                columns: c.columns, page: c.page, searchFieldFocused: c.searchFieldFocused, hasRows: true,
-                hasSelection: c.page == .detail, primaryEnabled: c.page == .detail, branchEnabled: c.page == .detail,
-                conversationPaneVisible: c.page == .detail, isPopover: c.isPopover, hasMarkedText: c.hasMarkedText)
+                layout: c.layout, searchFieldFocused: c.searchFieldFocused, hasRows: true,
+                hasSelection: true, primaryEnabled: true, branchEnabled: true,
+                conversationPaneVisible: true, isPopover: c.isPopover, hasMarkedText: c.hasMarkedText)
             XCTAssertEqual(UnifiedListKeys.decide(key: .other(charactersIgnoringModifiers: "r"), modifiers: [.command],
                                                   context: context), c.expected, c.name)
         }
@@ -310,7 +312,7 @@ final class UnifiedListKeysTests: XCTestCase {
     func testMarkedTextPassesEveryKey() {
         for searchFieldFocused in [false, true] {
             let context = ListKeyContext(
-                columns: .two, page: .list, searchFieldFocused: searchFieldFocused, hasRows: true,
+                layout: .right, searchFieldFocused: searchFieldFocused, hasRows: true,
                 hasSelection: true, primaryEnabled: true, branchEnabled: true,
                 conversationPaneVisible: true, isPopover: false, hasMarkedText: true)
             let keys: [ListKey] = [.upArrow, .downArrow, .leftArrow, .rightArrow, .returnKey, .escape, .delete,
@@ -364,28 +366,19 @@ final class UnifiedListKeysTests: XCTestCase {
     // MARK: - Key hints (§4.5 "key hints", §4.6 "bottom panel")
 
     /// §4.5 "key hints": the list's hints are `↑↓ Move` alone — the same
-    /// with either focus, in one column and two, with or without a
-    /// selection (the state tests cover those combinations). → is not a
-    /// hint; it is shown inside the View button.
+    /// with either focus, in both layouts, with or without a selection (the
+    /// state tests cover those combinations).
     func testFooterHints() {
         XCTAssertEqual(KeyHints.footer, [.move])
     }
 
-    /// §4.6 "bottom panel": `View →`, the key in the same style as the other
-    /// buttons' shortcuts.
-    func testViewButtonLabel() {
-        XCTAssertEqual(BottomPanelModel.viewTitle, "View")
-        XCTAssertEqual(BottomPanelModel.viewShortcut, "→")
-        XCTAssertEqual(BottomPanelModel.slots(showsViewButton: true), [.view, .branch, .primary])
-        XCTAssertEqual(BottomPanelModel.slots(showsViewButton: false), [.branch, .primary])
+    /// §4.6 "bottom panel": Branch, then the primary button.
+    func testBottomPanelSlots() {
+        XCTAssertEqual(BottomPanelModel.slots, [.branch, .primary])
     }
 
     func testHintStrings() {
         XCTAssertEqual(KeyHint.move, KeyHint(key: "↑↓", label: "Move"))
-        XCTAssertEqual(KeyHint.prevNext, KeyHint(key: "⌥↑↓", label: "Prev / Next"))
-        XCTAssertEqual(KeyHint.back, KeyHint(key: "←", label: "Back"))
-        XCTAssertEqual(KeyHints.bottomPanel(columns: .one), [.prevNext, .back])
-        XCTAssertEqual(KeyHints.bottomPanel(columns: .two), [])
     }
 
     /// §4.6 "bottom panel": the shortcut inside each button.

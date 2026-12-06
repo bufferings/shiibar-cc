@@ -30,6 +30,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
     override func setUp() {
         super.setUp()
         defaults = InMemoryDefaults()
+        defaults.startWithTheListOnly()
     }
 
     private func makeModel() -> MainSurfaceModel {
@@ -80,11 +81,11 @@ final class ConversationPaneReloadModelTests: XCTestCase {
               cwd: "/Users/example/demo", task: task, message: nil, createdAt: 1, since: 0, lastSeen: 0)
     }
 
-    /// The window in two columns with `agents` running and `ids` as History
+    /// The window in the right layout with `agents` running and `ids` as History
     /// (the open index and its search completed).
     private func openWindow(_ model: MainSurfaceModel, agents: [Agent] = [], delivering ids: [String] = ["a"]) {
         model.agentsUpdated(agents)
-        model.windowColumnsChanged(.two)
+        model.layoutClicked(.right)
         model.windowDidBecomeKey()
         XCTAssertEqual(model.visibleSurface, .window)
         spy.openIndexes.last?.finish(succeeded: true)
@@ -134,7 +135,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
     func testThePaneIndexAndTheOpenIndexNeverCancelEachOther() {
         let model = makeModel()
         model.agentsUpdated([agent(.idle)])
-        model.windowColumnsChanged(.two)
+        model.layoutClicked(.right)
         model.windowDidBecomeKey()
         // The open index is still running when the Running row is selected.
         model.rowClicked(.running(target: target))
@@ -291,7 +292,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let model = makeModel()
         showRunningRow(model)
         model.surfaceDidHide(.window)
-        model.windowColumnsChanged(.two)
+        model.layoutClicked(.right)
         model.surfaceDidShow(.window)
         spy.openIndexes.last?.finish(succeeded: true)
         spy.searches.last?.completion(failed)

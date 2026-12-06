@@ -118,6 +118,7 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
             self?.applyWindowLevel()
             self?.applyAuxiliaryWindowLevels()
         }
+        model.onWindowLayoutChanged = { [weak self] _ in self?.applyWindowLayoutMinimum() }
         state.showAboutPanel = { [weak self] in self?.showAboutPanel() }
         // Settings opens from the ⌄ menus, the app menu and ⌘, and SwiftUI
         // can create it after `openWindow` returns: it takes the pin's level
@@ -562,7 +563,8 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
 
     private func makeWindow() -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: MainWindowMetrics.initialWidth, height: MainWindowMetrics.initialHeight),
+            contentRect: NSRect(x: 0, y: 0, width: MainWindowMetrics.initialWidth(for: model.windowLayout),
+                                height: MainWindowMetrics.initialHeight),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -582,7 +584,7 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         // Kept for AppKit's own resize limits; the hosting content view
         // resets it to zero once the window is shown, so
         // `windowWillResize(_:to:)` enforces the minimum.
-        window.contentMinSize = Self.minimumContentSize
+        window.contentMinSize = Self.minimumContentSize(for: model.windowLayout)
         window.delegate = self
         let hosting = FirstMouseHostingView(rootView: Self.surfaceRootView(model: model, surface: .window) { [weak self] open in
             self?.openSceneWindow = open
@@ -597,7 +599,8 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         window.contentView = hosting
         // §4.5 / §9: remember the frame; first open centered at the §9 size.
         if !window.setFrameUsingName(MainSurfaceDefaultsKeys.mainWindowFrameAutosaveName) {
-            window.setContentSize(NSSize(width: MainWindowMetrics.initialWidth, height: MainWindowMetrics.initialHeight))
+            window.setContentSize(NSSize(width: MainWindowMetrics.initialWidth(for: model.windowLayout),
+                                         height: MainWindowMetrics.initialHeight))
             window.center()
         }
         window.setFrameAutosaveName(MainSurfaceDefaultsKeys.mainWindowFrameAutosaveName)
@@ -659,25 +662,42 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         }
     }
 
-    /// §9: the minimum content size of the window.
-    static let minimumContentSize = NSSize(width: MainWindowMetrics.minimumWidth, height: MainWindowMetrics.minimumHeight)
+    /// §9: the minimum content size of the window in a layout (§4.5 "pane
+    /// layout": the right layout needs the list column's and the pane's
+    /// minimum widths).
+    static func minimumContentSize(for layout: PaneLayout) -> NSSize {
+        NSSize(width: MainWindowMetrics.minimumWidth(for: layout), height: MainWindowMetrics.minimumHeight)
+    }
 
-    /// The frame size of `minimumContentSize` for this window's style.
-    private static func minimumFrameSize(of window: NSWindow) -> NSSize {
-        window.frameRect(forContentRect: NSRect(origin: .zero, size: minimumContentSize)).size
+    /// The frame size of the window's minimum content size for its style
+    /// and the current layout.
+    private func minimumFrameSize(of window: NSWindow) -> NSSize {
+        window.frameRect(forContentRect: NSRect(origin: .zero, size: Self.minimumContentSize(for: model.windowLayout))).size
     }
 
     /// §9: a user resize never goes below the minimum size.
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
         guard sender === window else { return frameSize }
-        return MainWindowMetrics.clampedFrameSize(frameSize, minimumFrameSize: Self.minimumFrameSize(of: sender))
+        return MainWindowMetrics.clampedFrameSize(frameSize, minimumFrameSize: minimumFrameSize(of: sender))
     }
 
-    /// A frame smaller than the minimum (a remembered one) grows to it,
-    /// keeping the top-left corner.
+    /// A frame smaller than the minimum (a remembered one, or the window
+    /// when it switches to the right layout) grows to it, keeping the
+    /// top-left corner.
     private func raiseFrameToMinimum(_ window: NSWindow) {
-        let frame = MainWindowMetrics.frameRaisedToMinimum(window.frame, minimumFrameSize: Self.minimumFrameSize(of: window))
-        if frame != window.frame { window.setFrame(frame, display: false) }
+        let frame = MainWindowMetrics.frameRaisedToMinimum(window.frame, minimumFrameSize: minimumFrameSize(of: window))
+        if frame != window.frame { window.setFrame(frame, display: true) }
+    }
+
+    /// The window's layout changed (§4.5 "pane layout"): its minimum width
+    /// follows, and a window narrower than the right layout's minimum
+    /// widens to it.
+    private func applyWindowLayoutMinimum() {
+        guard let window else { return }
+        window.contentMinSize = Self.minimumContentSize(for: model.windowLayout)
+        if isWindowOpen, !window.styleMask.contains(.fullScreen) {
+            raiseFrameToMinimum(window)
+        }
     }
 
     // MARK: - Full screen
@@ -1014,8 +1034,8 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
             }
             return false
         case .passToConversationPane:
-            // ↑ / ↓ on the one-column detail page scroll the conversation
-            // (§4.5) whatever had focus (a header or bottom-panel button
+            // Space and Page Up / Page Down with list focus scroll the
+            // conversation (§4.5) whatever had focus (a header or bottom-panel button
             // click, the window itself): the web view becomes the first
             // responder before the event continues, so AppKit delivers it
             // there. Without the web view in this window, swallow (no beep).
@@ -1184,9 +1204,8 @@ enum SurfaceToggleSource: Equatable {
 /// or raises a surface, or `Open in window` / `Open in popover` opens one
 /// (§4.5 "popover" / "window" / "global hotkey").
 enum SurfaceToggleFocus: Equatable {
-    /// The focus of a surface opened by a tray click: the search field on
-    /// the one-column list page and in two columns, the conversation pane on
-    /// the one-column detail page (`MainSurfaceModel.requestInitialFocus`).
+    /// The focus of a surface opened by a tray click: the search field
+    /// (`MainSurfaceModel.requestInitialFocus`).
     case initial
     /// The list (`MainSurfaceModel.openedByHotKey`).
     case list

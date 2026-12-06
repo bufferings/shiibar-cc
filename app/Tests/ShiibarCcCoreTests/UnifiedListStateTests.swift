@@ -3,14 +3,14 @@ import XCTest
 @testable import ShiibarCcCore
 
 /// The shared list state machine (DESIGN.md §4.5 "row selection" / "row
-/// click" / "row double-click" / "opening the detail page" / "switching by
-/// width" / "key operations", §4.6 "display state rules" / "History refetch
+/// click" / "row double-click" / "pane layout" / "bottom pane" / "key
+/// operations", §4.6 "display state rules" / "History refetch
 /// triggers" / "bottom panel").
 final class UnifiedListStateTests: XCTestCase {
     /// Running: t1 (s1, newest), t2 (s2). History: h1, h2, h3.
-    private func populated(columns: ColumnMode = .one) -> UnifiedListState {
+    private func populated(columns: PaneSetup = .listOnly) -> UnifiedListState {
         var state = UnifiedListState(home: UL.home, now: UL.now)
-        state.handle(.columnsChanged(columns))
+        state.apply(columns)
         state.handle(.agentsUpdated([
             UL.agent("t1", session: "s1", createdAt: 20),
             UL.agent("t2", session: "s2", createdAt: 10),
@@ -31,10 +31,9 @@ final class UnifiedListStateTests: XCTestCase {
     func testLaunchHasNoSelection() {
         let state = populated()
         XCTAssertNil(state.selection)
-        XCTAssertEqual(state.page, .list)
         XCTAssertEqual(state.visibleRows.map(\.id), order)
         XCTAssertEqual(state.paneContent, .hidden)
-        XCTAssertEqual(populated(columns: .two).paneContent, .noSelection)
+        XCTAssertEqual(populated(columns: .right).paneContent, .noSelection)
     }
 
     func testArrowWithoutSelectionSelectsTheFirstRow() {
@@ -42,7 +41,7 @@ final class UnifiedListStateTests: XCTestCase {
             var state = populated()
             let effects = state.handle(event)
             XCTAssertEqual(state.selection?.key, .running(target: "t1"), "\(event)")
-            XCTAssertEqual(effects, [.scrollSelectionIntoView], "\(event): list page, no pane load")
+            XCTAssertEqual(effects, [.scrollSelectionIntoView], "\(event): minimized pane, no load")
         }
     }
 
@@ -78,43 +77,64 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h2"))
     }
 
-    /// ⌥↑ / ⌥↓ and the detail header's prev / next buttons (§4.5 "key
-    /// operations", §4.6): the shown conversation switches to the previous /
-    /// next row's, the selection moves with it, the page stays (no slide),
-    /// and nothing happens at the ends.
-    func testPreviousNextConversationOnTheDetailPage() {
+    /// ⌘↑ / ⌘↓ and the title row's ⌃ / ⌄ step the bottom pane one step
+    /// (§4.5 "bottom pane"): minimized ↔ normal ↔ maximized, nothing past
+    /// the ends. Opening the pane loads the selected conversation;
+    /// minimizing moves the focus to the list; leaving maximized brings the
+    /// selection back into view.
+    func testPaneStepsInTheBottomLayout() {
         var state = populated()
-        state.openDetailPage(.conversation(sessionID: "h1"))
-        XCTAssertEqual(state.page, .detail)
-        let effects = state.handle(.nextConversation)
-        XCTAssertEqual(state.page, .detail)
-        XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h2"))
-        XCTAssertEqual(effects, [.loadConversation(sessionID: "h2")])
-        XCTAssertEqual(state.handle(.previousConversation), [.loadConversation(sessionID: "h1")])
-        XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h1"))
-        // Back to the list page: bring the moved selection into view; the
-        // focus is the list.
-        XCTAssertEqual(state.handle(.back), [.scrollSelectionIntoView, .focusList])
-        XCTAssertEqual(state.page, .list)
+        state.handle(.rowClicked(.conversation(sessionID: "h1")))
+        XCTAssertEqual(state.paneSize, .minimized)
+        XCTAssertEqual(state.handle(.paneStepDown), [], "minimized: nothing below")
+        XCTAssertEqual(state.handle(.paneStepUp),
+                       [.persistPaneSize(.normal), .loadConversation(sessionID: "h1")])
+        XCTAssertTrue(state.isListVisible)
+        XCTAssertTrue(state.isConversationPaneVisible)
+        XCTAssertEqual(state.handle(.paneStepUp), [.persistPaneSize(.maximized)])
+        XCTAssertFalse(state.isListVisible, "maximized: the list is covered")
+        XCTAssertEqual(state.handle(.paneStepUp), [], "maximized: nothing above")
+        XCTAssertEqual(state.handle(.paneStepDown), [.persistPaneSize(.normal), .scrollSelectionIntoView])
+        XCTAssertEqual(state.handle(.paneStepDown), [.persistPaneSize(.minimized), .focusList])
+        XCTAssertFalse(state.isConversationPaneVisible)
+        XCTAssertEqual(state.paneContent, .hidden)
     }
 
-    func testPreviousNextConversationStopAtTheEnds() {
-        var state = populated()
-        state.openDetailPage(order[0])
-        XCTAssertEqual(state.handle(.previousConversation), [], "first row: nothing")
-        XCTAssertEqual(state.selection?.key, order[0])
-        state.openDetailPage(order[order.count - 1])
-        XCTAssertEqual(state.handle(.nextConversation), [], "last row: nothing")
-        XCTAssertEqual(state.selection?.key, order[order.count - 1])
-        XCTAssertEqual(state.page, .detail)
+    /// Minimizing while the search field has focus keeps the focus there.
+    func testMinimizingKeepsTheSearchFieldFocus() {
+        var state = populated(columns: .bottom)
+        state.handle(.searchFieldFocusChanged(true))
+        XCTAssertEqual(state.handle(.paneSizeChanged(.minimized)), [.persistPaneSize(.minimized)])
+    }
+
+    /// The right layout has no steps: ⌘↑ / ⌘↓ do nothing there.
+    func testPaneStepsDoNothingInTheRightLayout() {
+        var state = populated(columns: .right)
+        state.handle(.rowClicked(.conversation(sessionID: "h1")))
+        let size = state.paneSize
+        XCTAssertEqual(state.handle(.paneStepUp), [])
+        XCTAssertEqual(state.handle(.paneStepDown), [])
+        XCTAssertEqual(state.paneSize, size)
+        XCTAssertTrue(state.isListVisible)
+        XCTAssertTrue(state.isConversationPaneVisible)
     }
 
     /// The decided commands reach the same events.
-    func testPerformPreviousNextConversation() {
-        var state = populated()
-        state.openDetailPage(.conversation(sessionID: "h1"))
-        XCTAssertEqual(state.perform(.nextConversation), [.loadConversation(sessionID: "h2")])
-        XCTAssertEqual(state.perform(.previousConversation), [.loadConversation(sessionID: "h1")])
+    func testPerformPaneSteps() {
+        var state = populated(columns: .bottom)
+        XCTAssertEqual(state.perform(.paneStepUp), [.persistPaneSize(.maximized)])
+        XCTAssertEqual(state.perform(.paneStepDown), [.persistPaneSize(.normal)])
+    }
+
+    /// Without a selection the bottom pane shows its title row only; the
+    /// right layout shows the no-selection text (§4.6).
+    func testPaneContentPerLayoutAndStep() {
+        XCTAssertEqual(populated(columns: .listOnly).paneContent, .hidden)
+        XCTAssertEqual(populated(columns: .bottom).paneContent, .noSelection)
+        XCTAssertEqual(populated(columns: .right).paneContent, .noSelection)
+        XCTAssertNil(populated(columns: .right).listBottomPanel, "right: the panel is in the pane")
+        XCTAssertNotNil(populated(columns: .bottom).listBottomPanel)
+        XCTAssertNotNil(populated(columns: .listOnly).listBottomPanel)
     }
 
     /// §4.5 "row selection": the selection is active while the keys act on
@@ -143,7 +163,7 @@ final class UnifiedListStateTests: XCTestCase {
             Case(name: "not key, list focus", surfaceKey: false, searchFieldFocused: false, active: false),
             Case(name: "not key, search field focus", surfaceKey: false, searchFieldFocused: true, active: false),
         ]
-        for columns in [ColumnMode.one, .two] {
+        for columns in [PaneSetup.listOnly, .right] {
             for testCase in cases {
                 let name = "\(columns), \(testCase.name)"
                 var state = populated(columns: columns)
@@ -156,7 +176,7 @@ final class UnifiedListStateTests: XCTestCase {
                 // the search field's focus nor the key status (§4.5 "key
                 // hints", §4.6 "bottom panel").
                 XCTAssertEqual(state.footerHints, [.move], name)
-                if columns == .one {
+                if columns == .listOnly {
                     XCTAssertNotNil(state.listBottomPanel?.buttons, name)
                 } else {
                     guard case .conversation(let pane) = state.paneContent else { return XCTFail("expected a pane") }
@@ -164,21 +184,19 @@ final class UnifiedListStateTests: XCTestCase {
                 }
                 // The key status changes no selection and no page.
                 XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h1"), name)
-                XCTAssertEqual(state.page, .list, name)
             }
         }
     }
 
     // MARK: - Click
 
-    /// §4.5 "row click": a click on an unselected row only selects it, in
-    /// one column and in two, and moves focus to the list; it never opens
-    /// the detail page. Two columns show the selected conversation in the
-    /// right column (so it loads there).
+    /// §4.5 "row click": a click on an unselected row only selects it and
+    /// moves focus to the list; it never opens a minimized bottom pane. A
+    /// visible pane shows the selected conversation (so it loads there).
     func testRowClickOnlySelects() {
         struct Case {
             let name: String
-            let columns: ColumnMode
+            let columns: PaneSetup
             /// Select this row first (nil = start with no selection).
             let preselected: UnifiedRowKey?
             let clicked: UnifiedRowKey
@@ -186,16 +204,19 @@ final class UnifiedListStateTests: XCTestCase {
             let expectedEffects: [UnifiedListEffect]
         }
         let cases = [
-            Case(name: "one column, History, no selection", columns: .one, preselected: nil,
+            Case(name: "minimized, History, no selection", columns: .listOnly, preselected: nil,
                  clicked: .conversation(sessionID: "h2"), expectedSessionID: "h2", expectedEffects: [.focusList]),
-            Case(name: "one column, Running, no selection", columns: .one, preselected: nil,
+            Case(name: "minimized, Running, no selection", columns: .listOnly, preselected: nil,
                  clicked: .running(target: "t2"), expectedSessionID: "s2", expectedEffects: [.focusList]),
-            Case(name: "one column, another row selected", columns: .one, preselected: .conversation(sessionID: "h1"),
+            Case(name: "minimized, another row selected", columns: .listOnly, preselected: .conversation(sessionID: "h1"),
                  clicked: .conversation(sessionID: "h3"), expectedSessionID: "h3", expectedEffects: [.focusList]),
-            Case(name: "two columns, History", columns: .two, preselected: nil,
+            Case(name: "right, History", columns: .right, preselected: nil,
                  clicked: .conversation(sessionID: "h2"), expectedSessionID: "h2",
                  expectedEffects: [.focusList, .loadConversation(sessionID: "h2")]),
-            Case(name: "two columns, another row selected", columns: .two, preselected: .conversation(sessionID: "h1"),
+            Case(name: "bottom, History", columns: .bottom, preselected: nil,
+                 clicked: .conversation(sessionID: "h2"), expectedSessionID: "h2",
+                 expectedEffects: [.focusList, .loadConversation(sessionID: "h2")]),
+            Case(name: "right, another row selected", columns: .right, preselected: .conversation(sessionID: "h1"),
                  clicked: .running(target: "t1"), expectedSessionID: "s1",
                  expectedEffects: [.focusList, .loadConversation(sessionID: "s1")]),
         ]
@@ -206,9 +227,8 @@ final class UnifiedListStateTests: XCTestCase {
             }
             let effects = state.handle(.rowClicked(testCase.clicked))
             XCTAssertEqual(state.selection, RowSelection(key: testCase.clicked, sessionID: testCase.expectedSessionID), testCase.name)
-            XCTAssertEqual(state.page, .list, "\(testCase.name): the list page stays")
             XCTAssertEqual(effects, testCase.expectedEffects, testCase.name)
-            if testCase.columns == .one {
+            if testCase.columns == .listOnly {
                 XCTAssertEqual(state.paneContent, .hidden, testCase.name)
             }
         }
@@ -222,7 +242,7 @@ final class UnifiedListStateTests: XCTestCase {
         let looks: [(name: String, surfaceKey: Bool, searchFieldFocused: Bool)] = [
             ("active", true, false), ("search field focus", true, true), ("not key", false, false),
         ]
-        for columns in [ColumnMode.one, .two] {
+        for columns in [PaneSetup.listOnly, .right] {
             for key in keys {
                 for look in looks {
                     let name = "\(columns), \(key), \(look.name)"
@@ -237,7 +257,7 @@ final class UnifiedListStateTests: XCTestCase {
                     let effects = state.handle(.rowClicked(key))
                     XCTAssertEqual(state.selection, selection, "\(name): kept")
                     XCTAssertEqual(effects, [.focusList], name)
-                    XCTAssertEqual(state.page, .list, name)
+                    XCTAssertEqual(state.paneSize, columns.paneSize, "\(name): the pane keeps its step")
                     XCTAssertNil(state.selectionActiveAtPointerDown, "\(name): the snapshot is consumed")
                 }
             }
@@ -245,7 +265,7 @@ final class UnifiedListStateTests: XCTestCase {
     }
 
     /// §4.5 "row selection": a click on the list's empty space deselects
-    /// (two columns then show `No conversation selected`), unless the
+    /// (a visible pane then shows `No conversation selected`), unless the
     /// surface was not key at the press — that click only makes it key.
     /// Without a press snapshot the current key status decides. With no
     /// selection it changes nothing.
@@ -270,7 +290,7 @@ final class UnifiedListStateTests: XCTestCase {
             Case(name: "no press snapshot, not key", pressSurfaceKey: nil, surfaceKey: false,
                  searchFieldFocused: false, expectDeselect: false),
         ]
-        for columns in [ColumnMode.one, .two] {
+        for columns in [PaneSetup.listOnly, .right] {
             for testCase in cases {
                 let name = "\(columns), \(testCase.name)"
                 var state = populated(columns: columns)
@@ -284,7 +304,7 @@ final class UnifiedListStateTests: XCTestCase {
                 XCTAssertNil(state.selectionActiveAtPointerDown, "\(name): the snapshot is consumed")
                 if testCase.expectDeselect {
                     XCTAssertNil(state.selection, name)
-                    XCTAssertEqual(state.paneContent, columns == .two ? .noSelection : .hidden, name)
+                    XCTAssertEqual(state.paneContent, columns == .right ? .noSelection : .hidden, name)
                 } else {
                     XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h2"), name)
                 }
@@ -295,41 +315,39 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertNil(none.selection, "no selection: nothing")
     }
 
-    /// §4.5 "key operations": Esc with a selection deselects; on the
-    /// one-column detail page it also returns to the list page (the list
-    /// takes focus, as on any return to the list page).
+    /// §4.5 "key operations": Esc with a selection deselects, in both
+    /// layouts and every step; a visible pane then shows `No conversation
+    /// selected` and keeps its step, a minimized pane stays minimized.
     func testEscapeDeselects() {
-        var two = populated(columns: .two)
-        two.handle(.rowClicked(.conversation(sessionID: "h1")))
-        XCTAssertEqual(two.perform(.deselect), [])
-        XCTAssertNil(two.selection)
-        XCTAssertEqual(two.paneContent, .noSelection)
-
-        var detail = populated(columns: .one)
-        detail.openDetailPage(.conversation(sessionID: "h1"))
-        XCTAssertEqual(detail.perform(.deselect), [.focusList])
-        XCTAssertNil(detail.selection)
-        XCTAssertEqual(detail.page, .list)
+        for setup in PaneSetup.allCases {
+            let name = "\(setup)"
+            var state = populated(columns: setup)
+            state.handle(.rowClicked(.conversation(sessionID: "h1")))
+            XCTAssertEqual(state.perform(.deselect), [], name)
+            XCTAssertNil(state.selection, name)
+            XCTAssertEqual(state.paneContent, setup == .listOnly ? .hidden : .noSelection, name)
+            XCTAssertEqual(state.paneSize, setup.paneSize, name)
+        }
     }
 
     /// §4.5 "key operations", Esc in the search field with text: it clears
-    /// the text only — the selection, the page and the focus stay.
+    /// the text only — the selection, the pane and the focus stay.
     func testEscapeWithSearchTextClearsOnlyTheText() {
-        for columns in [ColumnMode.one, .two] {
-            var state = populated(columns: columns)
+        for setup in PaneSetup.allCases {
+            var state = populated(columns: setup)
             state.handle(.rowClicked(.conversation(sessionID: "h1")))
             state.handle(.searchFieldFocusChanged(true))
-            XCTAssertEqual(state.perform(.clearSearchText), [.clearSearchText], "\(columns)")
-            XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h1"), "\(columns)")
-            XCTAssertEqual(state.page, .list, "\(columns)")
-            XCTAssertTrue(state.isSearchFieldFocused, "\(columns)")
+            XCTAssertEqual(state.perform(.clearSearchText), [.clearSearchText], "\(setup)")
+            XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h1"), "\(setup)")
+            XCTAssertEqual(state.paneSize, setup.paneSize, "\(setup)")
+            XCTAssertTrue(state.isSearchFieldFocused, "\(setup)")
         }
     }
 
     /// A click on another row while the selection is inactive selects it as
     /// usual (click-through on a window that is not key — §4.5).
     func testClickOnAnotherRowWhileGraySelects() {
-        for columns in [ColumnMode.one, .two] {
+        for columns in [PaneSetup.listOnly, .right] {
             for selectFirst in [false, true] {
                 let name = "\(columns), preselected: \(selectFirst)"
                 var state = populated(columns: columns)
@@ -339,7 +357,7 @@ final class UnifiedListStateTests: XCTestCase {
                 state.handle(.surfaceKeyChanged(true))
                 let effects = state.handle(.rowClicked(.conversation(sessionID: "h3")))
                 XCTAssertEqual(state.selection, RowSelection(key: .conversation(sessionID: "h3"), sessionID: "h3"), name)
-                XCTAssertEqual(effects, columns == .two ? [.focusList, .loadConversation(sessionID: "h3")] : [.focusList], name)
+                XCTAssertEqual(effects, columns == .right ? [.focusList, .loadConversation(sessionID: "h3")] : [.focusList], name)
                 XCTAssertTrue(state.isSelectionActive, "\(name): key again, the selection is active")
             }
         }
@@ -368,10 +386,9 @@ final class UnifiedListStateTests: XCTestCase {
         /// "row selection").
         case activeSearchField
         case inactiveNotKey
-
     }
 
-    private func prepared(_ look: RowLook, columns: ColumnMode, key: UnifiedRowKey) -> UnifiedListState {
+    private func prepared(_ look: RowLook, columns: PaneSetup, key: UnifiedRowKey) -> UnifiedListState {
         var state = populated(columns: columns)
         switch look {
         case .unselected:
@@ -389,20 +406,20 @@ final class UnifiedListStateTests: XCTestCase {
     }
 
     /// §4.5 "row click" / "row double-click": unselected / active / inactive ×
-    /// click / double-click, one column and two, Running (Jump) and History
-    /// (Resume). A single click selects the row (a selected row stays
-    /// selected); a double-click selects, focuses the list and runs the
-    /// primary button whatever the row looked like. Neither deselects.
+    /// click / double-click, minimized pane and right layout, Running (Jump)
+    /// and History (Resume). A single click selects the row (a selected row
+    /// stays selected); a double-click selects, focuses the list and runs
+    /// the primary button whatever the row looked like. Neither deselects.
     func testClickAndDoubleClickByRowLook() {
         let rows: [(UnifiedRowKey, String, RowInvocation)] = [
             (.running(target: "t2"), "s2", .jump(target: "t2")),
             (.conversation(sessionID: "h1"), "h1", .resume(sessionID: "h1", cwd: "/Users/example/demo/web")),
         ]
-        for columns in [ColumnMode.one, .two] {
+        for columns in [PaneSetup.listOnly, .right] {
             for (key, sessionID, invocation) in rows {
                 for look in RowLook.allCases {
                     let name = "\(columns), \(key), \(look)"
-                    let load: [UnifiedListEffect] = columns == .two && look == .unselected
+                    let load: [UnifiedListEffect] = columns == .right && look == .unselected
                         ? [.loadConversation(sessionID: sessionID)] : []
 
                     // Single click.
@@ -410,7 +427,6 @@ final class UnifiedListStateTests: XCTestCase {
                     let clickEffects = click(&single, key, pressedAt: 50)
                     XCTAssertEqual(single.selection?.key, key, "\(name): the click keeps / makes the selection")
                     XCTAssertEqual(clickEffects, [.focusList] + load, name)
-                    XCTAssertEqual(single.page, .list, name)
 
                     // Double-click.
                     var double = prepared(look, columns: columns, key: key)
@@ -423,7 +439,6 @@ final class UnifiedListStateTests: XCTestCase {
                     XCTAssertEqual(first.contains(.focusList), true, name)
                     XCTAssertEqual(second, [.focusList, .invoke(invocation)], name)
                     XCTAssertEqual(double.selection?.key, key, "\(name): a double-click never deselects")
-                    XCTAssertEqual(double.page, .list, "\(name): a double-click never opens the detail page")
                 }
             }
         }
@@ -446,9 +461,9 @@ final class UnifiedListStateTests: XCTestCase {
     /// Running t1 (s1), t2 (s2) and `process:48213` (sp, a session in a
     /// terminal the app can't drive); History h1 and the live conversation
     /// `live` (no daemon entry for its session_id).
-    private func withRowsThatCannotJump(columns: ColumnMode) -> UnifiedListState {
+    private func withRowsThatCannotJump(columns: PaneSetup) -> UnifiedListState {
         var state = UnifiedListState(home: UL.home, now: UL.now)
-        state.handle(.columnsChanged(columns))
+        state.apply(columns)
         state.handle(.agentsUpdated([
             UL.agent("process:48213", session: "sp", createdAt: 30),
             UL.agent("t1", session: "s1", createdAt: 20),
@@ -473,9 +488,9 @@ final class UnifiedListStateTests: XCTestCase {
     /// §4.5 "row double-click" / "key operations": on a row whose primary is
     /// the disabled Jump (the Running row of a session the app cannot jump
     /// to, and a live conversation left in History), Enter and a
-    /// double-click show the conversation instead — the one-column list page
-    /// opens the detail page, two columns move focus to the conversation
-    /// pane — and never run Jump.
+    /// double-click show the conversation instead — focus moves to the
+    /// conversation pane, and a minimized bottom pane opens to the normal
+    /// step first — and never run Jump.
     func testEnterAndDoubleClickShowTheConversationOfARowThatCannotJump() {
         let rows: [(UnifiedRowKey, String, RowInvocation)] = [
             (.running(target: "process:48213"), "sp",
@@ -483,11 +498,11 @@ final class UnifiedListStateTests: XCTestCase {
             (.conversation(sessionID: "live"), "live",
              .branch(sessionID: "live", cwd: "/Users/example/demo/web")),
         ]
-        for columns in [ColumnMode.one, .two] {
+        for columns in PaneSetup.allCases {
             for (key, sessionID, branch) in rows {
                 let name = "\(columns), \(key)"
-                let shown: [UnifiedListEffect] = columns == .one
-                    ? [.loadConversation(sessionID: sessionID), .focusConversationPane]
+                let shown: [UnifiedListEffect] = columns == .listOnly
+                    ? [.persistPaneSize(.normal), .focusConversationPane, .loadConversation(sessionID: sessionID)]
                     : [.focusConversationPane]
 
                 // Enter.
@@ -496,7 +511,7 @@ final class UnifiedListStateTests: XCTestCase {
                 XCTAssertEqual(enter.selectedRow?.primaryButton, .undrivableJump, name)
                 XCTAssertTrue(enter.selectedRowShowsConversation, name)
                 XCTAssertEqual(pressEnter(&enter), shown, name)
-                XCTAssertEqual(enter.page, columns == .one ? .detail : .list, name)
+                XCTAssertEqual(enter.paneSize, .normal, "\(name): a minimized pane opens")
                 XCTAssertEqual(enter.selection?.key, key, name)
 
                 // Double-click.
@@ -505,7 +520,7 @@ final class UnifiedListStateTests: XCTestCase {
                 double.handle(.surfaceKeyChanged(true))
                 double.handle(.searchFieldFocusChanged(false))
                 XCTAssertEqual(click(&double, key, count: 2, pressedAt: 50.2), [.focusList] + shown, name)
-                XCTAssertEqual(double.page, columns == .one ? .detail : .list, name)
+                XCTAssertEqual(double.paneSize, .normal, name)
                 XCTAssertEqual(double.selection?.key, key, "\(name): a double-click never deselects")
 
                 // A double-click on an unselected row selects it first.
@@ -520,28 +535,10 @@ final class UnifiedListStateTests: XCTestCase {
                 var commandEnter = withRowsThatCannotJump(columns: columns)
                 click(&commandEnter, key)
                 XCTAssertEqual(pressEnter(&commandEnter, command: true), [.invoke(branch)], name)
-                XCTAssertEqual(commandEnter.page, .list, name)
                 var commandDouble = withRowsThatCannotJump(columns: columns)
                 click(&commandDouble, key, count: 1)
                 XCTAssertEqual(click(&commandDouble, key, count: 2, command: true), [.focusList, .invoke(branch)], name)
-                XCTAssertEqual(commandDouble.page, .list, name)
             }
-        }
-    }
-
-    /// §4.5 "key operations": on the one-column detail page, Enter on a row
-    /// the app cannot jump to does nothing (the conversation is already on
-    /// screen); the key is still taken as the row's Enter.
-    func testEnterOnTheDetailPageOfARowThatCannotJumpDoesNothing() {
-        for key in [UnifiedRowKey.running(target: "process:48213"), .conversation(sessionID: "live")] {
-            var state = withRowsThatCannotJump(columns: .one)
-            click(&state, key)
-            state.handle(.openDetail)
-            XCTAssertEqual(state.page, .detail, "\(key)")
-            XCTAssertEqual(state.keyContext(isPopover: false, hasMarkedText: false).primaryShowsConversation, true)
-            XCTAssertEqual(pressEnter(&state), [], "\(key)")
-            XCTAssertEqual(state.page, .detail, "\(key)")
-            XCTAssertEqual(state.selection?.key, key, "\(key)")
         }
     }
 
@@ -549,12 +546,11 @@ final class UnifiedListStateTests: XCTestCase {
     /// an enabled Jump (iTerm2) jumps, and a disabled Resume (no cwd) only
     /// selects and focuses the list.
     func testOtherRowsKeepTheirEnterAndDoubleClick() {
-        for columns in [ColumnMode.one, .two] {
+        for columns in [PaneSetup.listOnly, .right] {
             var jump = withRowsThatCannotJump(columns: columns)
             click(&jump, .running(target: "t2"))
             XCTAssertFalse(jump.selectedRowShowsConversation)
             XCTAssertEqual(pressEnter(&jump), [.invoke(.jump(target: "t2"))], "\(columns)")
-            XCTAssertEqual(jump.page, .list, "\(columns)")
 
             var resume = withRowsThatCannotJump(columns: columns)
             resume.handle(.historyDelivered([UL.summary("x", cwd: nil)], isFiltered: false))
@@ -563,7 +559,6 @@ final class UnifiedListStateTests: XCTestCase {
             XCTAssertFalse(resume.selectedRowShowsConversation)
             XCTAssertNil(pressEnter(&resume), "\(columns): Enter on a disabled Resume is ignored")
             XCTAssertEqual(click(&resume, key, count: 2), [.focusList], "\(columns)")
-            XCTAssertEqual(resume.page, .list, "\(columns)")
         }
     }
 
@@ -571,7 +566,7 @@ final class UnifiedListStateTests: XCTestCase {
     /// that ended awaits the History refetch, every button is disabled and
     /// Enter does not show the conversation either.
     func testARowAwaitingTheRefetchDoesNotShowTheConversation() {
-        var state = withRowsThatCannotJump(columns: .one)
+        var state = withRowsThatCannotJump(columns: .listOnly)
         click(&state, .running(target: "process:48213"))
         state.handle(.agentsUpdated([
             UL.agent("t1", session: "s1", createdAt: 20),
@@ -581,7 +576,6 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertFalse(state.selectedRowShowsConversation)
         XCTAssertNil(pressEnter(&state))
         XCTAssertEqual(state.handle(.showConversation), [])
-        XCTAssertEqual(state.page, .list)
     }
 
     /// §4.5 "row double-click": ⌘ held at the second press runs Branch
@@ -613,7 +607,7 @@ final class UnifiedListStateTests: XCTestCase {
             Case(name: "History without a cwd: Branch disabled", key: .conversation(sessionID: "x"),
                  firstCommand: false, secondCommand: true, expectedInvocation: nil),
         ]
-        for columns in [ColumnMode.one, .two] {
+        for columns in [PaneSetup.listOnly, .right] {
             for testCase in cases {
                 let name = "\(columns), \(testCase.name)"
                 var state = populated(columns: columns)
@@ -634,7 +628,6 @@ final class UnifiedListStateTests: XCTestCase {
                 XCTAssertEqual(invoked, testCase.expectedInvocation.map { [$0] } ?? [], name)
                 XCTAssertTrue(second.contains(.focusList), name)
                 XCTAssertEqual(state.selection?.key, testCase.key, "\(name): selected, never deselected")
-                XCTAssertEqual(state.page, .list, name)
                 // Further clicks of the sequence never run anything again.
                 XCTAssertEqual(click(&state, testCase.key, count: 3, command: true), [.focusList], name)
             }
@@ -644,7 +637,7 @@ final class UnifiedListStateTests: XCTestCase {
     /// §4.5 "row click": a single click with ⌘ held is the same as a plain
     /// click (it selects; on the selected row it keeps the selection).
     func testCommandClickIsAPlainClick() {
-        for columns in [ColumnMode.one, .two] {
+        for columns in [PaneSetup.listOnly, .right] {
             var plain = populated(columns: columns)
             var command = populated(columns: columns)
             let key = UnifiedRowKey.conversation(sessionID: "h2")
@@ -658,7 +651,7 @@ final class UnifiedListStateTests: XCTestCase {
     /// §4.5 "row double-click": clicks 3+ of one sequence never run Jump /
     /// Resume again (nor deselect).
     func testTripleClickRunsTheActionOnce() {
-        for columns in [ColumnMode.one, .two] {
+        for columns in [PaneSetup.listOnly, .right] {
             var state = populated(columns: columns)
             let key = UnifiedRowKey.conversation(sessionID: "h2")
             click(&state, key, count: 1)
@@ -677,11 +670,11 @@ final class UnifiedListStateTests: XCTestCase {
     /// another row is a plain click on that row (no Jump / Resume); a
     /// second click on that row then is a double-click there.
     func testSecondClickOnAnotherRowIsAPlainClick() {
-        for columns in [ColumnMode.one, .two] {
+        for columns in [PaneSetup.listOnly, .right] {
             var state = populated(columns: columns)
             click(&state, .conversation(sessionID: "h1"), count: 1)
             let onOther = click(&state, .conversation(sessionID: "h2"), count: 2)
-            XCTAssertEqual(onOther, columns == .two ? [.focusList, .loadConversation(sessionID: "h2")] : [.focusList],
+            XCTAssertEqual(onOther, columns == .right ? [.focusList, .loadConversation(sessionID: "h2")] : [.focusList],
                            "\(columns)")
             XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h2"), "\(columns)")
             XCTAssertEqual(click(&state, .conversation(sessionID: "h2"), count: 3),
@@ -720,66 +713,10 @@ final class UnifiedListStateTests: XCTestCase {
         }
     }
 
-    /// §4.5 "opening the detail page", §4.6 "bottom panel": the View
-    /// button's input is the same as → with list focus. Both open the
-    /// selected row's detail page in one column (the focus moves to the
-    /// conversation pane) and do nothing without a selection or in two
-    /// columns.
-    func testViewButtonActsLikeTheRightArrow() {
-        struct Case {
-            let name: String
-            let columns: ColumnMode
-            let selected: UnifiedRowKey?
-            let expectedPage: ListPage
-            let expectedEffects: [UnifiedListEffect]
-        }
-        let cases = [
-            Case(name: "one column, a row selected", columns: .one, selected: .conversation(sessionID: "h2"),
-                 expectedPage: .detail, expectedEffects: [.loadConversation(sessionID: "h2"), .focusConversationPane]),
-            Case(name: "one column, a Running row selected", columns: .one, selected: .running(target: "t2"),
-                 expectedPage: .detail, expectedEffects: [.loadConversation(sessionID: "s2"), .focusConversationPane]),
-            Case(name: "one column, empty session_id", columns: .one, selected: .running(target: "t0"),
-                 expectedPage: .detail, expectedEffects: [.focusConversationPane]),
-            Case(name: "one column, no selection", columns: .one, selected: nil,
-                 expectedPage: .list, expectedEffects: []),
-            Case(name: "two columns, a row selected", columns: .two, selected: .conversation(sessionID: "h2"),
-                 expectedPage: .list, expectedEffects: []),
-        ]
-        for testCase in cases {
-            var base = populated(columns: testCase.columns)
-            base.handle(.agentsUpdated([
-                UL.agent("t0", status: .waiting, session: "", message: "Permission", createdAt: 5),
-                UL.agent("t1", session: "s1", createdAt: 20),
-                UL.agent("t2", session: "s2", createdAt: 10),
-            ]))
-            if let selected = testCase.selected {
-                base.handle(.rowClicked(selected))
-            }
-            let selectionBefore = base.selection
-
-            var viaView = base
-            let viewEffects = viaView.handle(.openDetail)
-            XCTAssertEqual(viaView.page, testCase.expectedPage, testCase.name)
-            XCTAssertEqual(viaView.selection, selectionBefore, "\(testCase.name): the selection stays")
-            XCTAssertEqual(viewEffects, testCase.expectedEffects, testCase.name)
-
-            var viaKey = base
-            let keyEffects: [UnifiedListEffect]
-            switch UnifiedListKeys.decide(key: .rightArrow, modifiers: [],
-                                          context: viaKey.keyContext(isPopover: false, hasMarkedText: false)) {
-            case .perform(let command): keyEffects = viaKey.perform(command)
-            default: keyEffects = []
-            }
-            XCTAssertEqual(viaKey, viaView, "\(testCase.name): → leaves the same state")
-            XCTAssertEqual(keyEffects, viewEffects, "\(testCase.name): → runs the same effects")
-        }
-    }
-
     func testRowClickTwoColumnsShowsTheConversation() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         let effects = state.handle(.rowClicked(.running(target: "t2")))
         XCTAssertEqual(state.selection?.key, .running(target: "t2"))
-        XCTAssertEqual(state.page, .list)
         XCTAssertEqual(effects, [.focusList, .loadConversation(sessionID: "s2")])
         // Re-clicking the shown conversation keeps it (nothing to load).
         XCTAssertEqual(state.handle(.rowClicked(.running(target: "t2"))), [.focusList])
@@ -799,33 +736,11 @@ final class UnifiedListStateTests: XCTestCase {
         state.handle(.agentsUpdated([UL.agent("t", status: .waiting, session: "", message: "Permission")]))
         XCTAssertEqual(state.handle(.rowClicked(.running(target: "t"))), [.focusList])
         XCTAssertEqual(state.selection, RowSelection(key: .running(target: "t"), sessionID: ""))
-        XCTAssertEqual(state.page, .list)
         XCTAssertEqual(state.listBottomPanel?.buttons?.branch.isEnabled, false)
         XCTAssertEqual(state.listBottomPanel?.buttons?.primary.isEnabled, true)
     }
 
-    // MARK: - Keys: → / ←, Enter from the search field, key hints
-
-    /// → opens the detail page (one-column list page, with a selection);
-    /// ← goes back (one-column detail page). Two columns: nothing.
-    func testOpenDetailAndBackInOneColumnOnly() {
-        var state = populated()
-        XCTAssertEqual(state.handle(.openDetail), [], "no selection: nothing")
-        XCTAssertEqual(state.page, .list)
-        state.handle(.moveDown)
-        XCTAssertEqual(state.handle(.openDetail), [.loadConversation(sessionID: "s1"), .focusConversationPane])
-        XCTAssertEqual(state.page, .detail)
-        XCTAssertEqual(state.handle(.openDetail), [], "already on the detail page")
-        XCTAssertEqual(state.handle(.back), [.scrollSelectionIntoView, .focusList])
-        XCTAssertEqual(state.page, .list)
-        XCTAssertEqual(state.handle(.back), [], "already on the list page")
-
-        var two = populated(columns: .two)
-        two.handle(.moveDown)
-        XCTAssertEqual(two.handle(.openDetail), [])
-        XCTAssertEqual(two.handle(.back), [])
-        XCTAssertEqual(two.page, .list)
-    }
+    // MARK: - Keys: Enter from the search field, key hints
 
     /// §4.5 "key operations": Enter with no selection selects the first row
     /// in the search field as it does with list focus, and focus stays in
@@ -833,25 +748,25 @@ final class UnifiedListStateTests: XCTestCase {
     func testEnterInTheSearchFieldSelectsTheFirstRowAndKeepsFocus() {
         struct Case {
             let name: String
-            let columns: ColumnMode
+            let columns: PaneSetup
             let empty: Bool
             let expectedSelection: UnifiedRowKey?
             let expectedEffects: [UnifiedListEffect]
         }
         let cases = [
-            Case(name: "one column", columns: .one, empty: false,
+            Case(name: "minimized", columns: .listOnly, empty: false,
                  expectedSelection: .running(target: "t1"), expectedEffects: [.scrollSelectionIntoView]),
-            Case(name: "one column, no rows", columns: .one, empty: true,
+            Case(name: "minimized, no rows", columns: .listOnly, empty: true,
                  expectedSelection: nil, expectedEffects: []),
-            Case(name: "two columns", columns: .two, empty: false,
+            Case(name: "right", columns: .right, empty: false,
                  expectedSelection: .running(target: "t1"),
                  expectedEffects: [.loadConversation(sessionID: "s1"), .scrollSelectionIntoView]),
-            Case(name: "two columns, no rows", columns: .two, empty: true,
+            Case(name: "right, no rows", columns: .right, empty: true,
                  expectedSelection: nil, expectedEffects: []),
         ]
         for testCase in cases {
             var state = testCase.empty ? UnifiedListState(home: UL.home, now: UL.now) : populated(columns: testCase.columns)
-            state.handle(.columnsChanged(testCase.columns))
+            state.apply(testCase.columns)
             state.handle(.searchFieldFocusChanged(true))
             let context = state.keyContext(isPopover: true, hasMarkedText: false)
             let decision = UnifiedListKeys.decide(key: .returnKey, modifiers: [], context: context)
@@ -860,121 +775,65 @@ final class UnifiedListStateTests: XCTestCase {
             let effects = state.perform(command)
             XCTAssertEqual(state.selection?.key, testCase.expectedSelection, testCase.name)
             XCTAssertEqual(effects, testCase.expectedEffects, "\(testCase.name): focus stays in the search field")
-            XCTAssertEqual(state.page, .list, "\(testCase.name): never opens the detail page")
         }
-    }
-
-    /// §4.5 "popover": the one-column detail page has no search field, and
-    /// opening it while the search field has focus (the View button, now
-    /// shown there) moves focus to the conversation pane as always.
-    func testOpeningTheDetailPageFromTheSearchFieldFocusesThePane() {
-        var state = populated(columns: .one)
-        state.handle(.rowClicked(.conversation(sessionID: "h1")))
-        state.handle(.searchFieldFocusChanged(true))
-        let effects = state.handle(.openDetail)
-        XCTAssertEqual(state.page, .detail)
-        XCTAssertTrue(effects.contains(.focusConversationPane))
     }
 
     /// §4.5 "global hotkey" / §8.66: opened (or raised) by the hotkey, the
     /// list takes focus and the selection does not change (no selection
-    /// stays none); no rows: the search field. The one-column detail page
-    /// stays and the conversation pane takes focus.
+    /// stays none); no rows: the search field. The pane setup does not
+    /// matter.
     func testOpenedByHotKeyFocusRule() {
         struct Case {
             let name: String
-            let columns: ColumnMode
             let preselected: UnifiedRowKey?
-            let detailPage: Bool
             let empty: Bool
             let expectedSelection: UnifiedRowKey?
-            let expectedPage: ListPage
             let expectedEffects: [UnifiedListEffect]
         }
         let cases = [
-            Case(name: "one column, a selection", columns: .one, preselected: .conversation(sessionID: "h2"),
-                 detailPage: false, empty: false,
-                 expectedSelection: .conversation(sessionID: "h2"), expectedPage: .list, expectedEffects: [.focusList]),
-            Case(name: "one column, no selection", columns: .one, preselected: nil,
-                 detailPage: false, empty: false,
-                 expectedSelection: nil, expectedPage: .list, expectedEffects: [.focusList]),
-            Case(name: "one column, no rows", columns: .one, preselected: nil,
-                 detailPage: false, empty: true,
-                 expectedSelection: nil, expectedPage: .list, expectedEffects: [.focusSearchField]),
-            Case(name: "one column, detail page", columns: .one, preselected: .conversation(sessionID: "h2"),
-                 detailPage: true, empty: false,
-                 expectedSelection: .conversation(sessionID: "h2"), expectedPage: .detail,
-                 expectedEffects: [.focusConversationPane]),
-            Case(name: "two columns, a selection", columns: .two, preselected: .conversation(sessionID: "h2"),
-                 detailPage: false, empty: false,
-                 expectedSelection: .conversation(sessionID: "h2"), expectedPage: .list, expectedEffects: [.focusList]),
-            Case(name: "two columns, no selection", columns: .two, preselected: nil,
-                 detailPage: false, empty: false,
-                 expectedSelection: nil, expectedPage: .list, expectedEffects: [.focusList]),
-            Case(name: "two columns, no rows", columns: .two, preselected: nil,
-                 detailPage: false, empty: true,
-                 expectedSelection: nil, expectedPage: .list, expectedEffects: [.focusSearchField]),
+            Case(name: "a selection", preselected: .conversation(sessionID: "h2"), empty: false,
+                 expectedSelection: .conversation(sessionID: "h2"), expectedEffects: [.focusList]),
+            Case(name: "no selection", preselected: nil, empty: false,
+                 expectedSelection: nil, expectedEffects: [.focusList]),
+            Case(name: "no rows", preselected: nil, empty: true,
+                 expectedSelection: nil, expectedEffects: [.focusSearchField]),
         ]
-        for testCase in cases {
-            var state = testCase.empty ? UnifiedListState(home: UL.home, now: UL.now) : populated(columns: testCase.columns)
-            state.handle(.columnsChanged(testCase.columns))
-            if let preselected = testCase.preselected {
-                if testCase.detailPage {
-                    state.openDetailPage(preselected)
-                } else {
+        for setup in PaneSetup.allCases {
+            for testCase in cases {
+                let name = "\(setup), \(testCase.name)"
+                var state = testCase.empty ? UnifiedListState(home: UL.home, now: UL.now) : populated(columns: setup)
+                state.apply(setup)
+                if let preselected = testCase.preselected {
                     state.handle(.rowClicked(preselected))
                 }
+                // The tray click's open focused the search field before.
+                state.handle(.searchFieldFocusChanged(true))
+                let effects = state.handle(.openedByHotKey)
+                XCTAssertEqual(state.selection?.key, testCase.expectedSelection, name)
+                XCTAssertEqual(state.paneSize, setup.paneSize, "\(name): the pane step stays")
+                XCTAssertEqual(effects, testCase.expectedEffects, name)
             }
-            // The tray click's open focused the search field before.
-            state.handle(.searchFieldFocusChanged(!testCase.detailPage))
-            let effects = state.handle(.openedByHotKey)
-            XCTAssertEqual(state.selection?.key, testCase.expectedSelection, testCase.name)
-            XCTAssertEqual(state.page, testCase.expectedPage, testCase.name)
-            XCTAssertEqual(effects, testCase.expectedEffects, testCase.name)
         }
     }
 
     /// §4.5 "popover" / "window": opened by `Open in window` / `Open in
-    /// popover`, the focus is that of an ordinary open — the search field
-    /// on the list page (two columns count as the list page), with or
-    /// without a selection, and the conversation pane on the one-column
-    /// detail page. The selection never changes.
+    /// popover`, the focus is that of an ordinary open — the search field,
+    /// with or without a selection, in both layouts and every step. The
+    /// selection never changes.
     func testOpenedBySurfaceSwitchFocusRule() {
-        struct Case {
-            let name: String
-            let columns: ColumnMode
-            let preselected: UnifiedRowKey?
-            let detailPage: Bool
-            let expectedPage: ListPage
-            let expectedEffects: [UnifiedListEffect]
-        }
         let row = UnifiedRowKey.conversation(sessionID: "h2")
-        let cases = [
-            Case(name: "one column, list page, a selection", columns: .one, preselected: row, detailPage: false,
-                 expectedPage: .list, expectedEffects: [.focusSearchField]),
-            Case(name: "one column, list page, no selection", columns: .one, preselected: nil, detailPage: false,
-                 expectedPage: .list, expectedEffects: [.focusSearchField]),
-            Case(name: "one column, detail page", columns: .one, preselected: row, detailPage: true,
-                 expectedPage: .detail, expectedEffects: [.focusConversationPane]),
-            Case(name: "two columns, a selection", columns: .two, preselected: row, detailPage: false,
-                 expectedPage: .list, expectedEffects: [.focusSearchField]),
-            Case(name: "two columns, no selection", columns: .two, preselected: nil, detailPage: false,
-                 expectedPage: .list, expectedEffects: [.focusSearchField]),
-        ]
-        for testCase in cases {
-            var state = populated(columns: testCase.columns)
-            if let preselected = testCase.preselected {
-                if testCase.detailPage {
-                    state.openDetailPage(preselected)
-                } else {
+        for setup in PaneSetup.allCases {
+            for preselected in [row, nil] {
+                let name = "\(setup), \(String(describing: preselected))"
+                var state = populated(columns: setup)
+                if let preselected {
                     state.handle(.rowClicked(preselected))
                 }
+                state.handle(.searchFieldFocusChanged(false))
+                let effects = state.handle(.openedBySurfaceSwitch)
+                XCTAssertEqual(state.selection?.key, preselected, name)
+                XCTAssertEqual(effects, [.focusSearchField], name)
             }
-            state.handle(.searchFieldFocusChanged(false))
-            let effects = state.handle(.openedBySurfaceSwitch)
-            XCTAssertEqual(state.selection?.key, testCase.preselected, testCase.name)
-            XCTAssertEqual(state.page, testCase.expectedPage, testCase.name)
-            XCTAssertEqual(effects, testCase.expectedEffects, testCase.name)
         }
     }
 
@@ -992,38 +851,35 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertEqual(state.selection?.key, .running(target: "t2"))
     }
 
-    /// §4.5 "key hints": `↑↓ Move` alone with either focus (→ is shown in
-    /// the View button).
+    /// §4.5 "key hints": `↑↓ Move` alone with either focus.
     /// §4.6 "bottom panel": the buttons are shown while a row is selected,
-    /// with either focus, in one column and in two (with no selection the
-    /// panel keeps its height — the view draws placeholders).
-    /// The one-column list page's panel orders View, Branch, the primary
-    /// button; the conversation pane's panel (detail page, right column) has
-    /// no View.
+    /// with either focus, in both layouts (with no selection the panel keeps
+    /// its height — the view draws placeholders). The panel orders Branch,
+    /// then the primary button.
     func testHintsAndBottomPanelButtonsIgnoreFocus() {
         struct Case {
             let name: String
-            let columns: ColumnMode
+            let columns: PaneSetup
             let select: Bool
             let searchFieldFocused: Bool
             let expected: [KeyHint]
         }
         let cases = [
-            Case(name: "one column, no selection, list focus", columns: .one, select: false, searchFieldFocused: false,
+            Case(name: "minimized, no selection, list focus", columns: .listOnly, select: false, searchFieldFocused: false,
                  expected: [.move]),
-            Case(name: "one column, no selection, search field", columns: .one, select: false, searchFieldFocused: true,
+            Case(name: "minimized, no selection, search field", columns: .listOnly, select: false, searchFieldFocused: true,
                  expected: [.move]),
-            Case(name: "one column, selection, list focus", columns: .one, select: true, searchFieldFocused: false,
+            Case(name: "minimized, selection, list focus", columns: .listOnly, select: true, searchFieldFocused: false,
                  expected: [.move]),
-            Case(name: "one column, selection, search field", columns: .one, select: true, searchFieldFocused: true,
+            Case(name: "minimized, selection, search field", columns: .listOnly, select: true, searchFieldFocused: true,
                  expected: [.move]),
-            Case(name: "two columns, selection, list focus", columns: .two, select: true, searchFieldFocused: false,
+            Case(name: "right, selection, list focus", columns: .right, select: true, searchFieldFocused: false,
                  expected: [.move]),
-            Case(name: "two columns, no selection, search field", columns: .two, select: false, searchFieldFocused: true,
+            Case(name: "right, no selection, search field", columns: .right, select: false, searchFieldFocused: true,
                  expected: [.move]),
-            Case(name: "two columns, selection, search field", columns: .two, select: true, searchFieldFocused: true,
+            Case(name: "right, selection, search field", columns: .right, select: true, searchFieldFocused: true,
                  expected: [.move]),
-            Case(name: "two columns, no selection, list focus", columns: .two, select: false, searchFieldFocused: false,
+            Case(name: "right, no selection, list focus", columns: .right, select: false, searchFieldFocused: false,
                  expected: [.move]),
         ]
         for testCase in cases {
@@ -1035,32 +891,21 @@ final class UnifiedListStateTests: XCTestCase {
             XCTAssertEqual(state.isSearchFieldFocused, testCase.searchFieldFocused, testCase.name)
             XCTAssertEqual(state.footerHints, testCase.expected, testCase.name)
             let showsButtons = testCase.select
-            if testCase.columns == .one {
+            if testCase.columns == .listOnly {
                 XCTAssertEqual(state.listBottomPanel?.hints, testCase.expected, testCase.name)
                 XCTAssertEqual(state.listBottomPanel?.buttons != nil, showsButtons, testCase.name)
-                XCTAssertEqual(state.listBottomPanel?.slots, [.view, .branch, .primary], testCase.name)
+                XCTAssertEqual(BottomPanelModel.slots, [.branch, .primary], testCase.name)
             } else if testCase.select {
                 // The right column's panel: no hints, buttons with either focus.
                 guard case .conversation(let pane) = state.paneContent else { return XCTFail("expected a pane") }
                 XCTAssertEqual(pane.bottomPanel.hints, [], testCase.name)
                 XCTAssertEqual(pane.bottomPanel.buttons != nil, showsButtons, testCase.name)
-                XCTAssertEqual(pane.bottomPanel.slots, [.branch, .primary], "\(testCase.name): no View")
                 XCTAssertNil(state.listBottomPanel, testCase.name)
             } else {
                 XCTAssertEqual(state.paneContent, .noSelection, testCase.name)
             }
-            // The focus report changes no selection and no page.
+            // The focus report changes no selection.
             XCTAssertEqual(state.selection?.key, testCase.select ? .conversation(sessionID: "h1") : nil, testCase.name)
-            XCTAssertEqual(state.page, .list, testCase.name)
-        }
-        // The detail page's hints do not depend on focus.
-        var detail = populated()
-        detail.openDetailPage(.conversation(sessionID: "h1"))
-        for focused in [false, true] {
-            detail.handle(.searchFieldFocusChanged(focused))
-            guard case .conversation(let pane) = detail.paneContent else { return XCTFail("expected a pane") }
-            XCTAssertEqual(pane.hints, [.prevNext, .back])
-            XCTAssertEqual(pane.bottomPanel.slots, [.branch, .primary], "the detail page has no View")
         }
     }
 
@@ -1068,9 +913,10 @@ final class UnifiedListStateTests: XCTestCase {
         var state = UnifiedListState(home: UL.home, now: UL.now)
         state.handle(.agentsUpdated([UL.agent(
             "t", status: .waiting, session: "", cwd: "/Users/example/work/demo/api", message: "Permission")]))
-        let effects = state.openDetailPage(.running(target: "t"))
-        XCTAssertEqual(effects, [.focusList, .focusConversationPane], "nothing to load")
-        XCTAssertEqual(state.page, .detail)
+        state.handle(.paneSizeChanged(.minimized))
+        let effects = state.showPane(.running(target: "t"))
+        XCTAssertEqual(effects, [.focusList, .persistPaneSize(.normal)], "nothing to load")
+        XCTAssertTrue(state.isConversationPaneVisible)
         guard case .conversation(let pane) = state.paneContent else { return XCTFail("expected a pane") }
         XCTAssertFalse(pane.showsMessages)
         XCTAssertEqual(pane.title, "Permission")
@@ -1085,42 +931,40 @@ final class UnifiedListStateTests: XCTestCase {
 
     func testSearchKeepsTheSelectionWhileItIsInTheResults() {
         var state = populated()
-        state.openDetailPage(.conversation(sessionID: "h2"))
+        state.showPane(.conversation(sessionID: "h2"))
         let effects = state.handle(.historyDelivered([UL.summary("h2"), UL.summary("h3")], isFiltered: true))
         XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h2"))
-        XCTAssertEqual(state.page, .detail)
         XCTAssertEqual(effects, [], "the pane is not reloaded")
     }
 
     func testSearchDropsTheSelectionWhenItLeavesTheResults() {
         var state = populated()
-        state.openDetailPage(.conversation(sessionID: "h2"))
+        state.showPane(.conversation(sessionID: "h2"))
         let effects = state.handle(.historyDelivered([UL.summary("h3")], isFiltered: true))
         XCTAssertNil(state.selection)
-        XCTAssertEqual(state.page, .list, "the detail page returns to the list")
-        XCTAssertEqual(effects, [.focusList], "back on the list page, the focus is the list")
+        XCTAssertEqual(effects, [])
+        XCTAssertEqual(state.paneContent, .noSelection)
         XCTAssertEqual(state.footerHints, [.move])
     }
 
     func testSearchDropsASelectedRunningRowNotInTheResults() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         state.handle(.rowClicked(.running(target: "t1")))
         state.handle(.historyDelivered([UL.summary("s2")], isFiltered: true))
         XCTAssertNil(state.selection)
         XCTAssertEqual(state.paneContent, .noSelection)
     }
 
-    func testRefetchThatDropsTheShownConversationReturnsToList() {
+    func testRefetchThatDropsTheShownConversationShowsNoSelection() {
         var state = populated()
-        state.openDetailPage(.conversation(sessionID: "h3"))
+        state.showPane(.conversation(sessionID: "h3"))
         state.handle(.historyDelivered([UL.summary("h1"), UL.summary("h2")], isFiltered: false))
         XCTAssertNil(state.selection)
-        XCTAssertEqual(state.page, .list)
-        XCTAssertEqual(state.paneContent, .hidden)
+        XCTAssertEqual(state.paneContent, .noSelection)
     }
 
     func testFullBuildHidesHistoryAndDropsAHistorySelection() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         state.handle(.rowClicked(.conversation(sessionID: "h1")))
         state.handle(.fullBuildChanged(true))
         XCTAssertEqual(state.recentRows, [])
@@ -1132,20 +976,15 @@ final class UnifiedListStateTests: XCTestCase {
 
     func testEndedRunningRowCarriesOverToHistory() {
         var state = populated()
-        state.openDetailPage(.running(target: "t2"))
-        XCTAssertEqual(state.page, .detail)
+        state.showPane(.running(target: "t2"))
 
         let removal = state.handle(.agentsUpdated([UL.agent("t1", session: "s1", createdAt: 20)]))
         XCTAssertEqual(removal, UL.endedRowRefetches)
         XCTAssertTrue(state.isAwaitingRefetch)
         XCTAssertEqual(state.selection?.key, .running(target: "t2"), "unchanged until the refetch completes")
-        XCTAssertEqual(state.page, .detail)
         guard case .conversation(let pane) = state.paneContent else { return XCTFail("expected a pane") }
-        XCTAssertNil(pane.positionText, "no position while awaiting")
         XCTAssertFalse(pane.primaryButton.isEnabled)
         XCTAssertFalse(pane.branchButton.isEnabled)
-        XCTAssertFalse(pane.canGoPrevious)
-        XCTAssertFalse(pane.canGoNext)
         XCTAssertEqual(state.perform(.primary), [])
         XCTAssertEqual(state.handle(.moveDown), [], "arrows wait for the refetch (assumption)")
 
@@ -1154,26 +993,23 @@ final class UnifiedListStateTests: XCTestCase {
             isFiltered: false))
         XCTAssertFalse(state.isAwaitingRefetch)
         XCTAssertEqual(state.selection, RowSelection(key: .conversation(sessionID: "s2"), sessionID: "s2"))
-        XCTAssertEqual(state.page, .detail)
         XCTAssertEqual(delivered, [], "same conversation: the pane is not reloaded")
         guard case .conversation(let after) = state.paneContent else { return XCTFail("expected a pane") }
-        XCTAssertEqual(after.positionText, "2 / 3")
         XCTAssertEqual(after.primaryButton.kind, .resume)
         XCTAssertTrue(after.primaryButton.isEnabled)
     }
 
     func testEndedRunningRowWithoutHistoryMatchDeselects() {
         var state = populated()
-        state.openDetailPage(.running(target: "t2"))
+        state.showPane(.running(target: "t2"))
         state.handle(.agentsUpdated([UL.agent("t1", session: "s1", createdAt: 20)]))
         state.handle(.historyDelivered([UL.summary("h1")], isFiltered: false))
         XCTAssertNil(state.selection)
-        XCTAssertEqual(state.page, .list)
         XCTAssertFalse(state.isAwaitingRefetch)
     }
 
     func testEndedRunningRowWithFailedRefetchDeselects() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         state.handle(.rowClicked(.running(target: "t2")))
         state.handle(.agentsUpdated([UL.agent("t1", session: "s1", createdAt: 20)]))
         XCTAssertTrue(state.isAwaitingRefetch)
@@ -1222,46 +1058,29 @@ final class UnifiedListStateTests: XCTestCase {
     }
 
     /// §4.5: a selected History row whose conversation moves to Running
-    /// (after Resume, for example) keeps the selection and the shown page,
+    /// (after Resume, for example) keeps the selection and the pane,
     /// matched by session_id; the pane is not reloaded.
-    func testHistoryRowMovingToRunningKeepsSelectionAndPage() {
-        struct Case {
-            let name: String
-            let columns: ColumnMode
-            /// Open the detail page (one column) before the move.
-            let openDetail: Bool
-            /// Deliver a filtered result containing h1 before the move.
-            let filtered: Bool
-            let expectedPage: ListPage
-        }
-        let cases = [
-            Case(name: "one column, detail page", columns: .one, openDetail: true, filtered: false, expectedPage: .detail),
-            Case(name: "one column, list page", columns: .one, openDetail: false, filtered: false, expectedPage: .list),
-            Case(name: "two columns", columns: .two, openDetail: false, filtered: false, expectedPage: .list),
-            Case(name: "one column, detail page, searching", columns: .one, openDetail: true, filtered: true, expectedPage: .detail),
-        ]
-        for testCase in cases {
-            var state = populated(columns: testCase.columns)
-            if testCase.filtered {
+    func testHistoryRowMovingToRunningKeepsSelectionAndPane() {
+        let cases: [(setup: PaneSetup, filtered: Bool)] =
+            PaneSetup.allCases.map { ($0, false) } + [(.bottom, true)]
+        for (setup, filtered) in cases {
+            let name = "\(setup)\(filtered ? ", searching" : "")"
+            var state = populated(columns: setup)
+            if filtered {
                 state.handle(.historyDelivered([UL.summary("s1", live: true), UL.summary("h1")], isFiltered: true))
             }
-            let key = UnifiedRowKey.conversation(sessionID: "h1")
-            if testCase.openDetail {
-                state.openDetailPage(key)
-            } else {
-                state.handle(.rowClicked(key))
-            }
+            state.handle(.rowClicked(.conversation(sessionID: "h1")))
             let effects = state.handle(.agentsUpdated([
                 UL.agent("t1", session: "s1", createdAt: 20),
                 UL.agent("t2", session: "s2", createdAt: 10),
                 UL.agent("t9", session: "h1", createdAt: 30),
             ]))
-            XCTAssertEqual(state.selection, RowSelection(key: .running(target: "t9"), sessionID: "h1"), testCase.name)
-            XCTAssertEqual(state.page, testCase.expectedPage, testCase.name)
-            XCTAssertEqual(effects, [], "\(testCase.name): same conversation, no reload")
-            XCTAssertFalse(state.recentRows.contains { $0.sessionID == "h1" }, testCase.name)
-            XCTAssertEqual(state.selectedRow?.primaryButton.kind, .jump, testCase.name)
-            XCTAssertEqual(state.footerHints, [.move], testCase.name)
+            XCTAssertEqual(state.selection, RowSelection(key: .running(target: "t9"), sessionID: "h1"), name)
+            XCTAssertEqual(state.paneSize, setup.paneSize, name)
+            XCTAssertEqual(effects, [], "\(name): same conversation, no reload")
+            XCTAssertFalse(state.recentRows.contains { $0.sessionID == "h1" }, name)
+            XCTAssertEqual(state.selectedRow?.primaryButton.kind, .jump, name)
+            XCTAssertEqual(state.footerHints, [.move], name)
         }
     }
 
@@ -1269,86 +1088,74 @@ final class UnifiedListStateTests: XCTestCase {
     /// produces none, so the History row stays (and stays selected).
     func testHistoryRowWithUnknownStatusAgentStaysSelected() {
         var state = populated()
-        state.openDetailPage(.conversation(sessionID: "h1"))
+        state.showPane(.conversation(sessionID: "h1"))
         state.handle(.agentsUpdated([
             UL.agent("t1", session: "s1", createdAt: 20),
             UL.agent("t2", session: "s2", createdAt: 10),
             UL.agent("t9", status: .unknown, session: "h1", createdAt: 30),
         ]))
         XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h1"))
-        XCTAssertEqual(state.page, .detail)
     }
 
-    // MARK: - Width changes (§4.5)
+    // MARK: - Layout changes (§4.5 "pane layout")
 
-    func testWideningFromTheDetailPageKeepsTheConversation() {
-        var state = populated()
-        state.openDetailPage(.conversation(sessionID: "h3"))
-        let effects = state.handle(.columnsChanged(.two))
-        XCTAssertEqual(state.columns, .two)
-        XCTAssertEqual(state.page, .list)
+    func testSwitchingTheLayoutKeepsTheConversation() {
+        var state = populated(columns: .bottom)
+        state.handle(.rowClicked(.conversation(sessionID: "h3")))
+        XCTAssertEqual(state.handle(.layoutChanged(.right)), [], "no reload")
+        XCTAssertEqual(state.layout, .right)
         XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h3"))
-        XCTAssertEqual(effects, [.scrollSelectionIntoView], "no reload; the list reappears")
-        guard case .conversation(let pane) = state.paneContent else { return XCTFail("expected a pane") }
-        XCTAssertNil(pane.positionText)
-        XCTAssertFalse(pane.showsBackButton)
-        XCTAssertEqual(pane.hints, [])
+        XCTAssertNil(state.listBottomPanel, "the right layout's panel is in the pane")
+        XCTAssertEqual(state.handle(.layoutChanged(.bottom)), [])
+        XCTAssertNotNil(state.listBottomPanel)
     }
 
-    func testNarrowingShowsTheListPageAndKeepsTheSelection() {
-        var state = populated(columns: .two)
+    /// A maximized bottom pane covers the list: switching to the right
+    /// layout shows it again with the selection in view.
+    func testSwitchingFromAMaximizedPaneBringsTheListBack() {
+        var state = populated(columns: .bottom)
+        state.handle(.rowClicked(.conversation(sessionID: "h3")))
+        state.handle(.paneSizeChanged(.maximized))
+        XCTAssertEqual(state.handle(.layoutChanged(.right)), [.scrollSelectionIntoView])
+        XCTAssertTrue(state.isListVisible)
+    }
+
+    /// A minimized bottom pane shows nothing: the right layout always shows
+    /// the conversation, so switching loads it.
+    func testSwitchingFromAMinimizedPaneLoadsTheConversation() {
+        var state = populated()
         state.handle(.rowClicked(.conversation(sessionID: "h2")))
-        let effects = state.handle(.columnsChanged(.one))
-        XCTAssertEqual(state.page, .list)
-        XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h2"))
-        XCTAssertEqual(effects, [])
         XCTAssertEqual(state.paneContent, .hidden)
-        // Opening the detail page again loads the conversation.
-        XCTAssertEqual(state.handle(.openDetail), [.loadConversation(sessionID: "h2"), .focusConversationPane])
+        XCTAssertEqual(state.handle(.layoutChanged(.right)), [.loadConversation(sessionID: "h2")])
+        XCTAssertTrue(state.isConversationPaneVisible)
     }
 
-    func testSameColumnModeIsANoOp() {
-        var state = populated()
-        state.openDetailPage(.conversation(sessionID: "h1"))
-        XCTAssertEqual(state.handle(.columnsChanged(.one)), [])
-        XCTAssertEqual(state.page, .detail, "popover reopening keeps the detail page")
+    func testSameLayoutIsANoOp() {
+        var state = populated(columns: .bottom)
+        state.handle(.rowClicked(.conversation(sessionID: "h1")))
+        XCTAssertEqual(state.handle(.layoutChanged(.bottom)), [])
     }
 
-    // MARK: - Detail pane model
+    // MARK: - Conversation pane model
 
-    func testDetailPaneModelInOneColumn() {
-        var state = populated()
-        state.openDetailPage(.running(target: "t1"))
-        guard case .conversation(let first) = state.paneContent else { return XCTFail("expected a pane") }
-        XCTAssertEqual(first.positionText, "1 / 5")
-        XCTAssertFalse(first.canGoPrevious)
-        XCTAssertTrue(first.canGoNext)
-        XCTAssertTrue(first.showsBackButton)
-        XCTAssertTrue(first.showsButtons)
-        XCTAssertEqual(first.hints, [.prevNext, .back])
-        XCTAssertEqual(first.primaryButton.kind, .jump)
-        state.openDetailPage(.conversation(sessionID: "h3"))
-        guard case .conversation(let last) = state.paneContent else { return XCTFail("expected a pane") }
-        XCTAssertEqual(last.positionText, "5 / 5")
-        XCTAssertTrue(last.canGoPrevious)
-        XCTAssertFalse(last.canGoNext)
-    }
-
-    /// §4.6 "hit navigation": the one-column detail page's find bar reads
-    /// `Matches for “tag”` (the query trimmed, in typographic quotes).
-    func testFindBarQueryText() {
-        XCTAssertEqual(FindBarQueryText.prefix, "Matches for")
-        XCTAssertEqual(FindBarQueryText.quotedTerm("tag"), "\u{201C}tag\u{201D}")
-        XCTAssertEqual(FindBarQueryText.quotedTerm("  tag search \n"), "\u{201C}tag search\u{201D}")
+    func testConversationPaneModel() {
+        for setup in [PaneSetup.bottom, .right] {
+            var state = populated(columns: setup)
+            state.handle(.rowClicked(.running(target: "t1")))
+            guard case .conversation(let pane) = state.paneContent else { return XCTFail("expected a pane") }
+            XCTAssertTrue(pane.showsButtons, "\(setup)")
+            XCTAssertEqual(pane.primaryButton.kind, .jump, "\(setup)")
+            XCTAssertEqual(pane.bottomPanel.hints, [], "\(setup): the pane's panel has no hints")
+        }
     }
 
     // MARK: - Bottom panel (§4.6 "bottom panel", §4.5 "fixed footer")
 
-    /// The one-column list page's bottom panel: the list's key hints on the
-    /// left, the selected row's buttons on the right, none while nothing is
-    /// selected. Two columns have no list-page panel (the left column shows
-    /// the key hints only; the buttons are in the right column's pane).
-    func testListPageBottomPanel() {
+    /// The bottom layout's panel under the list and the pane: the list's
+    /// key hints on the left, the selected row's buttons on the right, none
+    /// while nothing is selected. The right layout has no such panel (the
+    /// list column shows the key hints only; the buttons are in the pane).
+    func testBottomLayoutPanel() {
         let resumeH1 = RowButton(kind: .resume, invocation: .resume(sessionID: "h1", cwd: "/Users/example/demo/web"), tooltip: "Resume")
         let branchH1 = RowButton(kind: .branch, invocation: .branch(sessionID: "h1", cwd: "/Users/example/demo/web"), tooltip: "Branch")
         let jumpT2 = RowButton(kind: .jump, invocation: .jump(target: "t2"), tooltip: "Jump")
@@ -1357,34 +1164,30 @@ final class UnifiedListStateTests: XCTestCase {
         let branchLive = RowButton(kind: .branch, invocation: .branch(sessionID: "live", cwd: "/Users/example/demo/web"), tooltip: "Branch")
         struct Case {
             let name: String
-            let columns: ColumnMode
+            let columns: PaneSetup
             let selected: UnifiedRowKey?
             /// End the selected Running row t2 (awaiting the refetch).
             let endSelectedRunningRow: Bool
             let expected: BottomPanelModel?
         }
         let cases = [
-            Case(name: "one column, no selection", columns: .one, selected: nil, endSelectedRunningRow: false,
-                 expected: BottomPanelModel(hints: [.move], buttons: nil, showsViewButton: true)),
-            Case(name: "one column, Running row", columns: .one, selected: .running(target: "t2"), endSelectedRunningRow: false,
+            Case(name: "minimized, no selection", columns: .listOnly, selected: nil, endSelectedRunningRow: false,
+                 expected: BottomPanelModel(hints: [.move], buttons: nil)),
+            Case(name: "minimized, Running row", columns: .listOnly, selected: .running(target: "t2"), endSelectedRunningRow: false,
                  expected: BottomPanelModel(hints: [.move],
-                                            buttons: BottomPanelButtons(primary: jumpT2, branch: branchS2),
-                                            showsViewButton: true)),
-            Case(name: "one column, History row", columns: .one, selected: .conversation(sessionID: "h1"), endSelectedRunningRow: false,
+                                            buttons: BottomPanelButtons(primary: jumpT2, branch: branchS2))),
+            Case(name: "minimized, History row", columns: .listOnly, selected: .conversation(sessionID: "h1"), endSelectedRunningRow: false,
                  expected: BottomPanelModel(hints: [.move],
-                                            buttons: BottomPanelButtons(primary: resumeH1, branch: branchH1),
-                                            showsViewButton: true)),
-            Case(name: "one column, disabled primary (live in History)", columns: .one, selected: .conversation(sessionID: "live"),
+                                            buttons: BottomPanelButtons(primary: resumeH1, branch: branchH1))),
+            Case(name: "minimized, disabled primary (live in History)", columns: .listOnly, selected: .conversation(sessionID: "live"),
                  endSelectedRunningRow: false,
                  expected: BottomPanelModel(hints: [.move],
-                                            buttons: BottomPanelButtons(primary: liveJump, branch: branchLive),
-                                            showsViewButton: true)),
-            Case(name: "one column, pending refetch", columns: .one, selected: .running(target: "t2"), endSelectedRunningRow: true,
+                                            buttons: BottomPanelButtons(primary: liveJump, branch: branchLive))),
+            Case(name: "minimized, pending refetch", columns: .listOnly, selected: .running(target: "t2"), endSelectedRunningRow: true,
                  expected: BottomPanelModel(hints: [.move],
-                                            buttons: BottomPanelButtons(primary: jumpT2.disabled(), branch: branchS2.disabled()),
-                                            showsViewButton: true)),
-            Case(name: "two columns, no selection", columns: .two, selected: nil, endSelectedRunningRow: false, expected: nil),
-            Case(name: "two columns, History row", columns: .two, selected: .conversation(sessionID: "h1"), endSelectedRunningRow: false,
+                                            buttons: BottomPanelButtons(primary: jumpT2.disabled(), branch: branchS2.disabled()))),
+            Case(name: "right, no selection", columns: .right, selected: nil, endSelectedRunningRow: false, expected: nil),
+            Case(name: "right, History row", columns: .right, selected: .conversation(sessionID: "h1"), endSelectedRunningRow: false,
                  expected: nil),
         ]
         for testCase in cases {
@@ -1400,8 +1203,8 @@ final class UnifiedListStateTests: XCTestCase {
                 XCTAssertTrue(state.isAwaitingRefetch, testCase.name)
             }
             XCTAssertEqual(state.listBottomPanel, testCase.expected, testCase.name)
-            if testCase.columns == .one {
-                XCTAssertEqual(state.paneContent, .hidden, "\(testCase.name): still the list page")
+            if testCase.columns == .listOnly {
+                XCTAssertEqual(state.paneContent, .hidden, "\(testCase.name): the pane stays minimized")
             }
         }
     }
@@ -1413,52 +1216,34 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertTrue(BottomPanelModel.showsButtons(hasSelection: true))
     }
 
-    /// The one-column detail page's panel follows the same rule; its key
-    /// hints stay.
-    func testDetailPagePanelShowsTheButtonsWithEitherFocus() {
-        var state = populated()
-        state.openDetailPage(.conversation(sessionID: "h1"))
-        state.handle(.searchFieldFocusChanged(true))
-        guard case .conversation(let focused) = state.paneContent else { return XCTFail("expected the detail page") }
-        XCTAssertEqual(focused.bottomPanel, BottomPanelModel(
-            hints: [.prevNext, .back],
-            buttons: BottomPanelButtons(primary: focused.primaryButton, branch: focused.branchButton),
-            showsViewButton: false))
-        state.handle(.searchFieldFocusChanged(false))
-        guard case .conversation(let listFocused) = state.paneContent else { return XCTFail("expected the detail page") }
-        XCTAssertNotNil(listFocused.bottomPanel.buttons)
-    }
-
-    /// The pane's bottom panel uses the same model: the detail page's key
-    /// hints, the two-column right column without hints, buttons always.
+    /// The right layout's pane panel follows the same rule, without hints;
+    /// it shows the same buttons the bottom layout's panel does.
     func testPaneBottomPanel() {
-        var one = populated()
-        one.openDetailPage(.conversation(sessionID: "h1"))
-        guard case .conversation(let detail) = one.paneContent else { return XCTFail("expected the detail page") }
-        XCTAssertEqual(detail.bottomPanel, BottomPanelModel(
-            hints: [.prevNext, .back],
-            buttons: BottomPanelButtons(primary: detail.primaryButton, branch: detail.branchButton),
-            showsViewButton: false))
-        XCTAssertEqual(detail.bottomPanel.buttons?.primary.kind, .resume)
-        XCTAssertEqual(one.listBottomPanel?.buttons, detail.bottomPanel.buttons,
-                       "the list page and the detail page show the same buttons")
+        var two = populated(columns: .right)
+        two.handle(.rowClicked(.conversation(sessionID: "h1")))
+        guard case .conversation(let right) = two.paneContent else { return XCTFail("expected the pane") }
+        XCTAssertEqual(right.bottomPanel, BottomPanelModel(
+            hints: [],
+            buttons: BottomPanelButtons(primary: right.primaryButton, branch: right.branchButton)))
+        XCTAssertEqual(right.bottomPanel.buttons?.primary.kind, .resume)
+        XCTAssertEqual(two.footerHints, [.move], "the list column keeps the key hints")
+        two.handle(.searchFieldFocusChanged(true))
+        guard case .conversation(let focused) = two.paneContent else { return XCTFail("expected the pane") }
+        XCTAssertEqual(focused.bottomPanel.buttons, right.bottomPanel.buttons, "the buttons stay in the search field")
 
-        var two = populated(columns: .two)
-        two.handle(.rowClicked(.running(target: "t1")))
-        guard case .conversation(let right) = two.paneContent else { return XCTFail("expected the right column") }
-        XCTAssertEqual(right.bottomPanel.hints, [])
-        XCTAssertEqual(right.bottomPanel.buttons?.primary.kind, .jump)
-        XCTAssertEqual(two.footerHints, [.move], "the left column keeps the key hints")
+        var bottom = populated(columns: .bottom)
+        bottom.handle(.rowClicked(.conversation(sessionID: "h1")))
+        XCTAssertEqual(bottom.listBottomPanel?.buttons, right.bottomPanel.buttons,
+                       "both layouts show the same buttons")
     }
 
     // MARK: - Focus search, stars, clock, perform
 
-    func testFocusSearchReturnsToTheListPage() {
+    func testFocusSearchKeepsThePane() {
         var state = populated()
-        state.openDetailPage(.conversation(sessionID: "h1"))
-        XCTAssertEqual(state.handle(.focusSearch), [.focusSearchField, .scrollSelectionIntoView])
-        XCTAssertEqual(state.page, .list)
+        state.showPane(.conversation(sessionID: "h1"))
         XCTAssertEqual(state.handle(.focusSearch), [.focusSearchField])
+        XCTAssertEqual(state.paneSize, .normal)
     }
 
     func testStarToggleMovesTheRowBetweenSectionsWithoutSelecting() {
@@ -1475,10 +1260,9 @@ final class UnifiedListStateTests: XCTestCase {
 
     func testStarToggleKeepsAnExistingSelection() {
         var state = populated()
-        state.openDetailPage(.conversation(sessionID: "h1"))
+        state.showPane(.conversation(sessionID: "h1"))
         state.handle(.starToggled(sessionID: "h2"))
         XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h1"))
-        XCTAssertEqual(state.page, .detail)
     }
 
     func testClockTickUpdatesElapsedOnly() {
@@ -1495,7 +1279,7 @@ final class UnifiedListStateTests: XCTestCase {
         var state = populated()
         XCTAssertEqual(state.perform(.primary), [], "no selection: nothing")
         XCTAssertEqual(state.perform(.branch), [])
-        state.openDetailPage(.conversation(sessionID: "h1"))
+        state.showPane(.conversation(sessionID: "h1"))
         XCTAssertEqual(state.perform(.primary), [.invoke(.resume(sessionID: "h1", cwd: "/Users/example/demo/web"))])
         XCTAssertEqual(state.perform(.branch), [.invoke(.branch(sessionID: "h1", cwd: "/Users/example/demo/web"))])
         XCTAssertEqual(state.perform(.nextMatch), [.nextMatch])
@@ -1504,24 +1288,21 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertEqual(state.perform(.increaseTextSize), [.increaseTextSize])
         XCTAssertEqual(state.perform(.decreaseTextSize), [.decreaseTextSize])
         XCTAssertEqual(state.perform(.resetTextSize), [.resetTextSize])
-        XCTAssertEqual(state.perform(.back), [.scrollSelectionIntoView, .focusList])
-        XCTAssertEqual(state.page, .list)
-        XCTAssertEqual(state.perform(.openDetail), [.loadConversation(sessionID: "h1"), .focusConversationPane])
-        XCTAssertEqual(state.perform(.focusSearch), [.focusSearchField, .scrollSelectionIntoView])
+        XCTAssertEqual(state.perform(.focusSearch), [.focusSearchField])
         state.handle(.rowClicked(.running(target: "t2")))
         XCTAssertEqual(state.perform(.primary), [.invoke(.jump(target: "t2"))])
     }
 
     func testKeyContextReflectsTheState() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         XCTAssertEqual(state.keyContext(isPopover: false, hasMarkedText: false), ListKeyContext(
-            columns: .two, page: .list, searchFieldFocused: false, hasRows: true,
+            layout: .right, searchFieldFocused: false, hasRows: true,
             hasSelection: false, primaryEnabled: false, branchEnabled: false,
             conversationPaneVisible: false, isPopover: false, hasMarkedText: false))
         state.handle(.rowClicked(.conversation(sessionID: "h1")))
         state.handle(.searchFieldFocusChanged(true))
         XCTAssertEqual(state.keyContext(isPopover: false, hasMarkedText: true), ListKeyContext(
-            columns: .two, page: .list, searchFieldFocused: true, hasRows: true,
+            layout: .right, searchFieldFocused: true, hasRows: true,
             hasSelection: true, primaryEnabled: true, branchEnabled: true,
             conversationPaneVisible: true, isPopover: false, hasMarkedText: true))
         let empty = UnifiedListState(home: UL.home, now: UL.now)
@@ -1530,16 +1311,17 @@ final class UnifiedListStateTests: XCTestCase {
 }
 
 extension UnifiedListState {
-    /// Opens a row's detail page the way the user does in one column: a
-    /// click selects the row (skipped when it is already selected), then View / → opens the page (§4.5 "opening
-    /// the detail page").
+    /// Shows a row's conversation in the bottom pane the way the user does
+    /// from a minimized pane: a click selects the row (skipped when it is
+    /// already selected), then the band click / ⌘↑ opens the pane to the
+    /// normal step (§4.5 "bottom pane").
     @discardableResult
-    mutating func openDetailPage(_ key: UnifiedRowKey) -> [UnifiedListEffect] {
+    mutating func showPane(_ key: UnifiedRowKey) -> [UnifiedListEffect] {
         var effects: [UnifiedListEffect] = []
         if selection?.key != key {
             effects += handle(.rowClicked(key))
         }
-        effects += handle(.openDetail)
+        effects += handle(.paneSizeChanged(.normal))
         return effects
     }
 }

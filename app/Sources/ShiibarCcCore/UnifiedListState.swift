@@ -1,19 +1,19 @@
 // The single state shared by the popover and the window (DESIGN.md §4.5
-// "the popover and the window share one state" / "switching by width" /
-// "row selection" / "row click" / "row double-click" / "opening the detail
-// page" / "collapsing sections" / "row drag" / "key operations", §4.6
-// "display state rules" / "History refetch triggers" / "bottom panel" /
-// "stars", §8.49, §8.59, §8.60). A value type driven by explicit events; each
+// "the popover and the window share one state" / "pane layout" / "bottom
+// pane" / "row selection" / "row click" / "row double-click" / "collapsing
+// sections" / "row drag" / "key operations", §4.6 "display state rules" /
+// "History refetch triggers" / "bottom panel" / "stars", §8.49, §8.60,
+// §8.78). A value type driven by explicit events; each
 // event returns the side effects the app must perform. The app holds ONE
 // instance (e.g. in an ObservableObject), feeds it daemon updates, search
 // results, clock ticks and user input, and renders from its derived
 // properties. Views make no decisions of their own.
 //
-// Columns: the popover is always `.one`; the window reports its width class.
-// The popover and the window are never shown at the same time (a tray click
-// while the window is open raises the window — §4.5), so the app sends
-// `.columnsChanged` whenever the visible surface or the window width class
-// changes.
+// Layout: the popover is always `.bottom`; the window shows the layout the
+// user picked. The popover and the window are never shown at the same time
+// (a tray click while the window is open raises the window — §4.5), so the
+// app sends `.layoutChanged` whenever the visible surface or the window's
+// layout changes. The bottom pane's step is shared by both surfaces.
 
 import Foundation
 
@@ -113,9 +113,9 @@ public enum UnifiedListEvent: Equatable, Sendable {
     case fullBuildChanged(Bool)
     /// Re-take the elapsed-time base (on show, then every 60s — §4.5/§9).
     case clockTicked(now: Int64)
-    /// A click on a row outside its star (§4.5 "row click"): selects the row, in one column and in two, and moves focus
-    /// to the list. A click on the selected row keeps it selected and moves
-    /// focus too. Never opens the detail page.
+    /// A click on a row outside its star (§4.5 "row click"): selects the row,
+    /// in both layouts, and moves focus to the list. A click on the selected
+    /// row keeps it selected and moves focus too.
     ///
     /// The press's click count tells the clicks of a double-click apart
     /// (§4.5 "row double-click"): the second click on the same row selects
@@ -130,40 +130,35 @@ public enum UnifiedListEvent: Equatable, Sendable {
     case moveUp
     /// ↓ on the list: the next row.
     case moveDown
-    /// ⌥↑ on the one-column detail page and the detail header's "Previous
-    /// conversation": the previous row's conversation (selection moves too).
-    case previousConversation
-    /// ⌥↓ and the detail header's "Next conversation".
-    case nextConversation
+    /// ⌘↑ and the bottom pane's ⌃ (§4.5 "bottom pane"): one step up, in the
+    /// bottom layout only.
+    case paneStepUp
+    /// ⌘↓ and the bottom pane's ⌄: one step down, in the bottom layout
+    /// only.
+    case paneStepDown
+    /// A divider drag was released, or a click on the minimized band: the
+    /// bottom pane's new step (§4.5 "bottom pane").
+    case paneSizeChanged(PaneSize)
     /// Enter with no selection, in the search field or with list focus
     /// (§4.5 "key operations"): the first row is selected and focus stays
     /// where it is (no rows: nothing).
     case selectFirstRow
-    /// → with list focus, and the bottom panel's View button (§4.5 "opening
-    /// the detail page"): the one-column list page opens the detail page of
-    /// the selected row.
-    case openDetail
-    /// The detail page's back button and ← with list focus.
-    case back
     /// Enter with list focus on a row whose primary button is the disabled
     /// Jump of a row the app cannot jump to (`RowButton.isUndrivableJump`):
     /// show its conversation instead (§4.5 "row double-click", "key
-    /// operations") — the one-column list page opens the detail page, two
-    /// columns move focus to the conversation pane, and the one-column
-    /// detail page does nothing. Any other row: nothing.
+    /// operations"): focus moves to the conversation pane, and a minimized
+    /// bottom pane opens to the normal step first. Any other row: nothing.
     case showConversation
     /// ⌘F.
     case focusSearch
     /// The global hotkey opened the popover or brought the window forward
     /// (§4.5 "global hotkey", §8.66): focus goes to the list and the
     /// selection stays as it is (none stays none); with no rows the search
-    /// field takes focus instead. On the one-column detail page the page
-    /// stays and the conversation pane takes focus.
+    /// field takes focus instead.
     case openedByHotKey
     /// `Open in window` opened the window or `Open in popover` opened the
-    /// popover (§4.5 "popover" / "window"): the focus of an ordinary open —
-    /// the search field on the list page (two columns count as the list
-    /// page), the conversation pane on the one-column detail page. The
+    /// popover (§4.5 "popover" / "window"): the focus of an ordinary open,
+    /// the search field. The
     /// selection never changes.
     case openedBySurfaceSwitch
     /// The search field gained (true) or lost (false) keyboard focus on the
@@ -188,8 +183,8 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// click sequence is dropped, a row drag is
     /// cancelled, and the reason a row cannot be dragged goes away.
     case surfaceHidden
-    /// The column mode of the visible surface changed.
-    case columnsChanged(ColumnMode)
+    /// The layout of the visible surface changed (§4.5 "pane layout").
+    case layoutChanged(PaneLayout)
     /// A click on a Starred or Recent row's star (never selects — §4.6).
     case starToggled(sessionID: String)
     /// A click on a heading (§4.5 "collapsing sections"): it opens or
@@ -250,8 +245,7 @@ public enum UnifiedListEvent: Equatable, Sendable {
     case archiveHeadingClicked
     /// Esc while the Archive view is shown: return to the normal list.
     case leaveArchiveView
-    /// Esc with a selection (§4.5 "key operations"): deselect. On the
-    /// one-column detail page this returns to the list page.
+    /// Esc with a selection (§4.5 "key operations"): deselect.
     case escapeDeselect
     /// A click on the list's empty space — not on a row, a heading or a
     /// control (§4.5 "deselecting"): deselect, unless the surface was
@@ -272,9 +266,7 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// A notification of a session the app cannot jump to was clicked, and
     /// the surface is open (§4.5 "notification click"). In order: back to
     /// the normal list, open Running, clear the search text
-    /// (`hasSearchText`: the search field has any text), back to the list
-    /// page when the one-column detail page shows another conversation,
-    /// select the row (a selected row stays selected), start the mark-read
+    /// (`hasSearchText`: the search field has any text), select the row (a selected row stays selected), start the mark-read
     /// timer over, scroll the row into view, focus the list. Nothing when
     /// the entry is gone.
     case notificationClicked(target: String, hasSearchText: Bool)
@@ -298,8 +290,8 @@ public enum UnifiedListEffect: Equatable, Sendable {
     case focusSearchField
     /// Move keyboard focus to the list: the search field resigns (no caret).
     case focusList
-    /// Move keyboard focus to the conversation pane (one column: the detail
-    /// page opened).
+    /// Move keyboard focus to the conversation pane (a row the app cannot
+    /// jump to shows its conversation).
     case focusConversationPane
     /// Re-run the search with the current query (§4.6 trigger: a Running row
     /// disappeared). Answer with `.historyDelivered` or `.historyFetchFailed`.
@@ -313,6 +305,8 @@ public enum UnifiedListEffect: Equatable, Sendable {
     case sendMark(MarkChange)
     /// Persist the set of closed headings (`CollapsedSections.save`).
     case persistCollapsedSections(Set<ListHeading>)
+    /// Persist the bottom pane's step (§4.5 "bottom pane").
+    case persistPaneSize(PaneSize)
     /// Open the menu of this row's more button at the button (§4.6
     /// "Archive"); its items are the row's `menuItems`.
     case showRowMenu(UnifiedRowKey)
@@ -350,32 +344,32 @@ public enum UnifiedListEffect: Equatable, Sendable {
 
 /// What the conversation pane area shows.
 public enum ConversationPaneContent: Equatable, Sendable {
-    /// One column, list page: no pane on screen.
+    /// The bottom pane is minimized: no pane on screen.
     case hidden
-    /// Two columns with no selection: only the centered line (§4.5).
+    /// No selection: the right layout shows only the centered line; the
+    /// bottom layout shows the line in the title row (§4.5).
     case noSelection
     case conversation(ConversationPaneModel)
 
-    /// §4.5: the two-column right column's text while nothing is selected.
+    /// §4.5: the pane's text while nothing is selected.
     public static let noSelectionText = "No conversation selected"
 }
 
 /// One button position of the bottom panel's right side (§4.6 "bottom
-/// panel"), left to right: View (one-column list page only), Branch, then
-/// the primary button at the right end.
+/// panel"), left to right: Branch, then the primary button at the right
+/// end.
 public enum BottomPanelSlot: Equatable, Sendable {
-    case view
     case branch
     case primary
 }
 
-/// The bottom panel (§4.6 "bottom panel"): the key hints on the left (one
-/// column only) and the selected row's action buttons on the right (§4.5
-/// "action buttons"). Shown at the bottom of the one-column list page and of
-/// the conversation pane; the same view and the same button positions in
-/// both places.
+/// The bottom panel (§4.6 "bottom panel"): the key hints on the left (the
+/// bottom layout only) and the selected row's action buttons on the right
+/// (§4.5 "action buttons"). Shown at the bottom of the surface in the bottom
+/// layout and at the bottom of the conversation pane in the right layout;
+/// the same view and the same button positions in both places.
 public struct BottomPanelModel: Equatable, Sendable {
-    /// Left side; empty in the two-column right column.
+    /// Left side; empty in the right layout's conversation pane.
     public let hints: [KeyHint]
     /// Right side; nil while the buttons are not shown (`showsButtons`). The
     /// panel keeps its height either way (§4.6).
@@ -389,30 +383,20 @@ public struct BottomPanelModel: Equatable, Sendable {
     /// buttons are not shown, so the placeholders never carry a reason.
     public var disabledReasons: [String] { buttons?.disabledReasons ?? [] }
 
-    public init(hints: [KeyHint], buttons: BottomPanelButtons?, showsViewButton: Bool) {
+    public init(hints: [KeyHint], buttons: BottomPanelButtons?) {
         self.hints = hints
         self.buttons = buttons
-        self.slots = BottomPanelModel.slots(showsViewButton: showsViewButton)
+        self.slots = BottomPanelModel.slots
     }
 
-    /// §4.6 "bottom panel" / §8.59: View sits left of Branch on the
-    /// one-column list page only. The detail page and the two-column right
-    /// column already show the conversation, so they have no View.
-    public static func slots(showsViewButton: Bool) -> [BottomPanelSlot] {
-        (showsViewButton ? [.view] : []) + [.branch, .primary]
-    }
-
-    /// The View button's title and its key, shown inside the button like the
-    /// other buttons' shortcuts (§4.6: `View →`). View is never disabled.
-    public static let viewTitle = "View"
-    public static let viewShortcut = "\u{2192}"
+    /// §4.6 "bottom panel": Branch, then the primary button.
+    public static let slots: [BottomPanelSlot] = [.branch, .primary]
 
     /// Whether the panel shows the selected row's buttons (§4.6 "bottom
     /// panel"): while a row is selected, with either focus — Enter and
     /// ⌘Enter run them from the search field too, so while the surface is
     /// key every button on screen is one the keys run. The key status does
-    /// not hide them (click-through, §4.5). The same rule in one column and
-    /// in two.
+    /// not hide them (click-through, §4.5). The same rule in both layouts.
     public static func showsButtons(hasSelection: Bool) -> Bool {
         hasSelection
     }
@@ -451,8 +435,8 @@ public struct BottomPanelButtons: Equatable, Sendable {
     }
 }
 
-/// The conversation pane's native parts (§4.6 header / find bar / bottom
-/// panel). The message surface itself is the WKWebView page.
+/// The conversation pane's native parts (§4.6 header / bottom panel). The
+/// message surface itself is the WKWebView page.
 public struct ConversationPaneModel: Equatable, Sendable {
     /// The row the pane shows (buttons already disabled while awaiting the
     /// refetch after a Running row ended).
@@ -464,34 +448,32 @@ public struct ConversationPaneModel: Equatable, Sendable {
     /// false for a row with an empty session_id: show `noMessagesText` in
     /// the message surface instead of running `show` (§4.5).
     public let showsMessages: Bool
-    /// One column: the back button, the position and the prev/next buttons.
-    public let showsBackButton: Bool
-    /// `2 / 4` (one column only; hidden while awaiting the refetch — §4.5).
-    public let positionText: String?
-    /// The detail header's prev / next buttons (disabled at the ends).
-    public let canGoPrevious: Bool
-    public let canGoNext: Bool
     /// Bottom panel, right end: Resume or Jump (or the disabled Jump).
     public let primaryButton: RowButton
     /// Bottom panel, left of the primary button.
     public let branchButton: RowButton
-    /// Bottom panel, left side (one column only).
-    public let hints: [KeyHint]
     /// Bottom panel: the buttons are shown (`BottomPanelModel.showsButtons`).
     public let showsButtons: Bool
 
-    /// The pane's bottom panel: the shown row's buttons.
+    public init(row: UnifiedListRow, showsMessages: Bool, primaryButton: RowButton, branchButton: RowButton,
+                showsButtons: Bool) {
+        self.row = row
+        self.showsMessages = showsMessages
+        self.primaryButton = primaryButton
+        self.branchButton = branchButton
+        self.showsButtons = showsButtons
+    }
+
+    /// The right layout's bottom panel at the pane's bottom: the shown row's
+    /// buttons, no key hints. (The bottom layout shows
+    /// `UnifiedListState.listBottomPanel` at the surface's bottom instead.)
     public var bottomPanel: BottomPanelModel {
         BottomPanelModel(
-            hints: hints,
-            buttons: showsButtons ? BottomPanelButtons(primary: primaryButton, branch: branchButton) : nil,
-            showsViewButton: false)
+            hints: [],
+            buttons: showsButtons ? BottomPanelButtons(primary: primaryButton, branch: branchButton) : nil)
     }
 
     public static let noMessagesText = "No conversation to show"
-    public static let backTooltip = "Back"
-    public static let previousTooltip = "Previous conversation"
-    public static let nextTooltip = "Next conversation"
 }
 
 /// What the conversation pane shows after a `conversations_show` request
@@ -513,18 +495,6 @@ public enum ConversationShowOutcome: Equatable, Sendable {
         case .notInIndex: return isRunningRow ? .noConversation : .unavailable
         case .failed: return .failed
         }
-    }
-}
-
-/// The one-column detail page's find bar sentence (§4.6 "hit navigation"):
-/// `Matches for` (secondary color) followed by the query in typographic
-/// quotes (primary color, middle-truncated when long).
-public enum FindBarQueryText {
-    public static let prefix = "Matches for"
-
-    /// The query as typed, trimmed at both ends, in “ ”.
-    public static func quotedTerm(_ query: String) -> String {
-        "\u{201C}\(query.trimmingCharacters(in: .whitespacesAndNewlines))\u{201D}"
     }
 }
 
@@ -557,9 +527,13 @@ public struct UnifiedListState: Equatable, Sendable {
     /// the popover and the window and never persisted.
     public private(set) var listMode: ListMode = .normal
 
-    public private(set) var columns: ColumnMode = .one
-    /// Meaningful in one column only; normalized to `.list` in two columns.
-    public private(set) var page: ListPage = .list
+    /// Where the visible surface shows the conversation pane (§4.5 "pane
+    /// layout"). The popover is always `.bottom`.
+    public private(set) var layout: PaneLayout = .bottom
+    /// The bottom pane's step (§4.5 "bottom pane"), shared by the popover
+    /// and the window and persisted (`.persistPaneSize`). Kept in the right
+    /// layout too, where it does nothing.
+    public private(set) var paneSize: PaneSize
     /// nil after launch until the user selects a row (§4.5).
     public private(set) var selection: RowSelection?
     /// The running mark-read timer (§4.5 "operations that lower the
@@ -656,13 +630,15 @@ public struct UnifiedListState: Equatable, Sendable {
         now: Int64,
         stars: StarredList = StarredList(),
         collapsedSections: Set<ListHeading> = [],
-        archived: ArchivedList = ArchivedList()
+        archived: ArchivedList = ArchivedList(),
+        paneSize: PaneSize = .defaultSize
     ) {
         self.home = home
         self.now = now
         self.stars = stars
         self.collapsedSections = collapsedSections
         self.archived = archived
+        self.paneSize = paneSize
     }
 
     // MARK: Derived properties
@@ -714,8 +690,8 @@ public struct UnifiedListState: Equatable, Sendable {
 
     /// Every row shown, in on-screen order (Running, Starred, Recent),
     /// without the rows of closed sections (§4.5 "collapsing sections":
-    /// they count as not in the list). ↑ / ↓, the list's first row and the
-    /// detail page's position move within this list.
+    /// they count as not in the list). ↑ / ↓ and the list's first row move
+    /// within this list.
     public var visibleRows: [UnifiedListRow] {
         UnifiedListSection.allCases.filter(isSectionShown).flatMap(rows(of:))
     }
@@ -904,12 +880,19 @@ public struct UnifiedListState: Equatable, Sendable {
         return visibleRows.first { $0.id == selection.key }
     }
 
-    /// Whether the list is on screen (two columns, or the list page).
-    public var isListVisible: Bool { columns == .two || page == .list }
+    /// The bottom layout with the pane at `size` (§4.5 "bottom pane").
+    private func isBottomPane(_ size: PaneSize) -> Bool {
+        layout == .bottom && paneSize == size
+    }
 
-    /// Whether the conversation pane shows a conversation.
+    /// Whether the list is on screen: everywhere but under a maximized
+    /// bottom pane.
+    public var isListVisible: Bool { !isBottomPane(.maximized) }
+
+    /// Whether the conversation pane shows a conversation: a row is
+    /// selected and the bottom pane is not minimized.
     public var isConversationPaneVisible: Bool {
-        selection != nil && (columns == .two || page == .detail)
+        selection != nil && !isBottomPane(.minimized)
     }
 
     /// The empty-state line (§4.6): only when every section is empty (a
@@ -956,49 +939,36 @@ public struct UnifiedListState: Equatable, Sendable {
     /// the unemphasized selection color while not.
     public var isSelectionActive: Bool { isSurfaceKey }
 
-    /// The list's key hints (§4.5 "key hints"): the two-column left
-    /// column's footer, and the left side of the one-column list page's
-    /// bottom panel. The same with either focus.
+    /// The list's key hints (§4.5 "key hints"): the right layout's list
+    /// column footer, and the left side of the bottom layout's bottom panel.
+    /// The same with either focus.
     public var footerHints: [KeyHint] { KeyHints.footer }
 
-    /// The bottom panel of the one-column list page (§4.6 "bottom panel"):
-    /// the list's key hints on the left, the selected row's buttons on the
-    /// right — View, Branch, the primary button — (none while nothing is
-    /// selected).
-    /// nil in two columns, where the left column's footer shows the key
-    /// hints only and the buttons live in the right column's pane (§4.5 "key
-    /// hints").
+    /// The bottom panel at the bottom of the surface in the bottom layout
+    /// (§4.6 "bottom panel"): the list's key hints on the left, the selected
+    /// row's buttons on the right — Branch, the primary button — (none while
+    /// nothing is selected). The same panel in every step of the bottom
+    /// pane. nil in the right layout, where the list column's footer shows
+    /// the key hints only and the buttons live in the conversation pane
+    /// (§4.5 "key hints").
     public var listBottomPanel: BottomPanelModel? {
-        guard columns == .one else { return nil }
+        guard layout == .bottom else { return nil }
         let row = selectedRow
         let shows = BottomPanelModel.showsButtons(hasSelection: row != nil)
         return BottomPanelModel(
             hints: footerHints,
-            buttons: shows ? row.map(BottomPanelButtons.init(row:)) : nil,
-            showsViewButton: true)
+            buttons: shows ? row.map(BottomPanelButtons.init(row:)) : nil)
     }
 
-    /// The pane area's content for the current columns / page / selection.
+    /// The pane area's content for the current layout / step / selection.
     public var paneContent: ConversationPaneContent {
-        if columns == .one && page == .list { return .hidden }
-        guard let row = selectedRow else {
-            // Two columns without a selection. (One column never shows the
-            // detail page without one: deselecting returns to the list.)
-            return columns == .two ? .noSelection : .hidden
-        }
-        let rows = visibleRows
-        let index = awaitingRefetchRow == nil ? rows.firstIndex { $0.id == row.id } : nil
-        let oneColumn = columns == .one
+        if isBottomPane(.minimized) { return .hidden }
+        guard let row = selectedRow else { return .noSelection }
         return .conversation(ConversationPaneModel(
             row: row,
             showsMessages: !row.sessionID.isEmpty,
-            showsBackButton: oneColumn,
-            positionText: (oneColumn ? index : nil).map { "\($0 + 1) / \(rows.count)" },
-            canGoPrevious: oneColumn && (index.map { $0 > 0 } ?? false),
-            canGoNext: oneColumn && (index.map { $0 < rows.count - 1 } ?? false),
             primaryButton: row.primaryButton,
             branchButton: row.branchButton,
-            hints: KeyHints.bottomPanel(columns: columns),
             showsButtons: BottomPanelModel.showsButtons(hasSelection: true)
         ))
     }
@@ -1009,8 +979,7 @@ public struct UnifiedListState: Equatable, Sendable {
     public func keyContext(isPopover: Bool, hasMarkedText: Bool, hasSearchText: Bool = false) -> ListKeyContext {
         let row = selectedRow
         return ListKeyContext(
-            columns: columns,
-            page: page,
+            layout: layout,
             searchFieldFocused: isSearchFieldFocused,
             hasRows: !visibleRows.isEmpty,
             hasSelection: selection != nil,
@@ -1130,8 +1099,7 @@ public struct UnifiedListState: Equatable, Sendable {
 
         case .rowClicked(let key):
             // §4.5 "row click": select; a click on the selected row keeps it
-            // and counts as selecting it again. The detail page opens with
-            // View or → (§4.5 "opening the detail page").
+            // and counts as selecting it again.
             let press = pointerPress
             pointerPress = nil
             if pressContinuesHeadingClick {
@@ -1191,11 +1159,16 @@ public struct UnifiedListState: Equatable, Sendable {
             movedSelection = move(up: event == .moveUp)
             if movedSelection { markReadTrigger = .userSelection }
 
-        case .previousConversation, .nextConversation:
-            // The same row step as ↑ / ↓; only offered on the one-column
-            // detail page (§4.5 "key operations").
-            movedSelection = move(up: event == .previousConversation)
-            if movedSelection { markReadTrigger = .userSelection }
+        case .paneStepUp:
+            guard layout == .bottom else { break }
+            setPaneSize(paneSize.steppedUp, effects: &effects)
+
+        case .paneStepDown:
+            guard layout == .bottom else { break }
+            setPaneSize(paneSize.steppedDown, effects: &effects)
+
+        case .paneSizeChanged(let size):
+            setPaneSize(size, effects: &effects)
 
         case .selectFirstRow:
             guard selection == nil, let first = visibleRows.first else { break }
@@ -1203,34 +1176,20 @@ public struct UnifiedListState: Equatable, Sendable {
             movedSelection = true
             markReadTrigger = .userSelection
 
-        case .openDetail:
-            guard columns == .one, page == .list, selection != nil else { break }
-            page = .detail
-
-        case .back:
-            if columns == .one {
-                page = .list
-            }
-
         case .showConversation:
             if selectedRowShowsConversation {
                 showSelectedConversation(effects: &effects)
                 // §4.5: Enter on a row that cannot be jumped to counts as
-                // selecting it again, on every page.
+                // selecting it again.
                 markReadTrigger = .userSelection
             }
 
         case .focusSearch:
-            if columns == .one {
-                page = .list
-            }
             effects.append(.focusSearchField)
 
         case .openedByHotKey:
             // §4.5 "global hotkey" / §8.66: the selection never changes.
-            if columns == .one && page == .detail {
-                effects.append(.focusConversationPane)
-            } else if selection != nil || !visibleRows.isEmpty {
+            if selection != nil || !visibleRows.isEmpty {
                 effects.append(.focusList)
             } else {
                 effects.append(.focusSearchField)
@@ -1239,11 +1198,7 @@ public struct UnifiedListState: Equatable, Sendable {
         case .openedBySurfaceSwitch:
             // §4.5 "popover" / "window": the focus of an ordinary open; the
             // selection never changes.
-            if columns == .one && page == .detail {
-                effects.append(.focusConversationPane)
-            } else {
-                effects.append(.focusSearchField)
-            }
+            effects.append(.focusSearchField)
 
         case .searchFieldFocusChanged(let focused):
             isSearchFieldFocused = focused
@@ -1290,12 +1245,10 @@ public struct UnifiedListState: Equatable, Sendable {
             rowPress = nil
             dragRefusal = nil
 
-        case .columnsChanged(let newColumns):
-            guard newColumns != columns else { break }
-            columns = newColumns
-            // one(detail) -> two: same selection, shown in the right column.
-            // two -> one: the list page, selection kept (§4.5).
-            page = .list
+        case .layoutChanged(let newLayout):
+            // §4.5 "pane layout": the selection and the focus stay.
+            guard newLayout != layout else { break }
+            layout = newLayout
 
         case .starToggled(let sessionID):
             // A star click that continues a click sequence begun on a
@@ -1555,20 +1508,6 @@ public struct UnifiedListState: Equatable, Sendable {
            (movedSelection || !before.listVisible) {
             effects.append(.scrollSelectionIntoView)
         }
-        // One column: the keyboard follows the page (§4.5 "popover": the
-        // detail page focuses the conversation pane). Back on the list page
-        // the focus is the list — only ⌘F (and a click on the field) moves
-        // it to the search field (§4.5 "key operations").
-        if columns == .one, before.columns == .one, after.page != before.page {
-            switch after.page {
-            case .detail:
-                effects.append(.focusConversationPane)
-            case .list:
-                if !effects.contains(.focusSearchField), !effects.contains(.focusList) {
-                    effects.append(.focusList)
-                }
-            }
-        }
         return effects
     }
 
@@ -1578,12 +1517,10 @@ public struct UnifiedListState: Equatable, Sendable {
         switch command {
         case .moveUp: return handle(.moveUp)
         case .moveDown: return handle(.moveDown)
-        case .previousConversation: return handle(.previousConversation)
-        case .nextConversation: return handle(.nextConversation)
+        case .paneStepUp: return handle(.paneStepUp)
+        case .paneStepDown: return handle(.paneStepDown)
         case .cancelCardDrag: return handle(.cardDragCancelled)
         case .selectFirstRow: return handle(.selectFirstRow)
-        case .openDetail: return handle(.openDetail)
-        case .back: return handle(.back)
         case .focusSearch: return handle(.focusSearch)
         case .showConversation: return handle(.showConversation)
         case .primary:
@@ -1638,8 +1575,7 @@ public struct UnifiedListState: Equatable, Sendable {
     /// whether the row is selected. False when the entry is gone or unknown
     /// (nothing changed), or when its row is still not in the list after
     /// the steps above (the Archive view left, Running opened, the search
-    /// cleared, the detail page of another conversation left — those
-    /// changes stay, but nothing is selected).
+    /// cleared — those changes stay, but nothing is selected).
     private mutating func openRowForNotification(
         target: String, hasSearchText: Bool, effects: inout [UnifiedListEffect]
     ) -> Bool {
@@ -1658,9 +1594,6 @@ public struct UnifiedListState: Equatable, Sendable {
             rebuild()
         }
         let key = UnifiedRowKey.running(target: target)
-        if columns == .one, page == .detail, selection?.key != key {
-            page = .list
-        }
         guard let row = visibleRows.first(where: { $0.id == key }) else { return false }
         if selection?.key != key {
             select(row)
@@ -1670,18 +1603,24 @@ public struct UnifiedListState: Equatable, Sendable {
     }
 
     /// Show the selected row's conversation in place of its disabled Jump
-    /// (§4.5 "row double-click"): open the detail page on the one-column
-    /// list page (like View), move focus to the conversation pane in two
-    /// columns, and do nothing on the one-column detail page (the
-    /// conversation is already on screen).
+    /// (§4.5 "row double-click"): a minimized bottom pane opens to the
+    /// normal step, and focus moves to the conversation pane.
     private mutating func showSelectedConversation(effects: inout [UnifiedListEffect]) {
-        switch columns {
-        case .one:
-            if page == .list {
-                page = .detail
-            }
-        case .two:
-            effects.append(.focusConversationPane)
+        if isBottomPane(.minimized) {
+            setPaneSize(.normal, effects: &effects)
+        }
+        effects.append(.focusConversationPane)
+    }
+
+    /// Change the bottom pane's step and persist it (§4.5 "bottom pane").
+    /// Minimizing hides the conversation pane, so a focus inside it goes
+    /// back to the list (the search field keeps its focus).
+    private mutating func setPaneSize(_ size: PaneSize, effects: inout [UnifiedListEffect]) {
+        guard size != paneSize else { return }
+        paneSize = size
+        effects.append(.persistPaneSize(size))
+        if size == .minimized, layout == .bottom, !isSearchFieldFocused {
+            effects.append(.focusList)
         }
     }
 
@@ -1690,15 +1629,11 @@ public struct UnifiedListState: Equatable, Sendable {
         let displayedSessionID: String?
         let selectionKey: UnifiedRowKey?
         let listVisible: Bool
-        let columns: ColumnMode
-        let page: ListPage
 
         init(_ state: UnifiedListState) {
             displayedSessionID = state.isConversationPaneVisible ? state.selection?.sessionID : nil
             selectionKey = state.selection?.key
             listVisible = state.isListVisible
-            columns = state.columns
-            page = state.page
         }
     }
 
@@ -1735,8 +1670,8 @@ public struct UnifiedListState: Equatable, Sendable {
                 awaitingRefetchRow = nil
             } else if awaitingRefetchRow == nil {
                 if !selection.sessionID.isEmpty, let snapshot = selectedSnapshot {
-                    // §4.5: keep the selection and the detail page until the
-                    // refetch completes; buttons disabled meanwhile.
+                    // §4.5: keep the selection and the conversation pane
+                    // until the refetch completes; buttons disabled meanwhile.
                     awaitingRefetchRow = snapshot.withButtonsDisabled()
                 } else {
                     // Assumption: with an empty session_id no History row can
@@ -1834,7 +1769,7 @@ public struct UnifiedListState: Equatable, Sendable {
     }
 
     /// Back to the normal list (§4.6 "Archive view"): a selected row that
-    /// is not in it deselects (one column: the list page), and the normal
+    /// is not in it deselects, and the normal
     /// list's scroll position comes back.
     private mutating func leaveArchiveView(effects: inout [UnifiedListEffect]) {
         guard isArchiveView else { return }
@@ -1911,7 +1846,7 @@ public struct UnifiedListState: Equatable, Sendable {
     /// row gets selected) — a row in a closed section counts as not in the
     /// list. A Running row keyed by target picks up a changed session_id. A
     /// selected Starred or Recent row whose conversation moved to Running
-    /// (e.g. after Resume) keeps the selection — and the shown page — on the
+    /// (e.g. after Resume) keeps the selection — and the shown pane — on the
     /// Running row with the same session_id, while Running is open.
     private mutating func reconcileSelection() {
         guard awaitingRefetchRow == nil, let current = selection else { return }
@@ -1947,11 +1882,10 @@ public struct UnifiedListState: Equatable, Sendable {
         awaitingRefetchRow = nil
     }
 
-    /// Deselect; a one-column detail page returns to the list page (§4.5).
+    /// Deselect (§4.5).
     private mutating func deselect() {
         selection = nil
         awaitingRefetchRow = nil
-        page = .list
     }
 
     /// ↑ / ↓ (§4.5). Returns whether the selection changed.

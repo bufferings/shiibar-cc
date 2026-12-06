@@ -10,10 +10,10 @@ import XCTest
 final class CardDragTests: XCTestCase {
     /// Running: t1 (s1). Starred: a, b, c. Recent: h1, h2.
     private func populated(
-        columns: ColumnMode = .one, collapsed: Set<ListHeading> = [], stars: StarredList = ["a", "b", "c"]
+        columns: PaneSetup = .listOnly, collapsed: Set<ListHeading> = [], stars: StarredList = ["a", "b", "c"]
     ) -> UnifiedListState {
         var state = UnifiedListState(home: UL.home, now: UL.now, stars: stars, collapsedSections: collapsed)
-        state.handle(.columnsChanged(columns))
+        state.apply(columns)
         state.handle(.agentsUpdated([UL.agent("t1", session: "s1")]))
         state.handle(.historyDelivered(browse, isFiltered: false))
         return state
@@ -326,7 +326,7 @@ final class CardDragTests: XCTestCase {
     }
 
     func testAPressOnANonKeySurfaceCanStartADrag() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         state.handle(.surfaceKeyChanged(false))
         state.handle(.pointerDown(surfaceKey: false, clickCount: 1))
         state.handle(.rowPressed(key("b"), clickCount: 1, onStar: false, x: 0, y: 0))
@@ -644,7 +644,8 @@ final class CardDragTests: XCTestCase {
         var context = populated().keyContext(isPopover: true, hasMarkedText: false)
         context.cardDragging = true
         let consumed: [(ListKey, ListKeyModifiers)] = [
-            (.upArrow, []), (.downArrow, [.option]), (.leftArrow, []), (.rightArrow, []), (.returnKey, []),
+            (.upArrow, []), (.downArrow, []), (.upArrow, [.command]), (.downArrow, [.command]),
+            (.leftArrow, []), (.rightArrow, []), (.returnKey, []), (.other(charactersIgnoringModifiers: " "), []),
             (.returnKey, [.command]), (.delete, []), (.other(charactersIgnoringModifiers: "a"), []),
             (.other(charactersIgnoringModifiers: "f"), [.command]), (.other(charactersIgnoringModifiers: "r"), [.command]),
             (.other(charactersIgnoringModifiers: "="), [.command]), (.other(charactersIgnoringModifiers: "g"), [.command]),
@@ -654,6 +655,8 @@ final class CardDragTests: XCTestCase {
         }
         XCTAssertEqual(UnifiedListKeys.decide(key: .other(charactersIgnoringModifiers: "c"), modifiers: [.command],
                                               context: context), .passThrough, "a key outside the table")
+        XCTAssertEqual(UnifiedListKeys.decide(key: .downArrow, modifiers: [.option], context: context), .passThrough,
+                       "⌥↓ is not in the table")
     }
 
     // MARK: - Hit testing

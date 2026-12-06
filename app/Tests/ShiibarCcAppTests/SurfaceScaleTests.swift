@@ -16,7 +16,6 @@ final class SurfaceScaleTests: XCTestCase {
         ("pinIconLine", \.pinIconLine, 1.2),
         ("menuChevronLine", \.menuChevronLine, 1.6),
         ("headerRowHeight", \.headerRowHeight, 28),
-        ("windowDetailPaneHeaderRowHeight", \.windowDetailPaneHeaderRowHeight, 32),
         ("searchFieldFont", \.searchFieldFont, 12),
         ("searchIcon", \.searchIcon, 13),
         ("searchIconLine", \.searchIconLine, 1.4),
@@ -69,21 +68,21 @@ final class SurfaceScaleTests: XCTestCase {
         ("primaryButtonMinWidth", \.primaryButtonMinWidth, 84),
         ("primaryButtonVertical", \.primaryButtonVertical, 5),
         ("branchButtonVertical", \.branchButtonVertical, 4),
-        ("paneTitleDetailFont", \.paneTitleDetailFont, 13.5),
         ("paneTitleColumnFont", \.paneTitleColumnFont, 15),
+        ("paneTitleBottomFont", \.paneTitleBottomFont, 13.5),
         ("paneLabelFont", \.paneLabelFont, 11),
-        ("panePositionFont", \.panePositionFont, 11),
         ("paneTitleSpacing", \.paneTitleSpacing, 1),
-        ("paneHeaderTopDetail", \.paneHeaderTopDetail, 9),
         ("paneHeaderTopColumn", \.paneHeaderTopColumn, 11),
         ("paneHeaderBottom", \.paneHeaderBottom, 8),
         ("paneTitleBlockHeight", \.paneTitleBlockHeight, 32),
-        ("stepperSegmentWidth", \.stepperSegmentWidth, 26),
-        ("stepperSegmentHeight", \.stepperSegmentHeight, 22),
-        ("stepperIcon", \.stepperIcon, 13),
-        ("stepperIconLine", \.stepperIconLine, 1.5),
+        ("bottomPaneTitleTop", \.bottomPaneTitleTop, 7),
+        ("bottomPaneTitleBottom", \.bottomPaneTitleBottom, 8),
+        ("bottomPaneTitleContentHeight", \.bottomPaneTitleContentHeight, 32),
+        ("layoutSegmentWidth", \.layoutSegmentWidth, 26),
+        ("layoutSegmentHeight", \.layoutSegmentHeight, 22),
+        ("layoutIcon", \.layoutIcon, 13),
+        ("layoutIconLine", \.layoutIconLine, 1.5),
         ("findBarFont", \.findBarFont, 11),
-        ("findBarVertical", \.findBarVertical, 5),
         ("centeredLineFont", \.centeredLineFont, 12),
     ]
 
@@ -157,14 +156,14 @@ final class SurfaceScaleTests: XCTestCase {
         XCTAssertEqual(SurfaceMetrics.sectionBandGap, 8)
     }
 
-    /// §4.5: in two columns the first band draws no top line (the line
-    /// under the header row is the boundary); every other band does, and
-    /// in one column the first band's top line is the boundary.
-    func testTheFirstBandDrawsNoTopLineInTwoColumns() {
-        XCTAssertFalse(ListBlockSpacing.drawsBandTopLine(at: 0, columns: .two))
-        XCTAssertTrue(ListBlockSpacing.drawsBandTopLine(at: 2, columns: .two))
-        XCTAssertTrue(ListBlockSpacing.drawsBandTopLine(at: 0, columns: .one))
-        XCTAssertTrue(ListBlockSpacing.drawsBandTopLine(at: 2, columns: .one))
+    /// §4.5: in the right layout the first band draws no top line (the
+    /// line under the header row is the boundary); every other band does,
+    /// and in the bottom layout the first band's top line is the boundary.
+    func testTheFirstBandDrawsNoTopLineInTheRightLayout() {
+        XCTAssertFalse(ListBlockSpacing.drawsBandTopLine(at: 0, layout: .right))
+        XCTAssertTrue(ListBlockSpacing.drawsBandTopLine(at: 2, layout: .right))
+        XCTAssertTrue(ListBlockSpacing.drawsBandTopLine(at: 0, layout: .bottom))
+        XCTAssertTrue(ListBlockSpacing.drawsBandTopLine(at: 2, layout: .bottom))
     }
 
     /// window-design.html: the band's name starts where the rows' text does
@@ -252,17 +251,12 @@ final class SurfaceScaleTests: XCTestCase {
         }
     }
 
-    /// The detail page's header row (32pt title block at 13) follows the
-    /// same rule; at 18 (44.3pt) the 6pt minimum holds and the header grows.
-    func testWindowDetailPaneHeaderFollowsTheSameRule() {
-        let base = SurfaceScale.base
-        XCTAssertEqual(base.windowDetailPaneHeaderPadding, 10)
-        let small = SurfaceScale(ratio: 9.0 / 13.0)
-        XCTAssertEqual(small.windowDetailPaneHeaderPadding, 26 - 16 * 9.0 / 13.0, accuracy: 1e-9)
+    /// The bottom pane's title row: 7pt + the 32pt title block + 8pt + its
+    /// 1pt line at 13; the line stays 1pt at every text size.
+    func testBottomPaneTitleRowHeight() {
+        XCTAssertEqual(SurfaceScale.base.bottomPaneTitleRowHeight, 48)
         let large = SurfaceScale(ratio: 18.0 / 13.0)
-        XCTAssertEqual(large.windowDetailPaneHeaderRowHeight, 32 * 18.0 / 13.0, accuracy: 1e-9)
-        XCTAssertEqual(large.windowDetailPaneHeaderPadding, 6, "the minimum: the header grows")
-        XCTAssertGreaterThan(2 * large.windowDetailPaneHeaderPadding + large.windowDetailPaneHeaderRowHeight, 52)
+        XCTAssertEqual(large.bottomPaneTitleRowHeight, 47 * 18.0 / 13.0 + 1, accuracy: 1e-9)
     }
 
     func testWindowHeaderPaddingRule() {

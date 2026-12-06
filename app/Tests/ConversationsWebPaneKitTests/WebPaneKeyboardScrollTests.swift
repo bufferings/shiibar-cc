@@ -3,9 +3,10 @@ import WebKit
 import XCTest
 @testable import ConversationsWebPaneKit
 
-/// Keyboard scrolling of the message surface (DESIGN.md §4.5 "key
-/// operations": on the one-column detail page ↑ / ↓ scroll the conversation,
-/// like Space and Page Up / Page Down). The scroller is the inner `#doc`
+/// Keyboard scrolling of the message surface: WKWebView's own handling of
+/// the scroll keys it receives (the surface takes Space, ⇧Space, Page Up and
+/// Page Down from the list — DESIGN.md §4.5 "key operations" — and these
+/// tests also drive it with the arrow keys). The scroller is the inner `#doc`
 /// element, which WebKit only scrolls from the keyboard while it (or
 /// something inside it) is focused — the page focuses it on the first key
 /// that arrives with nothing focused. The window is ordered on screen, fully

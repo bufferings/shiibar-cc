@@ -40,11 +40,11 @@ final class ArchiveStateTests: XCTestCase {
 
     private func state(
         stars: StarredList = [], archived: ArchivedList = [], results: [ConversationSummary]? = nil,
-        agents: [Agent] = [], collapsed: Set<ListHeading> = [], columns: ColumnMode = .one
+        agents: [Agent] = [], collapsed: Set<ListHeading> = [], columns: PaneSetup = .listOnly
     ) -> UnifiedListState {
         var state = UnifiedListState(home: UL.home, now: UL.now, stars: stars, collapsedSections: collapsed,
                                      archived: archived)
-        state.handle(.columnsChanged(columns))
+        state.apply(columns)
         if !agents.isEmpty { state.handle(.agentsUpdated(agents)) }
         state.handle(.historyDelivered(results ?? browse, isFiltered: false))
         return state
@@ -139,17 +139,16 @@ final class ArchiveStateTests: XCTestCase {
     }
 
     func testArchivingTheSelectedRowDeselects() {
-        var s = state(columns: .two)
+        var s = state(columns: .right)
         s.handle(.rowClicked(key("b")))
         s.handle(.archiveRequested(sessionID: "b"))
         XCTAssertNil(s.selection)
         XCTAssertEqual(s.paneContent, .noSelection)
 
         var one = state()
-        one.openDetailPage(key("c"))
+        one.showPane(key("c"))
         one.handle(.archiveRequested(sessionID: "c"))
         XCTAssertNil(one.selection)
-        XCTAssertEqual(one.page, .list)
     }
 
     func testArchivingAnotherRowKeepsTheSelection() {
@@ -235,7 +234,7 @@ final class ArchiveStateTests: XCTestCase {
     // MARK: - The Archive view
 
     private func archiveView(
-        archived: ArchivedList = ["d", "a", "c"], results: [ConversationSummary]? = nil, columns: ColumnMode = .one,
+        archived: ArchivedList = ["d", "a", "c"], results: [ConversationSummary]? = nil, columns: PaneSetup = .listOnly,
         collapsed: Set<ListHeading> = []
     ) -> UnifiedListState {
         var s = state(archived: archived, results: results, collapsed: collapsed, columns: columns)
@@ -352,7 +351,7 @@ final class ArchiveStateTests: XCTestCase {
     /// The second click of the band's double-click, landing on a row of
     /// the normal list, does nothing either.
     func testASecondClickAfterTheBandClickDoesNothingOnARow() {
-        var s = archiveView(columns: .two)
+        var s = archiveView(columns: .right)
         s.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         s.handle(.archiveHeadingClicked)
         XCTAssertFalse(s.isArchiveView)
@@ -384,7 +383,7 @@ final class ArchiveStateTests: XCTestCase {
     }
 
     func testRowsBehaveLikeHistoryRows() {
-        var s = archiveView(columns: .two)
+        var s = archiveView(columns: .right)
         let click = s.handle(.rowClicked(key("a")))
         XCTAssertEqual(s.selection?.key, key("a"))
         XCTAssertTrue(click.contains(.loadConversation(sessionID: "a")))
@@ -392,17 +391,17 @@ final class ArchiveStateTests: XCTestCase {
         XCTAssertEqual(s.selection?.key, key("c"))
         XCTAssertEqual(s.keyContext(isPopover: false, hasMarkedText: false).isArchiveView, true)
         XCTAssertEqual(s.perform(.primary), [.invoke(.resume(sessionID: "c", cwd: "/Users/example/demo/web"))])
-        var one = archiveView()
-        one.openDetailPage(key("a"))
-        guard case .conversation(let pane) = one.paneContent else { return XCTFail("expected the detail page") }
-        XCTAssertEqual(pane.positionText, "2 / 3")
+        var bottom = archiveView()
+        bottom.showPane(key("a"))
+        guard case .conversation(let pane) = bottom.paneContent else { return XCTFail("expected the pane") }
+        XCTAssertEqual(pane.primaryButton.kind, .resume)
     }
 
     // MARK: - Selection when switching
 
     func testSwitchingDeselectsARowThatIsNotInTheOtherList() {
         // Normal -> Archive view: the selected Recent row is not archived.
-        var s = state(archived: ["c"], columns: .two)
+        var s = state(archived: ["c"], columns: .right)
         s.handle(.rowClicked(key("a")))
         s.handle(.archivedMenuItemChosen)
         XCTAssertNil(s.selection)
@@ -411,12 +410,11 @@ final class ArchiveStateTests: XCTestCase {
         XCTAssertEqual(s.selection?.key, key("c"))
         s.handle(.leaveArchiveView)
         XCTAssertNil(s.selection)
-        // One column, detail page: back to the list page.
+        // With the bottom pane open.
         var one = archiveView()
-        one.openDetailPage(key("a"))
+        one.showPane(key("a"))
         one.handle(.leaveArchiveView)
         XCTAssertNil(one.selection)
-        XCTAssertEqual(one.page, .list)
         // A selected Running row (even one that just ended) is not in the
         // Archive view.
         var running = state(archived: ["c"], agents: [UL.agent("t1", session: "s1")])
@@ -426,7 +424,7 @@ final class ArchiveStateTests: XCTestCase {
     }
 
     func testUnarchivingTheSelectedRowDeselects() {
-        var s = archiveView(columns: .two)
+        var s = archiveView(columns: .right)
         s.handle(.rowClicked(key("a")))
         s.handle(.unarchiveRequested(sessionID: "a"))
         XCTAssertNil(s.selection)
@@ -436,11 +434,10 @@ final class ArchiveStateTests: XCTestCase {
 
     func testTheAutomaticUnarchiveOfTheSelectedRowDeselects() {
         var s = archiveView()
-        s.openDetailPage(key("a"))
+        s.showPane(key("a"))
         // Resumed: a Running row with the same session_id appears.
         s.handle(.agentsUpdated([UL.agent("t1", session: "a")]))
         XCTAssertNil(s.selection, "not moved to the Running row, which the Archive view does not show")
-        XCTAssertEqual(s.page, .list)
         XCTAssertTrue(s.isArchiveView)
         XCTAssertEqual(frameRows(s, .archived), ["d", "c"])
         s.handle(.marksDelivered(starred: [], archived: ["d", "c"]))
@@ -450,7 +447,7 @@ final class ArchiveStateTests: XCTestCase {
     }
 
     func testTheLastUnarchiveReturnsToTheNormalList() {
-        var s = archiveView(archived: ["a"], columns: .two)
+        var s = archiveView(archived: ["a"], columns: .right)
         s.handle(.rowClicked(key("a")))
         let effects = s.handle(.unarchiveRequested(sessionID: "a"))
         XCTAssertFalse(s.isArchiveView)
