@@ -1446,8 +1446,8 @@ struct RowView: View {
     let row: UnifiedListRow
     let position: Position
     let isSelected: Bool
-    /// The list has the keys (the surface is key and the search field does
-    /// not have the focus): the selection is the accent tint, else the
+    /// The list has the keys (the surface is key, with either focus): the
+    /// selection is the accent tint, else the
     /// system's unemphasized selection color (§4.5 "row selection").
     var isSelectionActive = true
     /// The row being dragged, left in place faded (§4.5 "row drag", §9).

@@ -705,8 +705,8 @@ final class MainSurfaceModel: ObservableObject {
 
     /// The left mouse button went down on the surface, before AppKit
     /// dispatches the click (the AppKit layer's event monitor): the key
-    /// status and the search field's focus at that moment decide what a
-    /// click on the selected row does (§4.5 "row click"); the system click
+    /// status at that moment decides what a click on the selected row
+    /// does (§4.5 "row click"); the system click
     /// count and the press time tell a double-click apart and time the
     /// deferred deselect, and ⌘ at the second press makes a double-click run
     /// Branch (§4.5 "row double-click"). Presses on a surface that is not on
@@ -714,14 +714,13 @@ final class MainSurfaceModel: ObservableObject {
     func pointerDown(
         surface: MainSurface,
         surfaceWasKey: Bool,
-        searchFieldFocused: Bool,
         clickCount: Int = 1,
         pressedAt: TimeInterval? = nil,
         commandKey: Bool = false
     ) {
         guard visibleSurface == surface else { return }
-        send(.pointerDown(surfaceKey: surfaceWasKey, searchFieldFocused: searchFieldFocused,
-                          clickCount: clickCount, pressedAt: pressedAt, commandKey: commandKey))
+        send(.pointerDown(surfaceKey: surfaceWasKey, clickCount: clickCount, pressedAt: pressedAt,
+                          commandKey: commandKey))
     }
 
     /// Focus requests issued by the AppKit layer when a surface opens

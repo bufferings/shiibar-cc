@@ -118,15 +118,14 @@ final class UnifiedListStateTests: XCTestCase {
     }
 
     /// §4.5 "row selection": the selection is active while the keys act on
-    /// the list — the surface is key and the list has focus — and inactive
-    /// while the search field has focus or the surface is not key.
-    func testSelectionLookFollowsTheFocus() {
+    /// the list — the surface is key — and stays active while the search
+    /// field has focus (↑ / ↓, Enter and ⌘Enter act on the list there too).
+    func testSelectionStaysActiveInTheSearchField() {
         var state = populated()
         state.handle(.moveDown)
         XCTAssertTrue(state.isSelectionActive)
         state.handle(.searchFieldFocusChanged(true))
-        XCTAssertFalse(state.isSelectionActive)
-        state.handle(.enterFromSearchField)
+        XCTAssertTrue(state.isSelectionActive)
         state.handle(.searchFieldFocusChanged(false))
         XCTAssertTrue(state.isSelectionActive)
     }
@@ -140,7 +139,7 @@ final class UnifiedListStateTests: XCTestCase {
         }
         let cases = [
             Case(name: "key, list focus", surfaceKey: true, searchFieldFocused: false, active: true),
-            Case(name: "key, search field focus", surfaceKey: true, searchFieldFocused: true, active: false),
+            Case(name: "key, search field focus", surfaceKey: true, searchFieldFocused: true, active: true),
             Case(name: "not key, list focus", surfaceKey: false, searchFieldFocused: false, active: false),
             Case(name: "not key, search field focus", surfaceKey: false, searchFieldFocused: true, active: false),
         ]
@@ -153,15 +152,15 @@ final class UnifiedListStateTests: XCTestCase {
                 XCTAssertEqual(state.handle(.searchFieldFocusChanged(testCase.searchFieldFocused)), [], name)
                 XCTAssertEqual(state.isSurfaceKey, testCase.surfaceKey, name)
                 XCTAssertEqual(state.isSelectionActive, testCase.active, name)
-                // The key hints and the bottom panel's buttons follow the
-                // search field's focus only, not the key status (§4.5 "key
+                // The key hints and the bottom panel's buttons follow neither
+                // the search field's focus nor the key status (§4.5 "key
                 // hints", §4.6 "bottom panel").
-                XCTAssertEqual(state.footerHints, testCase.searchFieldFocused ? [.list] : [.move], name)
+                XCTAssertEqual(state.footerHints, [.move], name)
                 if columns == .one {
-                    XCTAssertEqual(state.listBottomPanel?.buttons != nil, !testCase.searchFieldFocused, name)
+                    XCTAssertNotNil(state.listBottomPanel?.buttons, name)
                 } else {
                     guard case .conversation(let pane) = state.paneContent else { return XCTFail("expected a pane") }
-                    XCTAssertEqual(pane.bottomPanel.buttons != nil, !testCase.searchFieldFocused, name)
+                    XCTAssertNotNil(pane.bottomPanel.buttons, name)
                 }
                 // The key status changes no selection and no page.
                 XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h1"), name)
@@ -256,7 +255,8 @@ final class UnifiedListStateTests: XCTestCase {
             /// The live state before the press.
             let surfaceKey: Bool
             let searchFieldFocused: Bool
-            /// The press snapshot (nil: no `.pointerDown`).
+            /// The press snapshot (nil: no `.pointerDown`): the key status
+            /// and, unused by the decision, the search field's focus.
             let press: (surfaceKey: Bool, searchFieldFocused: Bool)?
             /// What AppKit reports between the press and the click action
             /// (the window became key / the search field resigned).
@@ -270,7 +270,7 @@ final class UnifiedListStateTests: XCTestCase {
                  expectDeselect: true),
             Case(name: "search field focus at the press, resigned before the action", surfaceKey: true,
                  searchFieldFocused: true, press: (true, true),
-                 afterPressSurfaceKey: true, afterPressSearchFieldFocused: false, expectDeselect: false),
+                 afterPressSurfaceKey: true, afterPressSearchFieldFocused: false, expectDeselect: true),
             Case(name: "not key at the press, key before the action", surfaceKey: false, searchFieldFocused: false,
                  press: (false, false), afterPressSurfaceKey: true, afterPressSearchFieldFocused: false,
                  expectDeselect: false),
@@ -284,8 +284,8 @@ final class UnifiedListStateTests: XCTestCase {
                  press: nil, afterPressSurfaceKey: true, afterPressSearchFieldFocused: false, expectDeselect: true),
             Case(name: "no press snapshot, inactive (not key)", surfaceKey: false, searchFieldFocused: false,
                  press: nil, afterPressSurfaceKey: false, afterPressSearchFieldFocused: false, expectDeselect: false),
-            Case(name: "no press snapshot, inactive (search field)", surfaceKey: true, searchFieldFocused: true,
-                 press: nil, afterPressSurfaceKey: true, afterPressSearchFieldFocused: true, expectDeselect: false),
+            Case(name: "no press snapshot, search field focus (active)", surfaceKey: true, searchFieldFocused: true,
+                 press: nil, afterPressSurfaceKey: true, afterPressSearchFieldFocused: true, expectDeselect: true),
         ]
         for columns in [ColumnMode.one, .two] {
             for testCase in cases {
@@ -296,9 +296,8 @@ final class UnifiedListStateTests: XCTestCase {
                 state.handle(.surfaceKeyChanged(testCase.surfaceKey))
                 state.handle(.searchFieldFocusChanged(testCase.searchFieldFocused))
                 if let press = testCase.press {
-                    XCTAssertEqual(state.handle(.pointerDown(surfaceKey: press.surfaceKey,
-                                                             searchFieldFocused: press.searchFieldFocused)), [], name)
-                    XCTAssertEqual(state.selectionActiveAtPointerDown, press.surfaceKey && !press.searchFieldFocused, name)
+                    XCTAssertEqual(state.handle(.pointerDown(surfaceKey: press.surfaceKey)), [], name)
+                    XCTAssertEqual(state.selectionActiveAtPointerDown, press.surfaceKey, name)
                 }
                 state.handle(.surfaceKeyChanged(testCase.afterPressSurfaceKey))
                 state.handle(.searchFieldFocusChanged(testCase.afterPressSearchFieldFocused))
@@ -331,7 +330,7 @@ final class UnifiedListStateTests: XCTestCase {
                 var state = populated(columns: columns)
                 if selectFirst { state.handle(.rowClicked(.conversation(sessionID: "h1"))) }
                 state.handle(.surfaceKeyChanged(false))
-                state.handle(.pointerDown(surfaceKey: false, searchFieldFocused: false))
+                state.handle(.pointerDown(surfaceKey: false))
                 state.handle(.surfaceKeyChanged(true))
                 let effects = state.handle(.rowClicked(.conversation(sessionID: "h3")))
                 XCTAssertEqual(state.selection, RowSelection(key: .conversation(sessionID: "h3"), sessionID: "h3"), name)
@@ -347,15 +346,15 @@ final class UnifiedListStateTests: XCTestCase {
         var state = populated()
         let key = UnifiedRowKey.conversation(sessionID: "h1")
         state.handle(.rowClicked(key))
-        state.handle(.pointerDown(surfaceKey: false, searchFieldFocused: false))
+        state.handle(.pointerDown(surfaceKey: false))
         state.handle(.rowClicked(key))
         XCTAssertEqual(state.selection?.key, key, "inactive at the press: kept")
         state.handle(.rowClicked(key))
         XCTAssertNil(state.selection, "active now, no new press: deselects")
         // A newer press replaces an unused one.
         state.handle(.rowClicked(key))
-        state.handle(.pointerDown(surfaceKey: false, searchFieldFocused: false))
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false))
+        state.handle(.pointerDown(surfaceKey: false))
+        state.handle(.pointerDown(surfaceKey: true))
         XCTAssertEqual(state.handle(.rowClicked(key)), [.scheduleDeferredDeselect(id: 1, pressedAt: nil), .focusList])
         state.handle(.deferredDeselectDue(id: 1))
         XCTAssertNil(state.selection)
@@ -371,7 +370,7 @@ final class UnifiedListStateTests: XCTestCase {
         _ state: inout UnifiedListState, _ key: UnifiedRowKey, count: Int = 1, pressedAt: TimeInterval? = nil,
         command: Bool = false
     ) -> [UnifiedListEffect] {
-        state.handle(.pointerDown(surfaceKey: state.isSurfaceKey, searchFieldFocused: state.isSearchFieldFocused,
+        state.handle(.pointerDown(surfaceKey: state.isSurfaceKey,
                                   clickCount: count, pressedAt: pressedAt, commandKey: command))
         return state.handle(.rowClicked(key))
     }
@@ -739,7 +738,7 @@ final class UnifiedListStateTests: XCTestCase {
         var state = populated()
         let key = UnifiedRowKey.conversation(sessionID: "h1")
         click(&state, key, count: 1)
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2, pressedAt: nil))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 2, pressedAt: nil))
         // No row click for that press; the next press counts 3.
         XCTAssertEqual(click(&state, key, count: 3), [.scheduleDeferredDeselect(id: 1, pressedAt: nil), .focusList],
                        "a plain click on the active selected row")
@@ -775,7 +774,7 @@ final class UnifiedListStateTests: XCTestCase {
             ("search field focus", .searchFieldFocusChanged(true)),
             ("key status", .surfaceKeyChanged(false)),
             ("clock", .clockTicked(now: UL.now + 1)),
-            ("a press elsewhere", .pointerDown(surfaceKey: true, searchFieldFocused: false)),
+            ("a press elsewhere", .pointerDown(surfaceKey: true)),
         ]
         for (name, event) in keepers {
             var state = populated()
@@ -967,44 +966,53 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertEqual(two.page, .list)
     }
 
-    /// §4.5: Enter in the search field moves focus to the list; with no
-    /// selection it selects the first row (no rows: nothing).
-    func testEnterFromSearchField() {
+    /// §4.5 "key operations": Enter with no selection selects the first row
+    /// in the search field as it does with list focus, and focus stays in
+    /// the search field (no rows: nothing).
+    func testEnterInTheSearchFieldSelectsTheFirstRowAndKeepsFocus() {
         struct Case {
             let name: String
             let columns: ColumnMode
-            let preselected: UnifiedRowKey?
             let empty: Bool
             let expectedSelection: UnifiedRowKey?
             let expectedEffects: [UnifiedListEffect]
         }
         let cases = [
-            Case(name: "one column, no selection", columns: .one, preselected: nil, empty: false,
-                 expectedSelection: .running(target: "t1"), expectedEffects: [.focusList, .scrollSelectionIntoView]),
-            Case(name: "one column, a selection", columns: .one, preselected: .conversation(sessionID: "h2"), empty: false,
-                 expectedSelection: .conversation(sessionID: "h2"), expectedEffects: [.focusList]),
-            Case(name: "one column, no rows", columns: .one, preselected: nil, empty: true,
+            Case(name: "one column", columns: .one, empty: false,
+                 expectedSelection: .running(target: "t1"), expectedEffects: [.scrollSelectionIntoView]),
+            Case(name: "one column, no rows", columns: .one, empty: true,
                  expectedSelection: nil, expectedEffects: []),
-            Case(name: "two columns, no selection", columns: .two, preselected: nil, empty: false,
+            Case(name: "two columns", columns: .two, empty: false,
                  expectedSelection: .running(target: "t1"),
-                 expectedEffects: [.focusList, .loadConversation(sessionID: "s1"), .scrollSelectionIntoView]),
-            Case(name: "two columns, a selection", columns: .two, preselected: .conversation(sessionID: "h2"), empty: false,
-                 expectedSelection: .conversation(sessionID: "h2"), expectedEffects: [.focusList]),
-            Case(name: "two columns, no rows", columns: .two, preselected: nil, empty: true,
+                 expectedEffects: [.loadConversation(sessionID: "s1"), .scrollSelectionIntoView]),
+            Case(name: "two columns, no rows", columns: .two, empty: true,
                  expectedSelection: nil, expectedEffects: []),
         ]
         for testCase in cases {
             var state = testCase.empty ? UnifiedListState(home: UL.home, now: UL.now) : populated(columns: testCase.columns)
             state.handle(.columnsChanged(testCase.columns))
-            if let preselected = testCase.preselected {
-                state.handle(.rowClicked(preselected))
-            }
             state.handle(.searchFieldFocusChanged(true))
-            let effects = state.perform(.enterFromSearchField)
+            let context = state.keyContext(isPopover: true, hasMarkedText: false)
+            let decision = UnifiedListKeys.decide(key: .returnKey, modifiers: [], context: context)
+            XCTAssertEqual(decision, testCase.empty ? .ignore : .perform(.selectFirstRow), testCase.name)
+            guard case .perform(let command) = decision else { continue }
+            let effects = state.perform(command)
             XCTAssertEqual(state.selection?.key, testCase.expectedSelection, testCase.name)
-            XCTAssertEqual(effects, testCase.expectedEffects, testCase.name)
+            XCTAssertEqual(effects, testCase.expectedEffects, "\(testCase.name): focus stays in the search field")
             XCTAssertEqual(state.page, .list, "\(testCase.name): never opens the detail page")
         }
+    }
+
+    /// §4.5 "popover": the one-column detail page has no search field, and
+    /// opening it while the search field has focus (the View button, now
+    /// shown there) moves focus to the conversation pane as always.
+    func testOpeningTheDetailPageFromTheSearchFieldFocusesThePane() {
+        var state = populated(columns: .one)
+        state.handle(.rowClicked(.conversation(sessionID: "h1")))
+        state.handle(.searchFieldFocusChanged(true))
+        let effects = state.handle(.openDetail)
+        XCTAssertEqual(state.page, .detail)
+        XCTAssertTrue(effects.contains(.focusConversationPane))
     }
 
     /// §4.5 "global hotkey" / §8.66: opened (or raised) by the hotkey, the
@@ -1110,25 +1118,28 @@ final class UnifiedListStateTests: XCTestCase {
     }
 
     /// While a just-ended Running row awaits the refetch the selection
-    /// stays (not listed): Enter in the search field only moves focus.
-    func testEnterFromSearchFieldWhileAwaitingKeepsTheSelection() {
+    /// stays (not listed) and its buttons are disabled: Enter in the search
+    /// field does nothing, as it does with list focus.
+    func testEnterInTheSearchFieldWhileAwaitingKeepsTheSelection() {
         var state = populated()
         state.handle(.rowClicked(.running(target: "t2")))
         state.handle(.agentsUpdated([UL.agent("t1", session: "s1", createdAt: 20)]))
         XCTAssertTrue(state.isAwaitingRefetch)
-        XCTAssertEqual(state.perform(.enterFromSearchField), [.focusList])
+        state.handle(.searchFieldFocusChanged(true))
+        let context = state.keyContext(isPopover: true, hasMarkedText: false)
+        XCTAssertEqual(UnifiedListKeys.decide(key: .returnKey, modifiers: [], context: context), .ignore)
         XCTAssertEqual(state.selection?.key, .running(target: "t2"))
     }
 
-    /// §4.5 "key hints": `↩ List` alone while the search field has focus,
-    /// `↑↓ Move` alone with list focus (→ is shown in the View button).
-    /// §4.6 "bottom panel": the buttons are shown only while a row is
-    /// selected and the search field does not have focus, in one column and
-    /// in two (the panel keeps its height — the view draws placeholders).
+    /// §4.5 "key hints": `↑↓ Move` alone with either focus (→ is shown in
+    /// the View button).
+    /// §4.6 "bottom panel": the buttons are shown while a row is selected,
+    /// with either focus, in one column and in two (with no selection the
+    /// panel keeps its height — the view draws placeholders).
     /// The one-column list page's panel orders View, Branch, the primary
     /// button; the conversation pane's panel (detail page, right column) has
     /// no View.
-    func testHintsAndBottomPanelButtonsFollowFocus() {
+    func testHintsAndBottomPanelButtonsIgnoreFocus() {
         struct Case {
             let name: String
             let columns: ColumnMode
@@ -1140,17 +1151,17 @@ final class UnifiedListStateTests: XCTestCase {
             Case(name: "one column, no selection, list focus", columns: .one, select: false, searchFieldFocused: false,
                  expected: [.move]),
             Case(name: "one column, no selection, search field", columns: .one, select: false, searchFieldFocused: true,
-                 expected: [.list]),
+                 expected: [.move]),
             Case(name: "one column, selection, list focus", columns: .one, select: true, searchFieldFocused: false,
                  expected: [.move]),
             Case(name: "one column, selection, search field", columns: .one, select: true, searchFieldFocused: true,
-                 expected: [.list]),
+                 expected: [.move]),
             Case(name: "two columns, selection, list focus", columns: .two, select: true, searchFieldFocused: false,
                  expected: [.move]),
             Case(name: "two columns, no selection, search field", columns: .two, select: false, searchFieldFocused: true,
-                 expected: [.list]),
+                 expected: [.move]),
             Case(name: "two columns, selection, search field", columns: .two, select: true, searchFieldFocused: true,
-                 expected: [.list]),
+                 expected: [.move]),
             Case(name: "two columns, no selection, list focus", columns: .two, select: false, searchFieldFocused: false,
                  expected: [.move]),
         ]
@@ -1162,13 +1173,13 @@ final class UnifiedListStateTests: XCTestCase {
             XCTAssertEqual(state.handle(.searchFieldFocusChanged(testCase.searchFieldFocused)), [], testCase.name)
             XCTAssertEqual(state.isSearchFieldFocused, testCase.searchFieldFocused, testCase.name)
             XCTAssertEqual(state.footerHints, testCase.expected, testCase.name)
-            let showsButtons = testCase.select && !testCase.searchFieldFocused
+            let showsButtons = testCase.select
             if testCase.columns == .one {
                 XCTAssertEqual(state.listBottomPanel?.hints, testCase.expected, testCase.name)
                 XCTAssertEqual(state.listBottomPanel?.buttons != nil, showsButtons, testCase.name)
                 XCTAssertEqual(state.listBottomPanel?.slots, [.view, .branch, .primary], testCase.name)
             } else if testCase.select {
-                // The right column's panel: no hints, buttons by focus.
+                // The right column's panel: no hints, buttons with either focus.
                 guard case .conversation(let pane) = state.paneContent else { return XCTFail("expected a pane") }
                 XCTAssertEqual(pane.bottomPanel.hints, [], testCase.name)
                 XCTAssertEqual(pane.bottomPanel.buttons != nil, showsButtons, testCase.name)
@@ -1534,23 +1545,24 @@ final class UnifiedListStateTests: XCTestCase {
         }
     }
 
-    /// §4.6 "bottom panel" / §8.55: the buttons show only while a row is
-    /// selected and the search field does not have focus.
+    /// §4.6 "bottom panel": the buttons show while a row is selected, with
+    /// either focus.
     func testBottomPanelShowsButtonsRule() {
-        XCTAssertFalse(BottomPanelModel.showsButtons(hasSelection: false, searchFieldFocused: false))
-        XCTAssertFalse(BottomPanelModel.showsButtons(hasSelection: false, searchFieldFocused: true))
-        XCTAssertTrue(BottomPanelModel.showsButtons(hasSelection: true, searchFieldFocused: false))
-        XCTAssertFalse(BottomPanelModel.showsButtons(hasSelection: true, searchFieldFocused: true))
+        XCTAssertFalse(BottomPanelModel.showsButtons(hasSelection: false))
+        XCTAssertTrue(BottomPanelModel.showsButtons(hasSelection: true))
     }
 
     /// The one-column detail page's panel follows the same rule; its key
     /// hints stay.
-    func testDetailPagePanelHidesTheButtonsWhileTheSearchFieldHasFocus() {
+    func testDetailPagePanelShowsTheButtonsWithEitherFocus() {
         var state = populated()
         state.openDetailPage(.conversation(sessionID: "h1"))
         state.handle(.searchFieldFocusChanged(true))
         guard case .conversation(let focused) = state.paneContent else { return XCTFail("expected the detail page") }
-        XCTAssertEqual(focused.bottomPanel, BottomPanelModel(hints: [.prevNext, .back], buttons: nil, showsViewButton: false))
+        XCTAssertEqual(focused.bottomPanel, BottomPanelModel(
+            hints: [.prevNext, .back],
+            buttons: BottomPanelButtons(primary: focused.primaryButton, branch: focused.branchButton),
+            showsViewButton: false))
         state.handle(.searchFieldFocusChanged(false))
         guard case .conversation(let listFocused) = state.paneContent else { return XCTFail("expected the detail page") }
         XCTAssertNotNil(listFocused.bottomPanel.buttons)

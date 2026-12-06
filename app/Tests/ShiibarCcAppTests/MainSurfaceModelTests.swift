@@ -941,7 +941,7 @@ final class MainSurfaceModelTests: XCTestCase {
             let windowPaneFocus = window.paneFocusRequests[.window] ?? 0
             if viaDoubleClick {
                 for count in [1, 2] {
-                    window.pointerDown(surface: .window, surfaceWasKey: true, searchFieldFocused: false,
+                    window.pointerDown(surface: .window, surfaceWasKey: true,
                                        clickCount: count, pressedAt: 100 + Double(count) * 0.1)
                     window.rowClicked(.running(target: target))
                 }
@@ -987,43 +987,42 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(key(model, .returnKey, [.command, .shift]), .passThrough, "⇧⌘Enter is not assigned")
     }
 
-    /// §4.5: ↑ / ↓ and ⌘Enter in the search field do nothing (swallowed:
-    /// no selection move, no focus move, no verb); Enter moves focus to the
-    /// list, then Enter (list focus) runs the primary button and ⌘Enter runs
-    /// Branch.
-    func testSearchFieldEditsOnlyThenEnterResumesAndCommandEnterBranches() {
+    /// §4.5 "key operations": ↑ / ↓, Enter and ⌘Enter act on the list in
+    /// the search field as they do with list focus — ↑ / ↓ move the
+    /// selection, Enter runs the primary button and ⌘Enter runs Branch —
+    /// and focus stays in the search field.
+    func testRowKeysInTheSearchFieldActOnTheList() {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b"])
         XCTAssertEqual(key(model, .downArrow, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"), "↓ with no selection: the first row")
+        XCTAssertEqual(key(model, .downArrow, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"), "↓ in the search field moves")
         XCTAssertEqual(key(model, .upArrow, searchFieldFocused: true), .consumed)
-        XCTAssertNil(model.list.selection, "↑ / ↓ in the search field: no selection")
-        XCTAssertTrue(spy.focusListSurfaces.isEmpty, "↑ / ↓ in the search field: the focus stays")
-        XCTAssertTrue(model.list.isSearchFieldFocused)
-        XCTAssertEqual(key(model, .returnKey, [.command], searchFieldFocused: true), .consumed)
-        XCTAssertTrue(spy.commands.isEmpty, "⌘Enter in the search field: nothing")
-        XCTAssertNil(model.list.selection)
+        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"), "↑ in the search field moves")
+        XCTAssertEqual(key(model, .downArrow, searchFieldFocused: true), .consumed)
+        XCTAssertTrue(spy.commands.isEmpty)
 
         XCTAssertEqual(key(model, .returnKey, searchFieldFocused: true), .consumed)
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"))
-        XCTAssertEqual(spy.focusListSurfaces, [.popover], "focus moves to the list")
-        XCTAssertEqual(key(model, .downArrow), .consumed)
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"), "↓ with list focus moves")
-        XCTAssertEqual(key(model, .returnKey), .consumed)
         XCTAssertEqual(spy.commands.map(\.request),
                        [.openResumeWindow(cwd: "/Users/example/demo", sessionID: "b", terminal: "apple-terminal", fork: false)])
-        XCTAssertEqual(key(model, .returnKey, [.command]), .consumed)
+        XCTAssertEqual(key(model, .returnKey, [.command], searchFieldFocused: true), .consumed)
         XCTAssertEqual(spy.commands.last?.request,
                        .openResumeWindow(cwd: "/Users/example/demo", sessionID: "b", terminal: "apple-terminal", fork: true))
-        // With a selection, ⌘Enter in the search field still does nothing.
-        XCTAssertEqual(key(model, .returnKey, [.command], searchFieldFocused: true), .consumed)
-        XCTAssertEqual(key(model, .downArrow, searchFieldFocused: true), .consumed)
-        XCTAssertEqual(spy.commands.count, 2)
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"))
+        XCTAssertTrue(spy.focusListSurfaces.isEmpty, "the focus stays in the search field")
+        XCTAssertTrue(model.list.isSearchFieldFocused)
+        // With list focus, the same keys do the same.
+        XCTAssertEqual(key(model, .upArrow), .consumed)
+        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"))
+        XCTAssertEqual(key(model, .returnKey), .consumed)
+        XCTAssertEqual(spy.commands.last?.request,
+                       .openResumeWindow(cwd: "/Users/example/demo", sessionID: "a", terminal: "apple-terminal", fork: false))
+        XCTAssertEqual(spy.commands.count, 3)
     }
 
-    /// §4.5: Enter in the search field focuses the list, selecting the
-    /// first row when nothing is selected — it never runs a verb; with no
-    /// rows it does nothing.
+    /// §4.5: Enter in the search field with no selection selects the first
+    /// row and runs no verb; focus stays in the search field. With no rows
+    /// it does nothing.
     func testEnterInTheSearchField() {
         let model = makeModel()
         openPopover(model, delivering: [])
@@ -1035,13 +1034,12 @@ final class MainSurfaceModelTests: XCTestCase {
         openPopover(withRows, delivering: ["a", "b"])
         XCTAssertEqual(key(withRows, .returnKey, searchFieldFocused: true), .consumed)
         XCTAssertEqual(withRows.list.selection?.key, .conversation(sessionID: "a"))
-        XCTAssertEqual(spy.focusListSurfaces, [.popover])
-        XCTAssertTrue(spy.commands.isEmpty, "Enter in the search field never runs Resume")
-        // Back in the search field with a selection: focus only.
-        withRows.rowClicked(.conversation(sessionID: "b"))
+        XCTAssertTrue(spy.focusListSurfaces.isEmpty, "the focus stays in the search field")
+        XCTAssertTrue(spy.commands.isEmpty, "selecting the first row runs no verb")
+        // A second Enter runs Resume ("type → Enter → Enter").
         XCTAssertEqual(key(withRows, .returnKey, searchFieldFocused: true), .consumed)
-        XCTAssertEqual(withRows.list.selection?.key, .conversation(sessionID: "b"))
-        XCTAssertTrue(spy.commands.isEmpty)
+        XCTAssertEqual(spy.commands.map(\.request),
+                       [.openResumeWindow(cwd: "/Users/example/demo", sessionID: "a", terminal: "apple-terminal", fork: false)])
     }
 
     /// §4.5 "global hotkey" / §8.66: opened by the hotkey, the list takes
@@ -1255,42 +1253,30 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(model.list.page, .detail)
     }
 
-    /// The focus location reported by the AppKit layer drives the key hints
-    /// and the bottom panel's buttons; a report from the surface that is not
-    /// on screen is ignored.
-    func testSearchFieldFocusReportsDriveHintsAndButtons() {
+    /// The focus location reported by the AppKit layer is recorded; a
+    /// report from the surface that is not on screen is ignored. The key
+    /// hints, the bottom panel's buttons and the selection's look stay the
+    /// same with either focus (§4.5 "key hints", "row selection", §4.6
+    /// "bottom panel").
+    func testSearchFieldFocusReportsLeaveHintsAndButtons() {
         let model = makeModel()
         openPopover(model, delivering: ["a"])
         model.rowClicked(.conversation(sessionID: "a"))
         XCTAssertEqual(model.list.footerHints, [.move])
         XCTAssertNotNil(model.list.listBottomPanel?.buttons)
         model.searchFieldFocusChanged(surface: .popover, focused: true)
-        XCTAssertEqual(model.list.footerHints, [.list])
-        XCTAssertNil(model.list.listBottomPanel?.buttons, "no buttons while the search field has focus")
+        XCTAssertTrue(model.list.isSearchFieldFocused)
+        XCTAssertEqual(model.list.footerHints, [.move])
+        XCTAssertNotNil(model.list.listBottomPanel?.buttons, "the buttons stay while the search field has focus")
+        XCTAssertTrue(model.list.isSelectionActive, "the selection stays the accent tint")
         XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"), "the selection stays")
         model.searchFieldFocusChanged(surface: .window, focused: false)
-        XCTAssertEqual(model.list.footerHints, [.list], "the hidden window's report is ignored")
+        XCTAssertTrue(model.list.isSearchFieldFocused, "the hidden window's report is ignored")
         // A key event carries the live focus location too.
         XCTAssertEqual(key(model, .escape, surface: .window, searchFieldFocused: false), .consumed)
         XCTAssertFalse(model.list.isSearchFieldFocused)
         XCTAssertEqual(model.list.footerHints, [.move])
         XCTAssertNotNil(model.list.listBottomPanel?.buttons)
-    }
-
-    /// §4.6 "bottom panel" / §8.55: Enter in the search field moves focus to
-    /// the list, and the selected row's buttons come back.
-    func testEnterFromTheSearchFieldShowsTheButtonsAgain() {
-        let model = makeModel()
-        openPopover(model, delivering: ["a"])
-        model.rowClicked(.conversation(sessionID: "a"))
-        model.searchFieldFocusChanged(surface: .popover, focused: true)
-        XCTAssertNil(model.list.listBottomPanel?.buttons)
-        XCTAssertEqual(key(model, .returnKey, searchFieldFocused: true), .consumed)
-        XCTAssertEqual(spy.focusListSurfaces.last, .popover, "Enter moves focus to the list")
-        // The AppKit layer reports the focus change that follows.
-        model.searchFieldFocusChanged(surface: .popover, focused: false)
-        XCTAssertNotNil(model.list.listBottomPanel?.buttons)
-        XCTAssertTrue(spy.commands.isEmpty, "Enter in the search field runs no button")
     }
 
     /// §4.5 "row click": clicking the selected row deselects it.
@@ -1308,6 +1294,7 @@ final class MainSurfaceModelTests: XCTestCase {
     /// §4.5 "row click" through the model: the press snapshot from the
     /// AppKit layer's mouse-down monitor decides, even when the surface
     /// became key and the search field resigned before the row's action.
+    /// The search field's focus at the press does not matter.
     func testRowClickOnTheSelectedRowUsesThePressSnapshot() {
         struct Case {
             let name: String
@@ -1317,7 +1304,8 @@ final class MainSurfaceModelTests: XCTestCase {
         }
         let cases = [
             Case(name: "active at the press", surfaceWasKey: true, searchFieldFocused: false, expectDeselect: true),
-            Case(name: "search field focus at the press", surfaceWasKey: true, searchFieldFocused: true, expectDeselect: false),
+            Case(name: "search field focus at the press", surfaceWasKey: true, searchFieldFocused: true,
+                 expectDeselect: true),
             Case(name: "not key at the press", surfaceWasKey: false, searchFieldFocused: false, expectDeselect: false),
         ]
         for testCase in cases {
@@ -1326,9 +1314,8 @@ final class MainSurfaceModelTests: XCTestCase {
             model.rowClicked(.conversation(sessionID: "a"))
             model.surfaceKeyChanged(surface: .popover, isKey: testCase.surfaceWasKey)
             model.searchFieldFocusChanged(surface: .popover, focused: testCase.searchFieldFocused)
-            XCTAssertEqual(model.list.isSelectionActive, testCase.surfaceWasKey && !testCase.searchFieldFocused, testCase.name)
-            model.pointerDown(surface: .popover, surfaceWasKey: testCase.surfaceWasKey,
-                              searchFieldFocused: testCase.searchFieldFocused)
+            XCTAssertEqual(model.list.isSelectionActive, testCase.surfaceWasKey, testCase.name)
+            model.pointerDown(surface: .popover, surfaceWasKey: testCase.surfaceWasKey)
             // AppKit: the window becomes key and the search field resigns
             // before the row's click action runs.
             model.surfaceKeyChanged(surface: .popover, isKey: true)
@@ -1379,11 +1366,11 @@ final class MainSurfaceModelTests: XCTestCase {
                 }
                 if preselect { model.rowClicked(testCase.key) }
                 spy.focusListSurfaces = []
-                model.pointerDown(surface: testCase.surface, surfaceWasKey: true, searchFieldFocused: false,
+                model.pointerDown(surface: testCase.surface, surfaceWasKey: true,
                                   clickCount: 1, pressedAt: 100)
                 model.rowClicked(testCase.key)
                 XCTAssertTrue(spy.commands.isEmpty, "\(name): the first click runs nothing")
-                model.pointerDown(surface: testCase.surface, surfaceWasKey: true, searchFieldFocused: false,
+                model.pointerDown(surface: testCase.surface, surfaceWasKey: true,
                                   clickCount: 2, pressedAt: 100.2)
                 model.rowClicked(testCase.key)
                 XCTAssertEqual(spy.commands.map(\.request), [testCase.expected], name)
@@ -1393,7 +1380,7 @@ final class MainSurfaceModelTests: XCTestCase {
                 spy.scheduled.forEach { $0.action() }
                 XCTAssertEqual(model.list.selection?.key, testCase.key, "\(name): never deselected")
                 // A third click does not run it again.
-                model.pointerDown(surface: testCase.surface, surfaceWasKey: true, searchFieldFocused: false,
+                model.pointerDown(surface: testCase.surface, surfaceWasKey: true,
                                   clickCount: 3, pressedAt: 100.4)
                 model.rowClicked(testCase.key)
                 XCTAssertEqual(spy.commands.count, 1, name)
@@ -1407,7 +1394,7 @@ final class MainSurfaceModelTests: XCTestCase {
         spy.indexes[0].finish(succeeded: true)
         spy.searches[0].completion(ok(#"{"conversations":[\#(summaryJSON("x", cwd: nil))]}"#))
         for count in [1, 2] {
-            model.pointerDown(surface: .popover, surfaceWasKey: true, searchFieldFocused: false, clickCount: count)
+            model.pointerDown(surface: .popover, surfaceWasKey: true, clickCount: count)
             model.rowClicked(.conversation(sessionID: "x"))
         }
         XCTAssertTrue(spy.commands.isEmpty)
@@ -1446,11 +1433,11 @@ final class MainSurfaceModelTests: XCTestCase {
                 spy.indexes[0].finish(succeeded: true)
                 spy.searches[0].completion(ok(resultJSON(["a"])))
             }
-            model.pointerDown(surface: testCase.surface, surfaceWasKey: true, searchFieldFocused: false,
+            model.pointerDown(surface: testCase.surface, surfaceWasKey: true,
                               clickCount: 1, pressedAt: 100, commandKey: true)
             model.rowClicked(testCase.key)
             XCTAssertTrue(spy.commands.isEmpty, "\(testCase.name): a single ⌘-click runs nothing")
-            model.pointerDown(surface: testCase.surface, surfaceWasKey: true, searchFieldFocused: false,
+            model.pointerDown(surface: testCase.surface, surfaceWasKey: true,
                               clickCount: 2, pressedAt: 100.2, commandKey: true)
             model.rowClicked(testCase.key)
             XCTAssertEqual(spy.commands.map(\.request), testCase.expected, testCase.name)
@@ -1487,7 +1474,7 @@ final class MainSurfaceModelTests: XCTestCase {
                 uptime: { testCase.now })
             openPopover(model, delivering: ["a"])
             model.rowClicked(.conversation(sessionID: "a"))
-            model.pointerDown(surface: .popover, surfaceWasKey: true, searchFieldFocused: false,
+            model.pointerDown(surface: .popover, surfaceWasKey: true,
                               clickCount: 1, pressedAt: testCase.pressedAt)
             model.rowClicked(.conversation(sessionID: "a"))
             let name = "pressed \(String(describing: testCase.pressedAt)), now \(testCase.now)"
@@ -1504,7 +1491,7 @@ final class MainSurfaceModelTests: XCTestCase {
         let model = makeModel()
         openPopover(model, delivering: ["a"])
         model.rowClicked(.conversation(sessionID: "a"))
-        model.pointerDown(surface: .popover, surfaceWasKey: true, searchFieldFocused: false, clickCount: 1)
+        model.pointerDown(surface: .popover, surfaceWasKey: true, clickCount: 1)
         model.rowClicked(.conversation(sessionID: "a"))
         XCTAssertEqual(spy.scheduled.count, 1)
         model.surfaceDidHide(.popover)
@@ -1523,7 +1510,7 @@ final class MainSurfaceModelTests: XCTestCase {
             spy.indexes.last?.finish(succeeded: true)
             spy.searches.last?.completion(ok(resultJSON(["a"])))
             model.rowClicked(.conversation(sessionID: "a"))
-            model.pointerDown(surface: from, surfaceWasKey: true, searchFieldFocused: false, clickCount: 1)
+            model.pointerDown(surface: from, surfaceWasKey: true, clickCount: 1)
             model.rowClicked(.conversation(sessionID: "a"))
             XCTAssertEqual(spy.scheduled.count, 1, name)
             model.surfaceDidShow(to)
@@ -1560,7 +1547,7 @@ final class MainSurfaceModelTests: XCTestCase {
         model.rowClicked(.conversation(sessionID: "a"))
         model.surfaceKeyChanged(surface: .window, isKey: false)
         XCTAssertTrue(model.list.isSurfaceKey, "the hidden window's report is ignored")
-        model.pointerDown(surface: .window, surfaceWasKey: false, searchFieldFocused: false)
+        model.pointerDown(surface: .window, surfaceWasKey: false)
         XCTAssertNil(model.list.selectionActiveAtPointerDown, "the hidden window's press is ignored")
         model.surfaceKeyChanged(surface: .popover, isKey: false)
         XCTAssertFalse(model.list.isSelectionActive)
@@ -1675,9 +1662,9 @@ final class MainSurfaceModelTests: XCTestCase {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b"])
         model.starClicked(sessionID: "a")
-        model.pointerDown(surface: .popover, surfaceWasKey: true, searchFieldFocused: false, clickCount: 1)
+        model.pointerDown(surface: .popover, surfaceWasKey: true, clickCount: 1)
         model.headingClicked(.recent)
-        model.pointerDown(surface: .popover, surfaceWasKey: true, searchFieldFocused: false, clickCount: 1)
+        model.pointerDown(surface: .popover, surfaceWasKey: true, clickCount: 1)
         model.headingClicked(.history)
         XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.collapsedSections) as? [String],
                        ["history", "recent"])
@@ -1703,7 +1690,7 @@ final class MainSurfaceModelTests: XCTestCase {
         spy.indexes.last?.finish(succeeded: true)
         spy.searches.last?.completion(ok(resultJSON(["a", "b"])))
         model.surfaceKeyChanged(surface: .window, isKey: false)
-        model.pointerDown(surface: .window, surfaceWasKey: false, searchFieldFocused: true, clickCount: 1)
+        model.pointerDown(surface: .window, surfaceWasKey: false, clickCount: 1)
         model.headingClicked(.history)
         XCTAssertEqual(madeKey, [.window], "the same click makes the window key")
         XCTAssertEqual(model.list.collapsedSections, [.history], "and toggles the section")
@@ -1712,7 +1699,7 @@ final class MainSurfaceModelTests: XCTestCase {
 
     /// A press on a row of the popover that moves 4pt.
     private func dragRow(_ model: MainSurfaceModel, _ key: UnifiedRowKey, clickCount: Int = 1) {
-        model.pointerDown(surface: .popover, surfaceWasKey: true, searchFieldFocused: false, clickCount: clickCount)
+        model.pointerDown(surface: .popover, surfaceWasKey: true, clickCount: clickCount)
         model.rowPressed(key, clickCount: clickCount, onStar: false, x: 50, y: 50)
         model.rowPressDragged(x: 50, y: 46)
     }

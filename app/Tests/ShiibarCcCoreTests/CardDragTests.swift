@@ -37,7 +37,7 @@ final class CardDragTests: XCTestCase {
     private func press(_ state: inout UnifiedListState, _ rowKey: UnifiedRowKey, clickCount: Int = 1,
                        onStar: Bool = false, surfaceKey: Bool = true, pressedAt: TimeInterval? = nil,
                        distance: Double = 4) -> [UnifiedListEffect] {
-        state.handle(.pointerDown(surfaceKey: surfaceKey, searchFieldFocused: false, clickCount: clickCount,
+        state.handle(.pointerDown(surfaceKey: surfaceKey, clickCount: clickCount,
                                   pressedAt: pressedAt))
         state.handle(.rowPressed(rowKey, clickCount: clickCount, onStar: onStar, x: 100, y: 200))
         return state.handle(.rowPressDragged(x: 100, y: 200 + distance))
@@ -224,14 +224,14 @@ final class CardDragTests: XCTestCase {
 
     func testAPressPendingWhenTheSurfaceStopsBeingKeyStartsNothing() {
         var state = populated()
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         state.handle(.rowPressed(key("a"), clickCount: 1, onStar: false, x: 0, y: 0))
         state.handle(.surfaceKeyChanged(false))
         XCTAssertEqual(state.handle(.rowPressDragged(x: 0, y: 10)), [])
         XCTAssertNil(state.cardDrag)
 
         var running = populated()
-        running.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
+        running.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         running.handle(.rowPressed(.running(target: "t1"), clickCount: 1, onStar: false, x: 0, y: 0))
         running.handle(.surfaceKeyChanged(false))
         running.handle(.rowPressDragged(x: 0, y: 10))
@@ -312,14 +312,14 @@ final class CardDragTests: XCTestCase {
 
     func testTheSecondPressOfADoubleClickDoesNotStartADrag() {
         var state = populated()
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         state.handle(.rowPressed(key("a"), clickCount: 1, onStar: false, x: 0, y: 0))
         state.handle(.rowPressReleased)
         state.handle(.rowClicked(key("a")))
         XCTAssertEqual(press(&state, key("a"), clickCount: 2), [])
         XCTAssertNil(state.cardDrag)
         var other = populated()
-        other.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
+        other.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         other.handle(.rowClicked(key("a")))
         press(&other, key("b"), clickCount: 2)
         XCTAssertEqual(other.cardDrag?.key, key("b"), "a press counted as a repeat on another row starts a new sequence there")
@@ -328,7 +328,7 @@ final class CardDragTests: XCTestCase {
     func testAPressOnANonKeySurfaceCanStartADrag() {
         var state = populated(columns: .two)
         state.handle(.surfaceKeyChanged(false))
-        state.handle(.pointerDown(surfaceKey: false, searchFieldFocused: false, clickCount: 1))
+        state.handle(.pointerDown(surfaceKey: false, clickCount: 1))
         state.handle(.rowPressed(key("b"), clickCount: 1, onStar: false, x: 0, y: 0))
         state.handle(.surfaceKeyChanged(true))
         let effects = state.handle(.rowPressDragged(x: 0, y: 10))
@@ -348,7 +348,7 @@ final class CardDragTests: XCTestCase {
         XCTAssertEqual(state.selection?.key, key("b"))
         // The next press is a fresh click, not the second click of a
         // double-click: no Resume.
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 2))
         let next = state.handle(.rowClicked(key("b")))
         XCTAssertFalse(next.contains { if case .invoke = $0 { return true } else { return false } })
         XCTAssertNotNil(state.pendingDeselect, "a single click on the active selected row")
@@ -361,7 +361,7 @@ final class CardDragTests: XCTestCase {
     func testAnActiveSelectedRowHeldPastTheIntervalDeselectsAtReleaseUnlessDragged() {
         var held = populated()
         held.handle(.rowClicked(key("a")))
-        held.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1, pressedAt: 100))
+        held.handle(.pointerDown(surfaceKey: true, clickCount: 1, pressedAt: 100))
         held.handle(.rowPressed(key("a"), clickCount: 1, onStar: false, x: 0, y: 0))
         XCTAssertEqual(held.selection?.key, key("a"), "nothing while the button is down")
         held.handle(.rowPressReleased)
@@ -386,10 +386,10 @@ final class CardDragTests: XCTestCase {
     func testASecondPressHeldOnTheBlueRowCancelsThePendingDeselect() {
         var state = populated()
         state.handle(.rowClicked(key("a")))
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1, pressedAt: 100))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 1, pressedAt: 100))
         state.handle(.rowClicked(key("a")))
         XCTAssertNotNil(state.pendingDeselect)
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2, pressedAt: 100.2))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 2, pressedAt: 100.2))
         state.handle(.rowPressed(key("a"), clickCount: 2, onStar: false, x: 0, y: 0))
         XCTAssertNil(state.pendingDeselect)
         state.handle(.deferredDeselectDue(id: 1))
@@ -401,7 +401,7 @@ final class CardDragTests: XCTestCase {
         // A single press, or a repeat on another row, leaves it.
         var other = populated()
         other.handle(.rowClicked(key("a")))
-        other.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
+        other.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         other.handle(.rowClicked(key("a")))
         other.handle(.rowPressed(key("a"), clickCount: 1, onStar: false, x: 0, y: 0))
         other.handle(.rowPressed(key("b"), clickCount: 2, onStar: false, x: 0, y: 0))
@@ -457,7 +457,7 @@ final class CardDragTests: XCTestCase {
 
         press(&state, .running(target: "t1"))
         XCTAssertEqual(state.dragRefusal?.id, 2)
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         XCTAssertNil(state.dragRefusal, "the next press clears it")
 
         press(&state, .running(target: "t1"))
@@ -467,7 +467,7 @@ final class CardDragTests: XCTestCase {
 
     func testNoReasonOnTheSecondPressOfADoubleClick() {
         var state = populated()
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         state.handle(.rowClicked(.running(target: "t1")))
         XCTAssertEqual(press(&state, .running(target: "t1"), clickCount: 2), [])
         XCTAssertNil(state.dragRefusal)

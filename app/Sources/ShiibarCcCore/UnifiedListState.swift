@@ -145,12 +145,9 @@ public enum UnifiedListEvent: Equatable, Sendable {
     case previousConversation
     /// ⌥↓ and the detail header's "Next conversation".
     case nextConversation
-    /// Enter in the search field (§4.5 "key operations"): focus moves to the
-    /// list; with no selection the first row is selected (no rows: nothing).
-    case enterFromSearchField
-    /// Enter with list focus and no selection (§4.5 "key operations"): the
-    /// first row is selected, as Enter in the search field does (no rows:
-    /// nothing).
+    /// Enter with no selection, in the search field or with list focus
+    /// (§4.5 "key operations"): the first row is selected and focus stays
+    /// where it is (no rows: nothing).
     case selectFirstRow
     /// → with list focus, and the bottom panel's View button (§4.5 "opening
     /// the detail page"): the one-column list page opens the detail page of
@@ -187,9 +184,8 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// key (true) or stopped being key (false).
     case surfaceKeyChanged(Bool)
     /// The left mouse button went down on the visible surface, before the
-    /// click reaches any view: whether the surface was key and whether the
-    /// search field had focus at that moment. AppKit can make the window key
-    /// or move the first responder before a row's click action runs, so
+    /// click reaches any view: whether the surface was key at that moment.
+    /// AppKit can make the window key before a row's click action runs, so
     /// the row click that follows decides from this snapshot (§4.5 "row
     /// click": only an active selected row deselects).
     ///
@@ -197,8 +193,7 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// its own time (`NSEvent.timestamp`) and `commandKey` whether ⌘ was
     /// held; see `PointerPress`.
     case pointerDown(
-        surfaceKey: Bool, searchFieldFocused: Bool, clickCount: Int = 1, pressedAt: TimeInterval? = nil,
-        commandKey: Bool = false)
+        surfaceKey: Bool, clickCount: Int = 1, pressedAt: TimeInterval? = nil, commandKey: Bool = false)
     /// The system double-click interval since the press of a deferred
     /// deselect has passed (`.scheduleDeferredDeselect`): no second click
     /// came, so the row deselects — unless the deselect was cancelled
@@ -430,12 +425,11 @@ public struct BottomPanelModel: Equatable, Sendable {
     public static let viewShortcut = "\u{2192}"
 
     /// Whether the panel shows the selected row's buttons (§4.6 "bottom
-    /// panel", §8.55): only while a row is selected and the search field
-    /// does not have focus — there, Enter moves focus to the list and
-    /// ⌘Enter does nothing, so every button on screen is one the keys run.
-    /// The same rule in one column and in two.
-    public static func showsButtons(hasSelection: Bool, searchFieldFocused: Bool) -> Bool {
-        hasSelection && !searchFieldFocused
+    /// panel"): while a row is selected, with either focus — Enter and
+    /// ⌘Enter run them from the search field too, so every button on screen
+    /// is one the keys run. The same rule in one column and in two.
+    public static func showsButtons(hasSelection: Bool) -> Bool {
+        hasSelection
     }
 }
 
@@ -498,12 +492,10 @@ public struct ConversationPaneModel: Equatable, Sendable {
     public let branchButton: RowButton
     /// Bottom panel, left side (one column only).
     public let hints: [KeyHint]
-    /// Bottom panel: the buttons are shown (`BottomPanelModel.showsButtons`;
-    /// false while the search field has focus).
+    /// Bottom panel: the buttons are shown (`BottomPanelModel.showsButtons`).
     public let showsButtons: Bool
 
-    /// The pane's bottom panel: the shown row's buttons unless the search
-    /// field has focus.
+    /// The pane's bottom panel: the shown row's buttons.
     public var bottomPanel: BottomPanelModel {
         BottomPanelModel(
             hints: hints,
@@ -977,31 +969,29 @@ public struct UnifiedListState: Equatable, Sendable {
     }
 
     /// Whether the selection is active (§4.5 "row selection"): the keys act
-    /// on the list — the surface is key and the list has focus. Inactive
-    /// while the search field has focus or the surface is not key. The
-    /// selected row's ground is the accent tint while active and the
-    /// unemphasized selection color while not; a click on the selected row
-    /// deselects it only while active (§4.5 "row click").
-    public var isSelectionActive: Bool { isSurfaceKey && !isSearchFieldFocused }
+    /// on the list — the surface is key. The search field having focus does
+    /// not make it inactive: ↑ / ↓, Enter and ⌘Enter act on the list there
+    /// too. The selected row's ground is the accent tint while active and
+    /// the unemphasized selection color while not; a click on the selected
+    /// row deselects it only while active (§4.5 "row click").
+    public var isSelectionActive: Bool { isSurfaceKey }
 
     /// The list's key hints (§4.5 "key hints"): the two-column left
     /// column's footer, and the left side of the one-column list page's
-    /// bottom panel. They follow the search field's focus only.
-    public var footerHints: [KeyHint] {
-        KeyHints.footer(listFocused: !isSearchFieldFocused)
-    }
+    /// bottom panel. The same with either focus.
+    public var footerHints: [KeyHint] { KeyHints.footer }
 
     /// The bottom panel of the one-column list page (§4.6 "bottom panel"):
     /// the list's key hints on the left, the selected row's buttons on the
     /// right — View, Branch, the primary button — (none while nothing is
-    /// selected or the search field has focus).
+    /// selected).
     /// nil in two columns, where the left column's footer shows the key
     /// hints only and the buttons live in the right column's pane (§4.5 "key
     /// hints").
     public var listBottomPanel: BottomPanelModel? {
         guard columns == .one else { return nil }
         let row = selectedRow
-        let shows = BottomPanelModel.showsButtons(hasSelection: row != nil, searchFieldFocused: isSearchFieldFocused)
+        let shows = BottomPanelModel.showsButtons(hasSelection: row != nil)
         return BottomPanelModel(
             hints: footerHints,
             buttons: shows ? row.map(BottomPanelButtons.init(row:)) : nil,
@@ -1029,7 +1019,7 @@ public struct UnifiedListState: Equatable, Sendable {
             primaryButton: row.primaryButton,
             branchButton: row.branchButton,
             hints: KeyHints.bottomPanel(columns: columns),
-            showsButtons: BottomPanelModel.showsButtons(hasSelection: true, searchFieldFocused: isSearchFieldFocused)
+            showsButtons: BottomPanelModel.showsButtons(hasSelection: true)
         ))
     }
 
@@ -1247,15 +1237,6 @@ public struct UnifiedListState: Equatable, Sendable {
             movedSelection = move(up: event == .previousConversation)
             if movedSelection { markReadTrigger = .userSelection }
 
-        case .enterFromSearchField:
-            if selection == nil {
-                guard let first = visibleRows.first else { break }
-                select(first)
-                movedSelection = true
-                markReadTrigger = .userSelection
-            }
-            effects.append(.focusList)
-
         case .selectFirstRow:
             guard selection == nil, let first = visibleRows.first else { break }
             select(first)
@@ -1317,7 +1298,7 @@ public struct UnifiedListState: Equatable, Sendable {
                 rowPress = nil
             }
 
-        case .pointerDown(let surfaceKey, let searchFieldFocused, let clickCount, let pressedAt, let commandKey):
+        case .pointerDown(let surfaceKey, let clickCount, let pressedAt, let commandKey):
             if pointerPress != nil {
                 // The previous press reached no row (empty space, a button,
                 // the star): a later press of the same system click count
@@ -1325,7 +1306,7 @@ public struct UnifiedListState: Equatable, Sendable {
                 clickSequence = nil
             }
             pointerPress = PointerPress(
-                selectionActive: surfaceKey && !searchFieldFocused,
+                selectionActive: surfaceKey,
                 clickCount: clickCount,
                 pressedAt: pressedAt,
                 commandKey: commandKey)
@@ -1667,7 +1648,6 @@ public struct UnifiedListState: Equatable, Sendable {
         case .previousConversation: return handle(.previousConversation)
         case .nextConversation: return handle(.nextConversation)
         case .cancelCardDrag: return handle(.cardDragCancelled)
-        case .enterFromSearchField: return handle(.enterFromSearchField)
         case .selectFirstRow: return handle(.selectFirstRow)
         case .openDetail: return handle(.openDetail)
         case .back: return handle(.back)

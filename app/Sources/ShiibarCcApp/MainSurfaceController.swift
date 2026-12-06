@@ -849,7 +849,6 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         model.pointerDown(
             surface: surface,
             surfaceWasKey: wasKey,
-            searchFieldFocused: Self.isSearchFieldFocused(in: eventWindow),
             clickCount: event.clickCount,
             pressedAt: event.timestamp,
             commandKey: event.modifierFlags.contains(.command))

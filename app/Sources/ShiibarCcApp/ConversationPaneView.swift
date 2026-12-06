@@ -211,7 +211,7 @@ struct PanelStatusLinesView: View {
 /// the primary button, in `panel.slots` order. One view for the one-column
 /// list page, the detail page and the two-column right column, so Branch and
 /// the primary button sit at the same position and size everywhere (§4.6). While the
-/// buttons are not shown (no selection, or the search field has focus) they
+/// buttons are not shown (no selection) they
 /// are replaced by invisible placeholders of the same size: the panel height
 /// and the hints' width do not change. When the width runs short the
 /// buttons keep their size and the hints take what is left (§4.5 "text

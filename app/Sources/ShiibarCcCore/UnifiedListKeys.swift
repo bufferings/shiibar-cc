@@ -11,12 +11,12 @@
 //     (↑ / ↓ on the one-column detail page scroll the conversation);
 //   - `.ignore`: swallow the event and do nothing (a key the table assigns
 //     but that has no effect in this context — e.g. Esc in the window must
-//     not reach the search field, which would clear the query; ↑ / ↓ in the
-//     search field must not move its caret);
+//     not reach the search field, which would clear the query);
 //   - `.perform(command)`: swallow and run `UnifiedListState.perform`.
 // The table has two columns: "the search field has focus" and "the list has
 // focus" (= the search field does not have focus, including the detail page
-// and the conversation pane having focus). The existing
+// and the conversation pane having focus). The row keys (↑ / ↓, Enter,
+// ⌘Enter) act on the list in both columns. The existing
 // `ConversationsKeyCommands` grammar (text size, ⌘G / ⇧⌘G, ⌘F, ⌘R) is folded in
 // here.
 
@@ -126,10 +126,10 @@ public struct ListKeyContext: Equatable, Sendable {
 
 /// What a consumed key does.
 public enum ListKeyCommand: Equatable, Sendable {
-    /// ↑ with list focus on the list (one-column list page, two columns):
-    /// previous row.
+    /// ↑ on the list (one-column list page, two columns), with either
+    /// focus: previous row.
     case moveUp
-    /// ↓ with list focus on the list: next row.
+    /// ↓ on the list, with either focus: next row.
     case moveDown
     /// ⌥↑ with list focus on the one-column detail page: show the previous
     /// row's conversation (the selection moves too).
@@ -137,20 +137,17 @@ public enum ListKeyCommand: Equatable, Sendable {
     /// ⌥↓ with list focus on the one-column detail page: the next row's
     /// conversation.
     case nextConversation
-    /// Enter in the search field: focus moves to the list; with no
-    /// selection, the first row is selected.
-    case enterFromSearchField
-    /// Enter with list focus and no selection: the first row is selected,
-    /// as Enter in the search field does (§4.5 "key operations", §8.66).
+    /// Enter with no selection, with either focus: the first row is
+    /// selected (§4.5 "key operations", §8.66).
     case selectFirstRow
-    /// Enter with list focus: the selected row's primary button (Jump /
+    /// Enter, with either focus: the selected row's primary button (Jump /
     /// Resume).
     case primary
-    /// Enter with list focus on a row whose primary button is the disabled
+    /// Enter, with either focus, on a row whose primary button is the disabled
     /// Jump of a row the app cannot jump to: show its conversation (§4.5
     /// "key operations"), on every page.
     case showConversation
-    /// ⌘Enter with list focus: the selected row's Branch.
+    /// ⌘Enter, with either focus: the selected row's Branch.
     case branch
     /// → with list focus on the one-column list page: open the detail page.
     case openDetail
@@ -192,25 +189,22 @@ public enum UnifiedListKeys {
     /// Decide what a key event does (§4.5 table). Rules:
     /// - marked text: every key goes to the input method (Enter commits,
     ///   ↑ / ↓ pick candidates);
-    /// - ↑ / ↓ without modifiers: consumed with no effect in the search
-    ///   field; with list focus on the one-column detail page, handed to the
-    ///   conversation pane (scrolling, like Space and Page Up / Page Down);
-    ///   with list focus elsewhere, always consumed (moving at an edge, or
-    ///   with no rows, does nothing);
+    /// - ↑ / ↓ without modifiers: on the one-column detail page, handed to
+    ///   the conversation pane (scrolling, like Space and Page Up / Page
+    ///   Down); elsewhere — in the search field too — the row step, always
+    ///   consumed (moving at an edge, or with no rows, does nothing);
     /// - ⌥↑ / ⌥↓: text editing in the search field; with list focus, the
     ///   previous / next conversation on the one-column detail page (at an
     ///   end, nothing), consumed with no effect elsewhere;
-    /// - Enter in the search field: focus to the list (selecting the first
-    ///   row when nothing is selected); with no rows, consumed with no
-    ///   effect. Enter with list focus: with no selection, select the first
+    /// - Enter, the same in the search field and with list focus (focus
+    ///   stays where it is): with no selection, select the first
     ///   row (no rows: consumed with no effect); the primary button when a
     ///   row is selected and the button is enabled; on a row the app cannot
     ///   jump to (its primary is the disabled Jump), show its conversation —
     ///   on every page, the one-column detail page included, where showing
     ///   it does nothing; otherwise consumed with no effect;
-    /// - ⌘Enter: consumed with no effect in the search field; with list
-    ///   focus, Branch when a row is selected and Branch is enabled,
-    ///   otherwise consumed with no effect;
+    /// - ⌘Enter, with either focus: Branch when a row is selected and Branch
+    ///   is enabled, otherwise consumed with no effect;
     /// - → / ← without modifiers: text editing in the search field; with
     ///   list focus, open the detail page / back to the list page in one
     ///   column, consumed with no effect elsewhere;
@@ -247,14 +241,10 @@ public enum UnifiedListKeys {
                 return .perform(key == .upArrow ? .previousConversation : .nextConversation)
             }
             guard modifiers.isEmpty else { return .passThrough }
-            if inSearchField { return .ignore }
             if onDetailPage { return .passToConversationPane }
             return .perform(key == .upArrow ? .moveUp : .moveDown)
         case .returnKey:
             if modifiers.isEmpty {
-                if inSearchField {
-                    return (context.hasSelection || context.hasRows) ? .perform(.enterFromSearchField) : .ignore
-                }
                 if !context.hasSelection {
                     return context.hasRows ? .perform(.selectFirstRow) : .ignore
                 }
@@ -264,7 +254,6 @@ public enum UnifiedListKeys {
                 return (context.hasSelection && context.primaryEnabled) ? .perform(.primary) : .ignore
             }
             if modifiers == [.command] {
-                if inSearchField { return .ignore }
                 return (context.hasSelection && context.branchEnabled) ? .perform(.branch) : .ignore
             }
             return .passThrough
@@ -361,7 +350,7 @@ public enum UnifiedListKeys {
 /// "bottom panel"): a key chip followed by an action name. The hints show
 /// the movement keys only; the action keys and → are shown inside the
 /// bottom panel's buttons (`RowButtonKind.shortcut`,
-/// `BottomPanelModel.viewShortcut`) while the list has focus.
+/// `BottomPanelModel.viewShortcut`).
 public struct KeyHint: Equatable, Sendable {
     public let key: String
     public let label: String
@@ -371,8 +360,6 @@ public struct KeyHint: Equatable, Sendable {
         self.label = label
     }
 
-    /// Enter in the search field: focus moves to the list.
-    public static let list = KeyHint(key: "\u{21A9}", label: "List")
     public static let move = KeyHint(key: "\u{2191}\u{2193}", label: "Move")
     public static let prevNext = KeyHint(key: "\u{2325}\u{2191}\u{2193}", label: "Prev / Next")
     public static let back = KeyHint(key: "\u{2190}", label: "Back")
@@ -381,13 +368,10 @@ public struct KeyHint: Equatable, Sendable {
 public enum KeyHints {
     /// The list's key hints — §4.5 "key hints": the left side of the
     /// one-column list page's bottom panel, and the left column's footer in
-    /// two columns:
-    /// - the search field has focus: `↩ List` only (one and two columns);
-    /// - the list has focus: `↑↓ Move` only (one and two columns). → is
-    ///   shown inside the bottom panel's View button instead.
-    public static func footer(listFocused: Bool) -> [KeyHint] {
-        listFocused ? [.move] : [.list]
-    }
+    /// two columns: `↑↓ Move` only, with either focus (↑ / ↓ move the
+    /// selection in the search field too). → is shown inside the
+    /// bottom panel's View button instead.
+    public static let footer: [KeyHint] = [.move]
 
     /// The conversation pane's bottom panel, left side (§4.6): `⌥↑↓ Prev /
     /// Next` / `← Back` in the one-column detail page, nothing in two
