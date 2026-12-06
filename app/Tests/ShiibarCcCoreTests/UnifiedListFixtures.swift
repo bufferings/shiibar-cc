@@ -52,3 +52,26 @@ enum UL {
         )
     }
 }
+
+/// Where a state test's conversation pane is (DESIGN.md §4.5 "pane layout"
+/// / "bottom pane").
+enum PaneSetup: Equatable, CaseIterable {
+    /// The bottom layout with the pane minimized: the list alone, no
+    /// conversation on screen.
+    case listOnly
+    /// The bottom layout at the normal step.
+    case bottom
+    /// The right layout.
+    case right
+
+    var layout: PaneLayout { self == .right ? .right : .bottom }
+    var paneSize: PaneSize { self == .listOnly ? .minimized : .normal }
+}
+
+extension UnifiedListState {
+    /// Put the state in `setup` (the effects are dropped).
+    mutating func apply(_ setup: PaneSetup) {
+        handle(.layoutChanged(setup.layout))
+        handle(.paneSizeChanged(setup.paneSize))
+    }
+}

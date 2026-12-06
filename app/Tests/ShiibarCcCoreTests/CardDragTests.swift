@@ -10,10 +10,10 @@ import XCTest
 final class CardDragTests: XCTestCase {
     /// Running: t1 (s1). Starred: a, b, c. Recent: h1, h2.
     private func populated(
-        columns: ColumnMode = .one, collapsed: Set<ListHeading> = [], stars: StarredList = ["a", "b", "c"]
+        columns: PaneSetup = .listOnly, collapsed: Set<ListHeading> = [], stars: StarredList = ["a", "b", "c"]
     ) -> UnifiedListState {
         var state = UnifiedListState(home: UL.home, now: UL.now, stars: stars, collapsedSections: collapsed)
-        state.handle(.columnsChanged(columns))
+        state.apply(columns)
         state.handle(.agentsUpdated([UL.agent("t1", session: "s1")]))
         state.handle(.historyDelivered(browse, isFiltered: false))
         return state
@@ -326,7 +326,7 @@ final class CardDragTests: XCTestCase {
     }
 
     func testAPressOnANonKeySurfaceCanStartADrag() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         state.handle(.surfaceKeyChanged(false))
         state.handle(.pointerDown(surfaceKey: false, searchFieldFocused: false, clickCount: 1))
         state.handle(.rowPressed(key("b"), clickCount: 1, onStar: false, x: 0, y: 0))

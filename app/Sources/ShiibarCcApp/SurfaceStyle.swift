@@ -404,7 +404,7 @@ struct SurfaceScale: Equatable {
     var statusLineFont: CGFloat { scaled(12) }
     var messageLineFont: CGFloat { scaled(11) }
     var statusLineTop: CGFloat { scaled(7) }
-    /// Below the status lines above a one-column bottom panel.
+    /// Below the status lines above the bottom layout's bottom panel.
     var panelStatusBottom: CGFloat { scaled(7) }
     var footerHintsTop: CGFloat { scaled(7) }
     var footerHintsBottom: CGFloat { scaled(9) }
@@ -426,44 +426,39 @@ struct SurfaceScale: Equatable {
     var primaryButtonVertical: CGFloat { scaled(5) }
     var branchButtonVertical: CGFloat { scaled(4) }
 
-    // MARK: Conversation pane header (`.hdr`), find bar, centered lines
+    // MARK: Conversation pane header (`.hdr`), bottom pane title row (`.dbar`), centered lines
 
-    /// `.hdr .ht`: 13.5 on the detail page, 15 in two columns.
-    var paneTitleDetailFont: CGFloat { scaled(13.5) }
+    /// `.hdr .ht`: 15 in the right layout's header.
     var paneTitleColumnFont: CGFloat { scaled(15) }
+    /// `.dbar .ht2`: 13.5 in the bottom pane's title row.
+    var paneTitleBottomFont: CGFloat { scaled(13.5) }
     var paneLabelFont: CGFloat { scaled(11) }
-    var panePositionFont: CGFloat { scaled(11) }
     var paneTitleSpacing: CGFloat { scaled(1) }
-    /// `.hdr` top padding 9 (`.hdr.pad` 11 in two columns), bottom 8.
-    var paneHeaderTopDetail: CGFloat { scaled(9) }
+    /// `.hdr.pad`: top padding 11, bottom 8.
     var paneHeaderTopColumn: CGFloat { scaled(11) }
     var paneHeaderBottom: CGFloat { scaled(8) }
     /// The title block (the label line + the title) is about 32pt tall at 13.
     var paneTitleBlockHeight: CGFloat { scaled(32) }
-    /// The previous / next conversation control: 26×22 segments with 13pt
-    /// chevrons.
-    var stepperSegmentWidth: CGFloat { scaled(26) }
-    var stepperSegmentHeight: CGFloat { scaled(22) }
-    var stepperIcon: CGFloat { scaled(13) }
-    var stepperIconLine: CGFloat { scaled(1.5) }
+    /// The bottom pane's title row (`.dbar`): 7 above, 8 below, its content
+    /// as tall as the title block or the ⌄ / ⌃ buttons.
+    var bottomPaneTitleTop: CGFloat { scaled(7) }
+    var bottomPaneTitleBottom: CGFloat { scaled(8) }
+    var bottomPaneTitleContentHeight: CGFloat { max(paneTitleBlockHeight, headerButton) }
+    /// The whole title row, its 1pt line under it included: with the band,
+    /// the least the normal step shows (`BottomPane.height`).
+    var bottomPaneTitleRowHeight: CGFloat {
+        bottomPaneTitleTop + bottomPaneTitleContentHeight + bottomPaneTitleBottom + 1
+    }
+    /// The window header row's layout control (`.lay`): 26×22 segments with
+    /// 13pt icons.
+    var layoutSegmentWidth: CGFloat { scaled(26) }
+    var layoutSegmentHeight: CGFloat { scaled(22) }
+    var layoutIcon: CGFloat { scaled(13) }
+    var layoutIconLine: CGFloat { scaled(1.5) }
     var findBarFont: CGFloat { scaled(11) }
-    var findBarVertical: CGFloat { scaled(5) }
     /// A centered line in place of the messages (no selection, no messages,
     /// a load error).
     var centeredLineFont: CGFloat { scaled(12) }
-
-    /// The one-column detail page's header row in the window: the title
-    /// block, the back button and the stepper side by side.
-    var windowDetailPaneHeaderRowHeight: CGFloat {
-        max(paneTitleBlockHeight, headerButton, stepperSegmentHeight)
-    }
-
-    /// The space above and below it, by the window header rule. (In two
-    /// columns the pane header sits under the window-wide header row and
-    /// uses `paneHeaderTopColumn` / `paneHeaderBottom`.)
-    var windowDetailPaneHeaderPadding: CGFloat {
-        Self.windowHeaderPadding(contentHeight: windowDetailPaneHeaderRowHeight)
-    }
 }
 
 private struct SurfaceScaleKey: EnvironmentKey {

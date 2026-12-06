@@ -22,9 +22,8 @@ struct ConversationsSearchField: NSViewRepresentable {
     /// Changes when a focus request fires; the field takes first responder
     /// on change if its window is on screen.
     let focusToken: Int
-    /// false while the list page is under the one-column detail page: Tab
-    /// and Shift-Tab skip the field, which stays mounted there (§4.5 "key
-    /// operations"). Focus requests and clicks are not affected.
+    /// false: Tab and Shift-Tab skip the field. Focus requests and clicks
+    /// are not affected.
     var isKeyViewLoopMember = true
     /// The text size's scale (§4.5 "text size"): the field's height, text,
     /// magnifier and clear button follow it.

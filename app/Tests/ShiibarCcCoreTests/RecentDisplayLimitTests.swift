@@ -16,10 +16,10 @@ final class RecentDisplayLimitTests: XCTestCase {
         isFiltered: Bool = false,
         agents: [Agent] = [],
         stars: StarredList = [],
-        columns: ColumnMode = .one
+        columns: PaneSetup = .listOnly
     ) -> UnifiedListState {
         var state = UnifiedListState(home: UL.home, now: UL.now, stars: stars)
-        state.handle(.columnsChanged(columns))
+        state.apply(columns)
         if !agents.isEmpty {
             state.handle(.agentsUpdated(agents))
         }
@@ -211,7 +211,7 @@ final class RecentDisplayLimitTests: XCTestCase {
     // MARK: - Selection reconciliation
 
     func testSelectedRowPushedOutByNewerResultsDeselects() {
-        var s = state(results: results(100), columns: .two)
+        var s = state(results: results(100), columns: .right)
         s.handle(.rowClicked(.conversation(sessionID: "c99")))
         XCTAssertEqual(s.selection?.key, .conversation(sessionID: "c99"))
         let newer = results(5, prefix: "n").map { UL.summary($0.sessionID, updatedAt: 9_500) }
@@ -222,7 +222,7 @@ final class RecentDisplayLimitTests: XCTestCase {
     }
 
     func testSelectedRowStillInsideTheCapStaysSelected() {
-        var s = state(results: results(100), columns: .two)
+        var s = state(results: results(100), columns: .right)
         s.handle(.rowClicked(.conversation(sessionID: "c10")))
         s.handle(.historyDelivered([UL.summary("n0", updatedAt: 9_500)] + results(100), isFiltered: false))
         XCTAssertEqual(s.selection?.key, .conversation(sessionID: "c10"))

@@ -160,8 +160,8 @@ final class MainSurfaceModel: ObservableObject {
     @Published private(set) var searchFocusRequests: [MainSurface: Int] = [:]
     /// Scroll the list by the minimum amount that shows the selected row.
     @Published private(set) var scrollSelectionRequest = 0
-    /// Move keyboard focus to the conversation pane (§4.5 popover open on
-    /// the detail page) — per surface.
+    /// Move keyboard focus to the conversation pane (a row the app cannot
+    /// jump to shows its conversation — §4.5) — per surface.
     @Published private(set) var paneFocusRequests: [MainSurface: Int] = [:]
     /// Re-attach the shared web view to the visible surface's pane host.
     @Published private(set) var paneAttachRequest = 0
@@ -177,8 +177,13 @@ final class MainSurfaceModel: ObservableObject {
     /// The surface on screen (the popover and the window are never shown at
     /// the same time — §4.5 "tray icon click").
     @Published private(set) var visibleSurface: MainSurface?
-    /// The window's own column mode (from its width — §4.5 / §9).
-    private(set) var windowColumns: ColumnMode = .one
+    /// The window's layout (§4.5 "pane layout"), persisted. Changed only by
+    /// the header row's two icons; the popover is always `.bottom`.
+    @Published private(set) var windowLayout: PaneLayout
+    /// The bottom pane's height at the normal step, as a fraction of the
+    /// area between the header row and the bottom panel (§4.5 "bottom
+    /// pane"), persisted. Shared by the popover and the window.
+    @Published private(set) var bottomPaneFraction: Double
     /// Window pin (§4.5 "pin (Keep on Top)"), persisted.
     @Published private(set) var keepOnTop: Bool
     /// The window is in macOS full screen (reported by the controller from
@@ -211,6 +216,9 @@ final class MainSurfaceModel: ObservableObject {
         _ completion: @escaping @MainActor (RowMenuCommand?) -> Void
     ) -> Void = { _, _, _, completion in completion(nil) }
     var onKeepOnTopChanged: (Bool) -> Void = { _ in }
+    /// The window's layout changed (the controller applies the layout's
+    /// minimum width and widens a narrower window — §4.5 "pane layout").
+    var onWindowLayoutChanged: (PaneLayout) -> Void = { _ in }
     /// Move keyboard focus to the list on this surface: the search field
     /// resigns first responder, so its caret disappears (§4.5 "key
     /// operations").
@@ -263,7 +271,7 @@ final class MainSurfaceModel: ObservableObject {
     /// The text size of both surfaces (DESIGN.md §4.5 "text size"); the
     /// roots observe it for the scale and the widths.
     let textSize: TextSizeStore
-    /// The window's two-column list column width (DESIGN.md §4.5 "column
+    /// The window's right-layout list column width (DESIGN.md §4.5 "column
     /// boundary drag"), persisted in the same defaults as the rest.
     let listColumnWidth: ListColumnWidthStore
 
@@ -370,7 +378,11 @@ final class MainSurfaceModel: ObservableObject {
         let now = Int64(clock().timeIntervalSince1970)
         self.list = UnifiedListState(
             home: home, now: now,
-            collapsedSections: CollapsedSections.load(from: defaults))
+            collapsedSections: CollapsedSections.load(from: defaults),
+            paneSize: PaneSize.fromStored(defaults.object(forKey: MainSurfaceDefaultsKeys.bottomPaneSize)))
+        self.windowLayout = PaneLayout.fromStored(defaults.object(forKey: MainSurfaceDefaultsKeys.paneLayout))
+        self.bottomPaneFraction = BottomPane.fractionFromStored(
+            defaults.object(forKey: MainSurfaceDefaultsKeys.bottomPaneFraction)) ?? BottomPane.defaultFraction
         // A missing key reads as false == `WindowKeepOnTop.defaultEnabled`.
         self.keepOnTop = defaults.object(forKey: MainSurfaceDefaultsKeys.windowKeepOnTop) as? Bool
             ?? WindowKeepOnTop.defaultEnabled
@@ -379,9 +391,8 @@ final class MainSurfaceModel: ObservableObject {
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] size in
-                // The column count does not follow the text size (the
-                // two-column threshold is fixed — §9); the list column's
-                // width does, in `SurfaceColumns`.
+                // The list column's width follows the text size in
+                // `SurfaceColumns`; the layout does not.
                 guard let self else { return }
                 if self.webPaneCreated {
                     self.webPane.setTextSize(Double(size.points))
@@ -456,7 +467,7 @@ final class MainSurfaceModel: ObservableObject {
             surfaceDidHide(previous)
         }
         visibleSurface = surface
-        send(.columnsChanged(surface == .popover ? .one : windowColumns))
+        send(.layoutChanged(layout(of: surface)))
         send(.clockTicked(now: nowSeconds()))
         startClockTimer()
         paneAttachRequest += 1
@@ -504,23 +515,75 @@ final class MainSurfaceModel: ObservableObject {
         clockTimer = nil
     }
 
-    /// The window's content width changed (§4.5 "switching by width"): the
-    /// column mode for it.
-    func windowWidthChanged(_ width: Double) {
-        windowColumnsChanged(ColumnMode.forWindowWidth(width))
+    /// The layout `surface` shows (§4.5 "pane layout"): the popover is
+    /// always `.bottom`.
+    func layout(of surface: MainSurface) -> PaneLayout {
+        surface == .popover ? .bottom : windowLayout
     }
 
-    /// The window's width class changed (§4.5 "switching by width").
-    func windowColumnsChanged(_ columns: ColumnMode) {
-        windowColumns = columns
-        // §4.5: a boundary drag ends without being remembered when the
-        // window leaves two columns.
-        if columns == .one {
+    /// One of the window header row's two layout icons (§4.5 "pane
+    /// layout"): the window shows the conversation pane there from now on
+    /// (saved at once). Picking the right layout while the bottom pane is
+    /// minimized opens the pane to the normal step, so the conversation
+    /// shows again when the window goes back to the bottom layout.
+    func layoutClicked(_ layout: PaneLayout) {
+        guard layout != windowLayout else { return }
+        windowLayout = layout
+        defaults.set(layout.rawValue, forKey: MainSurfaceDefaultsKeys.paneLayout)
+        if layout == .bottom {
+            // §4.5: a boundary drag ends without being remembered when the
+            // window leaves the right layout.
             listColumnWidth.cancelDrag()
+        } else if list.paneSize == .minimized {
+            send(.paneSizeChanged(.normal))
         }
         if visibleSurface == .window {
-            send(.columnsChanged(columns))
+            send(.layoutChanged(layout))
         }
+        onWindowLayoutChanged(layout)
+    }
+
+    // MARK: - Bottom pane (§4.5 "bottom pane")
+
+    /// The title row's ⌃: one step up.
+    func paneStepUpClicked() { send(.paneStepUp) }
+
+    /// The title row's ⌄: one step down.
+    func paneStepDownClicked() { send(.paneStepDown) }
+
+    /// A double click on the title row: maximized <-> the normal step.
+    func paneTitleDoubleClicked() {
+        send(.paneSizeChanged(list.paneSize == .maximized ? .normal : .maximized))
+    }
+
+    /// A click on the minimized band: the pane opens at the remembered
+    /// height.
+    func paneBandClicked() {
+        guard list.paneSize == .minimized else { return }
+        send(.paneSizeChanged(.normal))
+    }
+
+    /// A double click on the band: the normal step at the default height.
+    func paneBandDoubleClicked() {
+        setBottomPaneFraction(BottomPane.defaultFraction)
+        send(.paneSizeChanged(.normal))
+    }
+
+    /// A band drag ended at `height` (the pane block's height) in an area
+    /// `area` tall, with `minimumHeight` for the band and the title row:
+    /// the step and the height it leaves (`BottomPane.release`).
+    func paneBandReleased(height: Double, area: Double, minimumHeight: Double) {
+        let result = BottomPane.release(height: height, area: area, minimumHeight: minimumHeight)
+        if let fraction = result.fraction {
+            setBottomPaneFraction(fraction)
+        }
+        send(.paneSizeChanged(result.size))
+    }
+
+    private func setBottomPaneFraction(_ fraction: Double) {
+        guard fraction != bottomPaneFraction else { return }
+        bottomPaneFraction = fraction
+        defaults.set(fraction, forKey: MainSurfaceDefaultsKeys.bottomPaneFraction)
     }
 
     var isSpinnerActive: Bool { visibleSurface != nil }
@@ -574,15 +637,6 @@ final class MainSurfaceModel: ObservableObject {
         guard list.cardDrag != nil else { return }
         send(.cardDragCancelled)
     }
-    func backClicked() { send(.back) }
-    func previousConversationClicked() { send(.previousConversation) }
-    func nextConversationClicked() { send(.nextConversation) }
-
-    /// The bottom panel's View button (one-column list page): the same as →
-    /// with list focus — the selected row's detail page opens (§4.5 "opening
-    /// the detail page", §4.6 "bottom panel").
-    func viewClicked() { send(.openDetail) }
-
     /// A bottom-panel button (acts on the selected row — §4.5 "action
     /// buttons").
     func buttonClicked(_ button: RowButton) {
@@ -648,8 +702,8 @@ final class MainSurfaceModel: ObservableObject {
         /// Hand the event on to the focused view unchanged.
         case passThrough
         /// Hand the event on to the conversation pane's web view, making it
-        /// the first responder first when it is not (↑ / ↓ scroll the
-        /// one-column detail page — §4.5).
+        /// the first responder first when it is not (Space and Page Up /
+        /// Page Down scroll the conversation with list focus — §4.5).
         case passToConversationPane
         /// Swallow the event (handled, or assigned with no effect here).
         case consumed
@@ -725,14 +779,10 @@ final class MainSurfaceModel: ObservableObject {
     }
 
     /// Focus requests issued by the AppKit layer when a surface opens
-    /// (§4.5: list page -> search field, detail page -> conversation pane).
+    /// (§4.5: the search field).
     func requestInitialFocus() {
         let surface = visibleSurface ?? .popover
-        if list.columns == .one && list.page == .detail {
-            paneFocusRequests[surface, default: 0] += 1
-        } else {
-            searchFocusRequests[surface, default: 0] += 1
-        }
+        searchFocusRequests[surface, default: 0] += 1
     }
 
     /// The global hotkey opened the popover or brought the window forward
@@ -743,8 +793,8 @@ final class MainSurfaceModel: ObservableObject {
     }
 
     /// `Open in window` opened the window or `Open in popover` opened the
-    /// popover (§4.5 "popover" / "window", §8.73): with a selection on the
-    /// list page the list takes focus instead of the search field (Core
+    /// popover (§4.5 "popover" / "window", §8.73): with a selection the
+    /// list takes focus instead of the search field (Core
     /// decides — `UnifiedListEvent.openedBySurfaceSwitch`).
     func openedBySurfaceSwitch() {
         send(.openedBySurfaceSwitch)
@@ -911,6 +961,8 @@ final class MainSurfaceModel: ObservableObject {
                 sendMark(change)
             case .persistCollapsedSections(let sections):
                 CollapsedSections.save(sections, to: defaults)
+            case .persistPaneSize(let size):
+                defaults.set(size.rawValue, forKey: MainSurfaceDefaultsKeys.bottomPaneSize)
             case .showRowMenu(let key):
                 presentRowMenu(for: key)
             case .scrollListToTop:

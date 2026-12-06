@@ -219,10 +219,10 @@ final class UnifiedListMarkReadTests: XCTestCase {
         ]
     }
 
-    private func populated(columns: ColumnMode = .one, unreviewedA: Bool = true, unreviewedP: Bool = true)
+    private func populated(columns: PaneSetup = .listOnly, unreviewedA: Bool = true, unreviewedP: Bool = true)
         -> UnifiedListState {
         var state = UnifiedListState(home: UL.home, now: UL.now)
-        state.handle(.columnsChanged(columns))
+        state.apply(columns)
         state.handle(.agentsUpdated(agents(unreviewedA: unreviewedA, unreviewedP: unreviewedP)))
         state.handle(.historyDelivered([UL.summary("h1"), UL.summary("h2")], isFiltered: false))
         return state
@@ -346,7 +346,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
         let closedTimer = closed.markReadTimerID
         closed.handle(.surfaceHidden)
         XCTAssertNil(closed.markReadTimerID)
-        closed.handle(.columnsChanged(.two))
+        closed.handle(.layoutChanged(.right))
         closed.handle(.clockTicked(now: UL.now + 60))
         XCTAssertNil(closed.markReadTimerID, "a selection kept from before closing starts nothing")
         XCTAssertEqual(closed.selection?.key, undrivable)
@@ -361,7 +361,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
     }
 
     func testConversationPaneFocusAndSearchFocusDoNotMarkRead() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         state.handle(.rowClicked(undrivable))
         XCTAssertEqual(fire(&state), [.markRead(target: "process:4242")])
         // The flag rises again; focus moves around without a selecting
@@ -412,9 +412,9 @@ final class UnifiedListMarkReadTests: XCTestCase {
         XCTAssertEqual(fire(&double), [.markRead(target: "process:4242")])
 
         // Enter on a row that cannot be jumped to, on every page.
-        let pages: [(String, ColumnMode, Bool)] = [
-            ("one column, list page", .one, false), ("one column, detail page", .one, true),
-            ("two columns", .two, false),
+        let pages: [(String, PaneSetup, Bool)] = [
+            ("one column, list page", .listOnly, false), ("one column, detail page", .listOnly, true),
+            ("two columns", .right, false),
         ]
         for (name, columns, detail) in pages {
             var state = populated(columns: columns)
@@ -449,7 +449,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
              { $0.handle(.notificationClicked(target: "process:4242", hasSearchText: false)) }),
         ]
         for (name, operate) in cases {
-            var state = populated(columns: .two)
+            var state = populated(columns: .right)
             state.handle(.rowClicked(undrivable))
             state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1, pressedAt: 1))
             state.handle(.rowClicked(undrivable))
@@ -470,7 +470,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
     // MARK: - rekey
 
     func testRekeyCarriesTheSelectionAndKeepsTheTimer() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         state.handle(.rowClicked(undrivable))
         let timer = state.markReadTimerID
         let effects = state.handle(.targetRekeyed(from: "process:4242", to: "ghostty:/dev/ttys004"))
@@ -501,7 +501,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
     /// Without a rekey, a row whose target disappeared is the ended row:
     /// its selection does not move to a new target with the same session.
     func testARemovalCarriesNothingOver() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         state.handle(.rowClicked(undrivable))
         state.handle(.agentsUpdated([
             UL.agent("iterm2:A", session: "sa", unreviewed: true, createdAt: 20),
@@ -523,7 +523,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
     // MARK: - Notification click
 
     func testNotificationClickOpensTheRowFromAnyListState() {
-        var state = populated(columns: .one)
+        var state = populated(columns: .listOnly)
         // Running closed, searching, a detail page of another conversation.
         state.handle(.headingClicked(.running))
         state.handle(.queryValidityChanged(true))
@@ -532,7 +532,6 @@ final class UnifiedListMarkReadTests: XCTestCase {
         state.openDetailPage(.conversation(sessionID: "h1"))
         let effects = state.handle(.notificationClicked(target: "process:4242", hasSearchText: true))
         XCTAssertEqual(state.selection?.key, undrivable)
-        XCTAssertEqual(state.page, .list, "another conversation was shown: back to the list page")
         XCTAssertFalse(state.isSearching)
         XCTAssertTrue(state.isSectionShown(.running))
         XCTAssertTrue(effects.contains(.clearSearchText))

@@ -9,9 +9,9 @@ import XCTest
 final class ListSectionsTests: XCTestCase {
     /// Running: t1 (s1). Starred, in the stars' order: c, a, b. Recent: h1,
     /// h2. Search order (newest first): s1, h1, a, h2, b, c.
-    private func populated(columns: ColumnMode = .one, collapsed: Set<ListHeading> = []) -> UnifiedListState {
+    private func populated(columns: PaneSetup = .listOnly, collapsed: Set<ListHeading> = []) -> UnifiedListState {
         var state = UnifiedListState(home: UL.home, now: UL.now, stars: ["c", "a", "b"], collapsedSections: collapsed)
-        state.handle(.columnsChanged(columns))
+        state.apply(columns)
         state.handle(.agentsUpdated([UL.agent("t1", session: "s1")]))
         state.handle(.historyDelivered(browse, isFiltered: false))
         return state
@@ -354,7 +354,7 @@ final class ListSectionsTests: XCTestCase {
     }
 
     func testAHeadingClickKeepsTheFocusAndOtherSectionsSelection() {
-        var state = populated(columns: .two)
+        var state = populated(columns: .right)
         state.handle(.rowClicked(key("h1")))
         state.handle(.searchFieldFocusChanged(true))
         let effects = clickHeading(&state, .starred)
@@ -410,7 +410,6 @@ final class ListSectionsTests: XCTestCase {
         XCTAssertEqual(state.selection?.key, key("a"), "closing another section keeps it")
         clickHeading(&state, .starred)
         XCTAssertNil(state.selection)
-        XCTAssertEqual(state.page, .list, "the one-column detail page returns to the list page")
 
         var history = populated()
         history.handle(.rowClicked(key("h1")))
@@ -430,7 +429,6 @@ final class ListSectionsTests: XCTestCase {
         resume.openDetailPage(key("a"))
         resume.handle(.agentsUpdated([UL.agent("t1", session: "s1"), UL.agent("t2", session: "a")]))
         XCTAssertNil(resume.selection)
-        XCTAssertEqual(resume.page, .list)
 
         // A session that ends: the refetch puts its row in a closed section.
         var ended = populated(collapsed: [.recent])

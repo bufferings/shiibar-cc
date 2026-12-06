@@ -12,11 +12,13 @@ import Combine
 import ShiibarCcCore
 import SwiftUI
 
-/// List + footer (the header row above it is `HeaderRowView`, placed by
-/// `MainSurfaceView`). One column: the footer is the warning rows,
-/// the message line and the bottom panel (key hints + the selected row's
-/// buttons — §4.6 "bottom panel"). Two columns (the left column): the fixed
-/// footer with the key hints only (§4.5 "fixed footer").
+/// The list column (the header row above it is `HeaderRowView`, placed by
+/// `MainSurfaceView`). The right layout: the list and the fixed footer with
+/// the key hints (§4.5 "fixed footer"). The bottom layout: the list alone —
+/// the warning rows, the message line and the bottom panel sit at the
+/// surface's bottom, under the conversation pane (§4.6 "bottom panel").
+/// The list stays the first child in both layouts, so a layout switch keeps
+/// its scroll position.
 struct ListPageView: View {
     @ObservedObject var model: MainSurfaceModel
     let surface: MainSurface
@@ -24,10 +26,7 @@ struct ListPageView: View {
     var body: some View {
         VStack(spacing: 0) {
             ListBodyView(model: model, surface: surface)
-            if let panel = model.list.listBottomPanel {
-                PanelStatusLinesView(model: model)
-                BottomPanelView(model: model, panel: panel)
-            } else {
+            if model.layout(of: surface) == .right {
                 FixedFooterView(model: model, hints: model.list.footerHints)
             }
         }
@@ -40,15 +39,19 @@ struct ListPageView: View {
 /// row").
 enum HeaderRowButton: Equatable, Hashable {
     case refresh
+    /// The window's two layout icons (§4.5 "pane layout"), one control.
+    case layout
     case openInWindow
     case openInPopover
     case pin
     case menu
 
-    /// The tooltip; nil = none (the ⌄ chip has none).
+    /// The tooltip; nil = none (the ⌄ chip has none; each of the layout
+    /// control's two icons has its own — `PaneLayoutControl.tooltip`).
     var tooltip: String? {
         switch self {
         case .refresh: return RefreshButtonState.idle.tooltip
+        case .layout: return nil
         case .openInWindow: return "Open in window"
         case .openInPopover: return "Open in popover"
         case .pin: return "Keep on top"
@@ -58,11 +61,12 @@ enum HeaderRowButton: Equatable, Hashable {
 
     /// The buttons right of the search field, left to right (§4.5 "header
     /// row"): popover = Refresh / `Open in window` / ⌄; window = Refresh /
-    /// `Open in popover` / pin / ⌄. Refresh is always the leftmost.
+    /// the layout icons / `Open in popover` / pin / ⌄. Refresh is always the
+    /// leftmost; the window's controls of its own display follow it.
     static func buttons(for surface: MainSurface) -> [HeaderRowButton] {
         switch surface {
         case .popover: return [.refresh, .openInWindow, .menu]
-        case .window: return [.refresh, .openInPopover, .pin, .menu]
+        case .window: return [.refresh, .layout, .openInPopover, .pin, .menu]
         }
     }
 }
@@ -93,11 +97,10 @@ struct RefreshButtonState: Equatable {
     static let accessibilityLabel = "Refresh"
 }
 
-/// What the header row shows for a surface and column mode (§4.5 "header
-/// row"). In every case the search field fills the row up to the next
-/// element; in two columns the hit counter with ‹ › follows it while it is
-/// shown, so the field gets shorter by the counter and a gap. One and two
-/// columns differ only by the counter.
+/// What the header row shows for a surface (§4.5 "header row"). The search
+/// field fills the row up to the next element; the hit counter with ‹ ›
+/// follows it while it is shown, so the field gets shorter by the counter
+/// and a gap.
 struct HeaderRowLayout: Equatable {
     enum Element: Hashable {
         case trafficLightSpace
@@ -115,9 +118,9 @@ struct HeaderRowLayout: Equatable {
     /// `fullScreen`: the window is in full screen, where no traffic lights
     /// sit at the row's leading edge, so the search field starts at the
     /// normal padding.
-    init(surface: MainSurface, columns: ColumnMode, hitCounterAvailable: Bool, fullScreen: Bool = false) {
+    init(surface: MainSurface, hitCounterAvailable: Bool, fullScreen: Bool = false) {
         showsTrafficLightSpace = surface == .window && !fullScreen
-        showsHitCounter = surface == .window && columns == .two && hitCounterAvailable
+        showsHitCounter = hitCounterAvailable
         buttons = HeaderRowButton.buttons(for: surface)
     }
 
@@ -141,14 +144,11 @@ struct HeaderRowLayout: Equatable {
 }
 
 /// The header row (`HeaderRowLayout`). The search field stays at one place
-/// in the view tree in every column mode, so a column switch never builds
-/// a new one (it would take the latest focus request and move the focus).
+/// in the view tree in both layouts, so a layout switch never builds a new
+/// one (it would take the latest focus request and move the focus).
 struct HeaderRowView: View {
     @ObservedObject var model: MainSurfaceModel
     let surface: MainSurface
-    let columns: ColumnMode
-    /// The header row is under the one-column detail page.
-    let isCoveredByDetailPage: Bool
     @State private var menuAnchor: NSView?
     @Environment(\.surfaceScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -156,7 +156,6 @@ struct HeaderRowView: View {
     private var layout: HeaderRowLayout {
         HeaderRowLayout(
             surface: surface,
-            columns: columns,
             hitCounterAvailable: HeaderRowLayout.hitCounterAvailable(
                 conversationShowsMessages: conversationShowsMessages, hitCount: model.hits.count,
                 hasLoadError: model.paneLoadError != nil),
@@ -172,8 +171,8 @@ struct HeaderRowView: View {
         let layout = self.layout
         // Rendered from `elements`, so the tested order is the drawn one.
         // ForEach identifies each element by its value: the search field is
-        // `.searchField` in every column mode, so the same field stays when
-        // the hit counter comes and goes. The row's background drags the
+        // `.searchField` always, so the same field stays when the hit
+        // counter comes and goes. The row's background drags the
         // window from its empty parts (paddings, gaps, the traffic-light
         // space); the search field takes its own clicks.
         HStack(spacing: SurfaceMetrics.headerSpacing) {
@@ -201,7 +200,6 @@ struct HeaderRowView: View {
                 text: $model.query,
                 isEnabled: !model.list.isFullBuild,
                 focusToken: model.searchFocusRequests[surface] ?? 0,
-                isKeyViewLoopMember: !isCoveredByDetailPage,
                 scale: scale,
                 placeholder: model.list.searchPlaceholder
             )
@@ -217,8 +215,7 @@ struct HeaderRowView: View {
             // build disables the field (§4.6).
             .opacity(model.list.isFullBuild ? 0.5 : 1)
         case .hitCounter:
-            // §4.6 "hit navigation": the same counter and ‹ › as the
-            // one-column find bar.
+            // §4.6 "hit navigation": the counter and ‹ ›.
             HStack(spacing: SurfaceMetrics.headerSpacing) {
                 Text(model.hitCounterText ?? "")
                     .foregroundStyle(SurfaceColors.secondary)
@@ -252,6 +249,10 @@ struct HeaderRowView: View {
             .disabled(!state.isEnabled)
             .help(state.tooltip)
             .accessibilityLabel(RefreshButtonState.accessibilityLabel)
+        case .layout:
+            PaneLayoutControl(selected: model.windowLayout, isKey: model.list.isSurfaceKey) { layout in
+                model.layoutClicked(layout)
+            }
         case .openInWindow:
             Button { model.openInWindowClicked() } label: {
                 SurfaceIconView(icon: .window, size: scale.headerIcon, lineWidth: scale.headerIconLine)
@@ -327,7 +328,7 @@ struct ListBodyView: View {
                 }
                 ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
                     let gap = ListBlockSpacing.gap(before: index, in: blocks, scale: scale)
-                    let topLine = ListBlockSpacing.drawsBandTopLine(at: index, columns: list.columns)
+                    let topLine = ListBlockSpacing.drawsBandTopLine(at: index, layout: model.layout(of: surface))
                     switch block {
                     case .heading(let heading):
                         SectionHeaderView(heading: heading, drawsTopLine: topLine, model: model)
@@ -374,8 +375,7 @@ struct ListBodyView: View {
         }
         // Over the visible list, not in the content: it moves nothing.
         .overlay(alignment: .top) {
-            // The popover always shows one column (§4.5).
-            ListTopEdgeLineView(edge: scroller.topEdge, columns: surface == .popover ? .one : list.columns)
+            ListTopEdgeLineView(edge: scroller.topEdge, layout: model.layout(of: surface))
         }
         .overlay(alignment: .topLeading) { CardDragGhostView(model: model, overlay: dragOverlay) }
         .overlay(alignment: .topLeading) { DragRefusalTipView(model: model, overlay: dragOverlay) }
@@ -429,10 +429,10 @@ enum ListBlockSpacing {
     }
 
     /// Whether the band at `index` draws its top line: not the first band in
-    /// two columns, where the line under the header row is the boundary
+    /// the right layout, where the line under the header row is the boundary
     /// (§4.5 "the list has three sections").
-    static func drawsBandTopLine(at index: Int, columns: ColumnMode) -> Bool {
-        !(index == 0 && columns == .two)
+    static func drawsBandTopLine(at index: Int, layout: PaneLayout) -> Bool {
+        !(index == 0 && layout == .right)
     }
 
     private static func margins(_ block: ListBlock, scale: SurfaceScale) -> (top: CGFloat, bottom: CGFloat) {
@@ -793,8 +793,8 @@ final class ListScroller: ObservableObject {
         case .leftMouseDown:
             press = nil
             dragOverlay?.setTip(nil)
-            // Only a press on a row on screen: not on the one-column detail
-            // page over the list, and not on a row scrolled out of the
+            // Only a press on a row on screen: not while a maximized bottom
+            // pane hides the list, and not on a row scrolled out of the
             // list's visible area (under the header row or the footer).
             guard !isDragging, model.list.isListVisible,
                   let point = contentPoint(event.locationInWindow), isInsideList(point),
@@ -1009,16 +1009,16 @@ final class ListTopEdge: ObservableObject {
 }
 
 /// The 1pt separator-color line at the list's top edge while the content's
-/// top is above it, in one column only (§4.5, §9; Core decides): a frame of
-/// rows cut off there would otherwise read as continuing under the header
-/// row. Drawn over the list, so it moves no content and takes no mouse
-/// events.
+/// top is above it, in the bottom layout only (§4.5, §9; Core decides): a
+/// frame of rows cut off there would otherwise read as continuing under the
+/// header row. Drawn over the list, so it moves no content and takes no
+/// mouse events.
 private struct ListTopEdgeLineView: View {
     @ObservedObject var edge: ListTopEdge
-    let columns: ColumnMode
+    let layout: PaneLayout
 
     var body: some View {
-        if ListViewport.drawsTopEdgeLine(isScrolledFromTop: edge.isScrolledFromTop, columns: columns) {
+        if ListViewport.drawsTopEdgeLine(isScrolledFromTop: edge.isScrolledFromTop, layout: layout) {
             Rectangle()
                 .fill(SurfaceColors.line)
                 .frame(height: 1)
@@ -1690,7 +1690,7 @@ struct StarView: View {
 // MARK: - Fixed footer
 
 /// Warning rows, the message line, and the key hints (§4.5 "fixed footer"):
-/// the two-column left column's footer.
+/// the right layout's list column footer.
 struct FixedFooterView: View {
     @ObservedObject var model: MainSurfaceModel
     let hints: [KeyHint]
@@ -1711,7 +1711,7 @@ struct FixedFooterView: View {
 }
 
 /// The warning rows and the message line (shared by the fixed footer and
-/// the one-column pages' bottom panels — §4.5).
+/// the bottom layout's bottom panel — §4.5).
 struct StatusLinesView: View {
     @ObservedObject var model: MainSurfaceModel
     @Environment(\.surfaceScale) private var scale

@@ -11,7 +11,7 @@ import Foundation
 public enum MainSurfaceDefaultsKeys {
     /// Remembered popover height (points, Double).
     public static let popoverHeight = "cc.shiibar.popoverHeight"
-    /// Remembered two-column list column width (points, Double). Absent
+    /// Remembered right-layout list column width (points, Double). Absent
     /// while the width follows the text size (§4.5 "column boundary drag").
     public static let listColumnWidth = "cc.shiibar.listColumnWidth"
     /// Window pin ("Keep on top"), Bool.
@@ -22,6 +22,17 @@ public enum MainSurfaceDefaultsKeys {
     /// The surface form (`SurfaceForm` raw value: popover, window), String
     /// (§4.5 "surface form").
     public static let surfaceForm = "cc.shiibar.surfaceForm"
+    /// Where the window shows the conversation pane (`PaneLayout` raw
+    /// value: right, bottom), String (§4.5 "pane layout"). The popover
+    /// always shows it at the bottom and does not read this.
+    public static let paneLayout = "cc.shiibar.paneLayout"
+    /// The bottom pane's step (`PaneSize` raw value: minimized, normal,
+    /// maximized), String (§4.5 "bottom pane").
+    public static let bottomPaneSize = "cc.shiibar.bottomPaneSize"
+    /// The bottom pane's height at the normal step, as a fraction of the
+    /// area between the header row and the bottom panel, Double (§4.5
+    /// "bottom pane").
+    public static let bottomPaneFraction = "cc.shiibar.bottomPaneFraction"
     /// `NSWindow.setFrameAutosaveName` for the single window.
     public static let mainWindowFrameAutosaveName = "cc.shiibar.mainWindow"
 }
@@ -75,37 +86,147 @@ public enum RecentDisplayLimit {
     public static let maxRows = 100
 }
 
-/// Column count of the single layout (§4.5 "switching by width").
-public enum ColumnMode: Equatable, Sendable {
-    /// List page and detail page, one at a time. The popover is always this.
-    case one
-    /// List column on the left, conversation pane on the right.
-    case two
+/// Where the conversation pane sits next to the list (§4.5 "pane
+/// layout", §8.78). The window shows the one the user picked with the
+/// header row's two icons; the popover is always `.bottom`. The window's
+/// width never switches it.
+public enum PaneLayout: String, Equatable, Sendable {
+    /// The list on the left, the conversation pane on the right.
+    case right
+    /// The list on top, the conversation pane below it.
+    case bottom
 
-    /// §4.5 / §9: the window shows two columns at or above this content
-    /// width: the list column's minimum plus the right column's minimum
-    /// (280 + 320 = 600pt). Neither the text size nor a remembered list
-    /// column width moves it.
-    public static let twoColumnMinimumWidth: Double = ListColumnWidth.minimum + ListColumnWidth.paneMinimum
+    /// §4.5: the window's layout without a stored value, or with an
+    /// invalid one.
+    public static let windowDefault: PaneLayout = .right
 
-    /// The column mode for a window content width (two columns at
-    /// `twoColumnMinimumWidth` or wider, one column below). The popover
-    /// never calls this — it is always `.one`.
-    public static func forWindowWidth(_ width: Double) -> ColumnMode {
-        width >= twoColumnMinimumWidth ? .two : .one
+    /// The layout a stored UserDefaults entry stands for: the window's
+    /// default for a missing entry, a non-string value, or a string that
+    /// names no layout. The caller does not write the result back.
+    public static func fromStored(_ stored: Any?) -> PaneLayout {
+        guard let raw = stored as? String, let layout = PaneLayout(rawValue: raw) else { return windowDefault }
+        return layout
+    }
+}
+
+/// The bottom pane's step (§4.5 "bottom pane"). The title row's ⌄ / ⌃ and
+/// ⌘↓ / ⌘↑ move it one step at a time; a divider drag sets it from where
+/// the divider is released.
+public enum PaneSize: String, Equatable, Sendable {
+    /// Only the divider band stays under the list.
+    case minimized
+    /// The pane at the remembered height (`BottomPane.defaultFraction`
+    /// without one).
+    case normal
+    /// The pane fills the area under the header row; the list is hidden.
+    case maximized
+
+    /// §4.5: the step without a stored value, or with an invalid one.
+    public static let defaultSize: PaneSize = .normal
+
+    /// One step down (⌄, ⌘↓): maximized -> normal -> minimized. Minimized
+    /// stays.
+    public var steppedDown: PaneSize {
+        switch self {
+        case .maximized: return .normal
+        case .normal, .minimized: return .minimized
+        }
+    }
+
+    /// One step up (⌃, ⌘↑): minimized -> normal -> maximized. Maximized
+    /// stays.
+    public var steppedUp: PaneSize {
+        switch self {
+        case .minimized: return .normal
+        case .normal, .maximized: return .maximized
+        }
+    }
+
+    /// The step a stored UserDefaults entry stands for (the default for a
+    /// missing or invalid entry). The caller does not write it back.
+    public static func fromStored(_ stored: Any?) -> PaneSize {
+        guard let raw = stored as? String, let size = PaneSize(rawValue: raw) else { return defaultSize }
+        return size
+    }
+}
+
+/// The bottom pane's geometry (§4.5 "bottom pane", §9). Heights are of the
+/// pane block: the divider band, the title row and the messages. The area
+/// is the height between the header row and the bottom panel.
+public enum BottomPane {
+    /// §9: the divider band's thickness, its 1pt lines at both edges
+    /// included. The right layout's vertical band has the same thickness.
+    public static let bandThickness: Double = 9
+    /// §9: the grip at the band's center (along the band, across it).
+    public static let gripLength: Double = 28
+    public static let gripThickness: Double = 3
+    /// §9: the normal step's height without a remembered one, and the
+    /// height a double click on the band goes back to.
+    public static let defaultFraction: Double = 0.5
+    /// §9: a drag released within this distance of either end minimizes or
+    /// maximizes the pane instead of stopping there.
+    public static let snapDistance: Double = 28
+    /// §9: a press on the band moves this far before it counts as a drag;
+    /// a press released sooner is a click.
+    public static let dragStartDistance: Double = 4
+
+    /// The remembered fraction a stored UserDefaults entry stands for: nil
+    /// for a missing entry, a non-number (a Boolean included), or a number
+    /// outside (0, 1].
+    public static func fractionFromStored(_ stored: Any?) -> Double? {
+        guard let number = stored as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let value = number.doubleValue
+        guard value.isFinite, value > 0, value <= 1 else { return nil }
+        return value
+    }
+
+    /// The pane block's height for a step. `minimumHeight` is the band and
+    /// the title row together: the normal step never shows less, and never
+    /// more than the area.
+    public static func height(size: PaneSize, fraction: Double, area: Double, minimumHeight: Double) -> Double {
+        switch size {
+        case .minimized: return min(bandThickness, area)
+        case .maximized: return area
+        case .normal: return max(min(fraction * area, area), min(minimumHeight, area))
+        }
+    }
+
+    /// Where a divider drag released at `height` leaves the pane: minimized
+    /// within `snapDistance` above `minimumHeight`, maximized within
+    /// `snapDistance` of the area's top, else the normal step at that
+    /// height (the new fraction). A minimized or maximized result keeps the
+    /// remembered fraction (nil).
+    public static func release(height: Double, area: Double, minimumHeight: Double) -> (size: PaneSize, fraction: Double?) {
+        guard area > 0 else { return (.normal, nil) }
+        if height < minimumHeight + snapDistance { return (.minimized, nil) }
+        if height > area - snapDistance { return (.maximized, nil) }
+        return (.normal, height / area)
     }
 }
 
 /// Window and layout sizes (§9).
 public enum MainWindowMetrics {
-    /// §9: first-open window size (centered on the display, §4.5).
+    /// §9: first-open window size (centered on the display, §4.5). In the
+    /// right layout the window opens at least `minimumWidth(for:)` wide.
     public static let initialWidth: Double = 420
     public static let initialHeight: Double = 640
-    /// §9: minimum window size.
+    /// §9: minimum window size in the bottom layout.
     public static let minimumWidth: Double = 360
     public static let minimumHeight: Double = 300
-    /// §9: page slide duration (ease-in-out) in one-column mode.
-    public static let pageSlideSeconds: Double = 0.22
+    /// §9: the right layout's minimum window width: the list column's
+    /// minimum plus the conversation pane's minimum (240 + 280 = 520pt).
+    public static let rightLayoutMinimumWidth: Double = ListColumnWidth.minimum + ListColumnWidth.paneMinimum
+
+    /// The minimum content width for a layout (§4.5 "pane layout").
+    public static func minimumWidth(for layout: PaneLayout) -> Double {
+        layout == .right ? rightLayoutMinimumWidth : minimumWidth
+    }
+
+    /// The first-open content width for a layout.
+    public static func initialWidth(for layout: PaneLayout) -> Double {
+        max(initialWidth, minimumWidth(for: layout))
+    }
 
     /// A proposed window frame size clamped to the frame size of the minimum
     /// content size (§9), width and height independently. The window
@@ -213,29 +334,28 @@ public struct PopoverHeightDrag: Equatable, Sendable {
     }
 }
 
-/// The two-column list column width (§4.5 "switching by width" / "column
+/// The right layout's list column width (§4.5 "pane layout" / "column
 /// boundary drag", §8.53, §9). Without a remembered width the column takes
 /// the default width, which follows the text size; a remembered width wins
-/// over the text size. The two-column threshold
-/// (`ColumnMode.twoColumnMinimumWidth`) depends on neither. Everything here
-/// is used in two columns only.
+/// over the text size. The right layout's minimum window width
+/// (`MainWindowMetrics.rightLayoutMinimumWidth`) depends on neither.
+/// Everything here is used in the right layout only.
 public enum ListColumnWidth {
     /// §9: the narrowest list column.
-    public static let minimum: Double = 280
-    /// §9: the right column keeps at least this width, the 1pt boundary
-    /// line included, so the widest list column is the window width minus
-    /// this. Independent of the window's minimum width.
-    public static let paneMinimum: Double = 320
-    /// §9: the drag area's width, centered on the 1pt boundary line (4pt
-    /// on each side).
-    public static let dragAreaWidth: Double = 8
+    public static let minimum: Double = 240
+    /// §9: the conversation pane keeps at least this width, the divider
+    /// band included, so the widest list column is the window width minus
+    /// this.
+    public static let paneMinimum: Double = 280
+    /// §9: the drag area is the vertical divider band itself.
+    public static let dragAreaWidth: Double = BottomPane.bandThickness
 
     /// The default width: the text size's list column width (420pt at 13).
     public static func defaultWidth(textSize: TextSize) -> Double {
         textSize.listColumnWidth
     }
 
-    /// The widest list column for a window content width (the right column
+    /// The widest list column for a window content width (the pane
     /// keeps `paneMinimum`).
     public static func maximum(windowWidth: Double) -> Double {
         windowWidth - paneMinimum
@@ -261,8 +381,8 @@ public enum ListColumnWidth {
 
     /// The width to show (§4.5): the remembered width, or the default width
     /// when nothing is remembered, clamped into the range for the window
-    /// width (between the two-column threshold and the default width + the
-    /// right column's minimum, the default gives way too). No side effects:
+    /// width (below the default width + the pane's minimum, the default
+    /// gives way too). No side effects:
     /// the clamped value is never persisted, so widening the window brings
     /// the remembered or default width back.
     public static func shown(remembered: Double?, windowWidth: Double, textSize: TextSize) -> Double {

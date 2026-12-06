@@ -14,10 +14,10 @@ final class ConversationPaneReloadTests: XCTestCase {
     /// selected row's conversation.
     private func state(
         agents: [Agent], history: [ConversationSummary] = [], select key: UnifiedRowKey? = nil,
-        columns: ColumnMode = .two
+        columns: PaneSetup = .right
     ) -> UnifiedListState {
         var state = UnifiedListState(home: UL.home, now: UL.now)
-        state.handle(.columnsChanged(columns))
+        state.apply(columns)
         state.handle(.agentsUpdated(agents))
         state.handle(.historyDelivered(history, isFiltered: false))
         if let key { state.handle(.rowClicked(key)) }
@@ -110,8 +110,7 @@ final class ConversationPaneReloadTests: XCTestCase {
 
     func testTheOneColumnListPageShowsNoPaneSoNoTrigger() {
         let start = state(agents: [UL.agent(target, status: .working, session: "s1")],
-                          select: .running(target: target), columns: .one)
-        XCTAssertEqual(start.page, .list)
+                          select: .running(target: target), columns: .listOnly)
         XCTAssertNil(ConversationPaneReload.statusChangeTrigger(
             before: start, after: updated(start, to: [UL.agent(target, status: .idle, session: "s1")])))
     }

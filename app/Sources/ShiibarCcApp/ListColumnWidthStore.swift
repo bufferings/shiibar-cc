@@ -1,8 +1,8 @@
-// The remembered two-column list column width and the boundary drag in
+// The remembered right-layout list column width and the band drag in
 // progress (DESIGN.md §4.5 "column boundary drag", §8.53, §9). The width
 // arithmetic and the stored-value interpretation live in
 // ShiibarCcCore.ListColumnWidth; this object owns the UserDefaults IO and
-// publishes what the window's two-column layout shows.
+// publishes what the window's right layout shows.
 
 import Combine
 import Foundation
@@ -26,14 +26,14 @@ final class ListColumnWidthStore: ObservableObject {
     }
 
     /// The list column width to show for a window content width. A drag's
-    /// width is clamped again here, so the right column keeps its minimum
+    /// width is clamped again here, so the pane keeps its minimum
     /// when the window width changes without a pointer move.
     func shownWidth(windowWidth: Double, textSize: TextSize) -> Double {
         if let drag { return ListColumnWidth.clamp(drag.width, windowWidth: windowWidth) }
         return ListColumnWidth.shown(remembered: remembered, windowWidth: windowWidth, textSize: textSize)
     }
 
-    /// Mouse-down on the boundary: the drag starts from the width shown now.
+    /// Mouse-down on the band: the drag starts from the width shown now.
     func beginDrag(windowWidth: Double, textSize: TextSize) {
         drag = ListColumnWidthDrag(startWidth: shownWidth(windowWidth: windowWidth, textSize: textSize))
     }
@@ -65,15 +65,14 @@ final class ListColumnWidthStore: ObservableObject {
         }
     }
 
-    /// The layout left two columns during a drag (the window narrowed below
-    /// the two-column width), or the window or the drag area went away: the
-    /// drag ends and nothing is remembered (§4.5).
+    /// The window left the right layout during a drag, or the window or the
+    /// drag area went away: the drag ends and nothing is remembered (§4.5).
     func cancelDrag() {
         guard drag != nil else { return }
         drag = nil
     }
 
-    /// Double-click on the boundary: erase the remembered width; the column
+    /// Double-click on the band: erase the remembered width; the column
     /// returns to the default width, without an animation, and follows the
     /// text size again. With nothing remembered, nothing happens.
     func resetToDefault() {

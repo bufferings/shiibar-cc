@@ -18,8 +18,8 @@ public struct TextSize: Equatable, Hashable, Sendable {
     public static let base = 13
     public static let `default` = TextSize(clamping: base)
 
-    /// §4.5 / §9: the popover width and the two-column list column width at
-    /// the base size.
+    /// §4.5 / §9: the popover width and the right layout's default list
+    /// column width at the base size.
     public static let surfaceWidthAtBase: Double = 420
 
     /// The body text size in points, always within `minimum...maximum`.
@@ -108,7 +108,7 @@ public struct TextSize: Equatable, Hashable, Sendable {
         (Self.surfaceWidthAtBase * ratio).rounded(.toNearestOrAwayFromZero)
     }
 
-    /// §4.5 / §9: the default list column width in two columns, the same
-    /// value as the popover width.
+    /// §4.5 / §9: the default list column width in the right layout, the
+    /// same value as the popover width.
     public var listColumnWidth: Double { popoverWidth }
 }
