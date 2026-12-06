@@ -392,7 +392,7 @@ final class MainSurfaceModel: ObservableObject {
             .dropFirst()
             .sink { [weak self] size in
                 // The list column's width follows the text size in
-                // `SurfaceColumns`; the layout does not.
+                // `PaneSplitView`; the layout does not.
                 guard let self else { return }
                 if self.webPaneCreated {
                     self.webPane.setTextSize(Double(size.points))

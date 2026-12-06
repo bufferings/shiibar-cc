@@ -4,8 +4,8 @@ import XCTest
 @testable import ConversationsWebPaneKit
 
 /// Keyboard scrolling of the message surface (DESIGN.md §4.5 "key
-/// operations": on the one-column detail page ↑ / ↓ scroll the conversation,
-/// like Space and Page Up / Page Down). The scroller is the inner `#doc`
+/// operations": with the conversation pane focused ↑ / ↓ scroll the
+/// conversation, like Space and Page Up / Page Down). The scroller is the inner `#doc`
 /// element, which WebKit only scrolls from the keyboard while it (or
 /// something inside it) is focused — the page focuses it on the first key
 /// that arrives with nothing focused. The window is ordered on screen, fully

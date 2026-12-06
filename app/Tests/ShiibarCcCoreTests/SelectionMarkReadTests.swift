@@ -257,10 +257,10 @@ final class UnifiedListMarkReadTests: XCTestCase {
                 return $0.handle(.enterFromSearchField)
             }, expected: "iterm2:A"),
             Case(name: "Enter with list focus", select: { $0.handle(.selectFirstRow) }, expected: "iterm2:A"),
-            Case(name: "next conversation on the detail page", select: { state in
-                state.openDetailPage(.running(target: "iterm2:A"))
+            Case(name: "↓ to the next row", select: { state in
+                state.handle(.rowClicked(.running(target: "iterm2:A")))
                 state.handle(.markReadDue(id: state.markReadTimerID ?? -1))
-                return state.handle(.nextConversation)
+                return state.handle(.moveDown)
             }, expected: "process:4242"),
             Case(name: "notification click",
                  select: { $0.handle(.notificationClicked(target: "process:4242", hasSearchText: false)) },
@@ -411,18 +411,11 @@ final class UnifiedListMarkReadTests: XCTestCase {
         XCTAssertEqual(double.handle(.markReadDue(id: firstTimer ?? -1)), [], "the earlier timer was replaced")
         XCTAssertEqual(fire(&double), [.markRead(target: "process:4242")])
 
-        // Enter on a row that cannot be jumped to, on every page.
-        let pages: [(String, PaneSetup, Bool)] = [
-            ("one column, list page", .listOnly, false), ("one column, detail page", .listOnly, true),
-            ("two columns", .right, false),
-        ]
-        for (name, columns, detail) in pages {
-            var state = populated(columns: columns)
-            if detail {
-                state.openDetailPage(undrivable)
-            } else {
-                state.handle(.rowClicked(undrivable))
-            }
+        // Enter on a row that cannot be jumped to, in every pane setup.
+        for setup in PaneSetup.allCases {
+            let name = "\(setup)"
+            var state = populated(columns: setup)
+            state.handle(.rowClicked(undrivable))
             let before = state.markReadTimerID
             state.perform(.showConversation)
             XCTAssertNotNil(state.markReadTimerID, name)
@@ -524,12 +517,12 @@ final class UnifiedListMarkReadTests: XCTestCase {
 
     func testNotificationClickOpensTheRowFromAnyListState() {
         var state = populated(columns: .listOnly)
-        // Running closed, searching, a detail page of another conversation.
+        // Running closed, searching, the pane showing another conversation.
         state.handle(.headingClicked(.running))
         state.handle(.queryValidityChanged(true))
         state.handle(.historyDelivered([UL.summary("h1")], isFiltered: true))
         XCTAssertFalse(state.runningRows.contains { $0.id == undrivable }, "the filtered result hides it")
-        state.openDetailPage(.conversation(sessionID: "h1"))
+        state.showPane(.conversation(sessionID: "h1"))
         let effects = state.handle(.notificationClicked(target: "process:4242", hasSearchText: true))
         XCTAssertEqual(state.selection?.key, undrivable)
         XCTAssertFalse(state.isSearching)
@@ -555,12 +548,12 @@ final class UnifiedListMarkReadTests: XCTestCase {
         XCTAssertEqual(state.selection?.key, undrivable)
     }
 
-    func testNotificationClickKeepsTheDetailPageOfTheSameConversationAndTheSelection() {
-        var detail = populated()
-        detail.openDetailPage(undrivable)
-        let effects = detail.handle(.notificationClicked(target: "process:4242", hasSearchText: false))
-        XCTAssertEqual(detail.page, .detail)
-        XCTAssertEqual(detail.selection?.key, undrivable)
+    func testNotificationClickKeepsThePaneOfTheSameConversationAndTheSelection() {
+        var shown = populated()
+        shown.showPane(undrivable)
+        let effects = shown.handle(.notificationClicked(target: "process:4242", hasSearchText: false))
+        XCTAssertEqual(shown.selection?.key, undrivable)
+        XCTAssertEqual(shown.paneSize, .normal)
         XCTAssertFalse(effects.contains(.clearSearchText))
 
         // Already selected (active): stays selected; the timer starts over.

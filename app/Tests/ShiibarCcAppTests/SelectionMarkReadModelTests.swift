@@ -26,6 +26,7 @@ final class SelectionMarkReadModelTests: XCTestCase {
     override func setUp() {
         super.setUp()
         defaults = InMemoryDefaults()
+        defaults.startWithTheListOnly()
     }
 
     private func makeModel() -> MainSurfaceModel {
@@ -143,31 +144,31 @@ final class SelectionMarkReadModelTests: XCTestCase {
         XCTAssertEqual(seenCommands, [.seen(target: undrivable)])
     }
 
-    /// §4.5: keys and focus changes on the conversation pane (detail page)
+    /// §4.5: keys that scroll the conversation pane and focus changes
     /// never mark read.
     func testConversationPaneKeysDoNotMarkRead() {
         let model = makeModel()
         open(model, agents: agents())
         model.rowClicked(.running(target: jumpable))
         spy.markReadTimers[0].action()
-        model.viewClicked()
-        XCTAssertEqual(model.list.page, .detail)
+        model.paneBandClicked()
+        XCTAssertEqual(model.list.paneSize, .normal)
         model.agentsUpdated(agents())
         let before = spy.markReadTimers.count
-        XCTAssertEqual(key(model, .downArrow), .passToConversationPane)
-        XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: " ")), .passThrough)
+        XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: " ")), .passToConversationPane)
+        XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: "\u{F72D}")), .passToConversationPane)
         model.searchFieldFocusChanged(surface: .popover, focused: false)
         XCTAssertEqual(spy.markReadTimers.count, before)
         XCTAssertEqual(seenCommands.count, 1, "only the first selection's seen")
     }
 
     /// §4.5: Enter on a row that cannot be jumped to starts the timer over,
-    /// on the one-column detail page too.
+    /// with the bottom pane open too.
     func testEnterOnARowThatCannotJumpStartsOver() {
         let model = makeModel()
         open(model, agents: agents())
         model.rowClicked(.running(target: undrivable))
-        model.viewClicked()
+        model.paneBandClicked()
         XCTAssertEqual(key(model, .returnKey), .consumed)
         XCTAssertEqual(spy.markReadTimers.count, 2)
         spy.markReadTimers[0].action()

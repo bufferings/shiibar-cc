@@ -14,7 +14,7 @@ final class HeaderRowAndMenuTests: XCTestCase {
     /// Refresh is always the leftmost of the buttons.
     func testHeaderRowButtonOrderPerSurface() {
         XCTAssertEqual(HeaderRowButton.buttons(for: .popover), [.refresh, .openInWindow, .menu])
-        XCTAssertEqual(HeaderRowButton.buttons(for: .window), [.refresh, .openInPopover, .pin, .menu])
+        XCTAssertEqual(HeaderRowButton.buttons(for: .window), [.refresh, .layout, .openInPopover, .pin, .menu])
     }
 
     func testHeaderRowTooltips() {
@@ -23,6 +23,7 @@ final class HeaderRowAndMenuTests: XCTestCase {
         XCTAssertEqual(HeaderRowButton.openInPopover.tooltip, "Open in popover")
         XCTAssertEqual(HeaderRowButton.pin.tooltip, "Keep on top")
         XCTAssertNil(HeaderRowButton.menu.tooltip)
+        XCTAssertNil(HeaderRowButton.layout.tooltip, "each layout icon has its own tooltip")
     }
 
     /// Idle: enabled, `Refresh (⌘R)`, still. Running: disabled (no second
@@ -86,50 +87,43 @@ final class HeaderRowAndMenuTests: XCTestCase {
 
     // MARK: - Header row layout
 
-    func testOneColumnLayouts() {
-        let popover = HeaderRowLayout(surface: .popover, columns: .one, hitCounterAvailable: true)
-        XCTAssertEqual(popover.elements, [.searchField, .button(.refresh), .button(.openInWindow), .button(.menu)],
-                       "the counter stays in the detail page's find bar")
+    /// The popover's row and the window's row; the window adds the
+    /// layout icons between Refresh and `Open in popover`. The counter
+    /// shows on both surfaces while it is available.
+    func testHeaderRowLayouts() {
+        let popover = HeaderRowLayout(surface: .popover, hitCounterAvailable: false)
+        XCTAssertEqual(popover.elements, [.searchField, .button(.refresh), .button(.openInWindow), .button(.menu)])
+        let popoverWithHits = HeaderRowLayout(surface: .popover, hitCounterAvailable: true)
+        XCTAssertEqual(popoverWithHits.elements,
+                       [.searchField, .hitCounter, .button(.refresh), .button(.openInWindow), .button(.menu)])
 
-        let narrowWindow = HeaderRowLayout(surface: .window, columns: .one, hitCounterAvailable: true)
-        XCTAssertEqual(narrowWindow.elements, [
-            .trafficLightSpace, .searchField, .button(.refresh), .button(.openInPopover), .button(.pin), .button(.menu),
+        let window = HeaderRowLayout(surface: .window, hitCounterAvailable: false)
+        XCTAssertEqual(window.elements, [
+            .trafficLightSpace, .searchField,
+            .button(.refresh), .button(.layout), .button(.openInPopover), .button(.pin), .button(.menu),
+        ])
+        let withHits = HeaderRowLayout(surface: .window, hitCounterAvailable: true)
+        XCTAssertEqual(withHits.elements, [
+            .trafficLightSpace, .searchField, .hitCounter,
+            .button(.refresh), .button(.layout), .button(.openInPopover), .button(.pin), .button(.menu),
         ])
     }
 
-    /// Two columns differ from one only by the counter (the field fills
-    /// the row in both).
-    func testTwoColumnLayout() {
-        let withHits = HeaderRowLayout(surface: .window, columns: .two, hitCounterAvailable: true)
-        XCTAssertEqual(withHits.elements, [
-            .trafficLightSpace, .searchField, .hitCounter,
-            .button(.refresh), .button(.openInPopover), .button(.pin), .button(.menu),
-        ])
-        let withoutHits = HeaderRowLayout(surface: .window, columns: .two, hitCounterAvailable: false)
-        XCTAssertEqual(withoutHits.elements,
-                       HeaderRowLayout(surface: .window, columns: .one, hitCounterAvailable: false).elements)
+    /// The layout icons: right first, then bottom, each with its tooltip.
+    func testLayoutControlOrderAndTooltips() {
+        XCTAssertEqual(PaneLayoutControl.order, [.right, .bottom])
+        XCTAssertEqual(PaneLayoutControl.tooltip(.right), "Conversation on the right")
+        XCTAssertEqual(PaneLayoutControl.tooltip(.bottom), "Conversation at the bottom")
     }
 
     /// In full screen no traffic lights sit at the window's leading edge:
     /// the search field starts at the normal padding, and every other
     /// element stays as in a normal window.
     func testFullScreenWindowHasNoTrafficLightSpace() {
-        let oneColumn = HeaderRowLayout(surface: .window, columns: .one, hitCounterAvailable: true, fullScreen: true)
-        XCTAssertEqual(oneColumn.elements, [
-            .searchField, .button(.refresh), .button(.openInPopover), .button(.pin), .button(.menu),
-        ])
-        let twoColumns = HeaderRowLayout(surface: .window, columns: .two, hitCounterAvailable: true, fullScreen: true)
-        XCTAssertEqual(twoColumns.elements, [
-            .searchField, .hitCounter,
-            .button(.refresh), .button(.openInPopover), .button(.pin), .button(.menu),
-        ])
-        let twoColumnsNoHits = HeaderRowLayout(surface: .window, columns: .two, hitCounterAvailable: false, fullScreen: true)
-        XCTAssertEqual(twoColumnsNoHits.elements, oneColumn.elements)
-
-        for columns in [ColumnMode.one, .two] {
-            let normal = HeaderRowLayout(surface: .window, columns: columns, hitCounterAvailable: true, fullScreen: false)
+        for hits in [false, true] {
+            let normal = HeaderRowLayout(surface: .window, hitCounterAvailable: hits, fullScreen: false)
             XCTAssertEqual(normal.elements.first, .trafficLightSpace, "outside full screen the space stays")
-            let full = HeaderRowLayout(surface: .window, columns: columns, hitCounterAvailable: true, fullScreen: true)
+            let full = HeaderRowLayout(surface: .window, hitCounterAvailable: hits, fullScreen: true)
             XCTAssertEqual(full.elements, Array(normal.elements.dropFirst()), "only the space goes")
         }
     }

@@ -47,6 +47,7 @@ final class ListDragTrackingTests: XCTestCase {
     private func makeTracker(stars: [String] = ["a", "b"]) throws -> Tracker {
         _ = NSApplication.shared
         defaults = InMemoryDefaults()
+        defaults.startWithTheListOnly()
         buttons = 1
         clock = 100
         requester = StubDaemonRequester()
@@ -253,11 +254,10 @@ final class ListDragTrackingTests: XCTestCase {
         XCTAssertNil(t.model.list.dragRefusal)
     }
 
-    func testAPressWhileTheDetailPageCoversTheListStartsNoDrag() throws {
+    func testAPressWhileTheMaximizedPaneCoversTheListStartsNoDrag() throws {
         let t = try makeTracker()
-        t.model.windowColumnsChanged(.one)
         t.model.rowClicked(.conversation(sessionID: "a"))
-        t.model.viewClicked()
+        t.model.paneTitleDoubleClicked()
         XCTAssertFalse(t.model.list.isListVisible)
         t.scroller.handleMouse(try event(.leftMouseDown, x: 100, y: 50, in: t.window))
         t.scroller.handleMouse(try event(.leftMouseDragged, x: 100, y: 60, in: t.window))

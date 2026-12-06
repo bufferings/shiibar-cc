@@ -16,7 +16,13 @@ final class MainSurfaceTests: XCTestCase {
         XCTAssertEqual(MainWindowMetrics.initialHeight, 640)
         XCTAssertEqual(MainWindowMetrics.minimumWidth, 360)
         XCTAssertEqual(MainWindowMetrics.minimumHeight, 300)
-        XCTAssertEqual(MainWindowMetrics.pageSlideSeconds, 0.22)
+        XCTAssertEqual(MainWindowMetrics.rightLayoutMinimumWidth, 520)
+        XCTAssertEqual(BottomPane.bandThickness, 9)
+        XCTAssertEqual(BottomPane.gripLength, 28)
+        XCTAssertEqual(BottomPane.gripThickness, 3)
+        XCTAssertEqual(BottomPane.defaultFraction, 0.5)
+        XCTAssertEqual(BottomPane.snapDistance, 28)
+        XCTAssertEqual(BottomPane.dragStartDistance, 4)
         XCTAssertEqual(MainSurfaceRefresh.elapsedIntervalSeconds, 60)
         XCTAssertEqual(MainSurfaceRefresh.endedRowSecondRefetchSeconds, 2, "§9 second refetch after a Running row ends")
         XCTAssertEqual(MessageTransient.displaySeconds, 2)
@@ -27,6 +33,18 @@ final class MainSurfaceTests: XCTestCase {
         XCTAssertEqual(MainSurfaceDefaultsKeys.collapsedSections, "cc.shiibar.collapsedSections")
         XCTAssertEqual(MainSurfaceDefaultsKeys.mainWindowFrameAutosaveName, "cc.shiibar.mainWindow")
         XCTAssertEqual(MainSurfaceDefaultsKeys.surfaceForm, "cc.shiibar.surfaceForm")
+        XCTAssertEqual(MainSurfaceDefaultsKeys.paneLayout, "cc.shiibar.paneLayout")
+        XCTAssertEqual(MainSurfaceDefaultsKeys.bottomPaneSize, "cc.shiibar.bottomPaneSize")
+        XCTAssertEqual(MainSurfaceDefaultsKeys.bottomPaneFraction, "cc.shiibar.bottomPaneFraction")
+    }
+
+    /// §9: the window's minimum width follows the layout (the right layout
+    /// needs both columns' minimums); the initial width rises to it.
+    func testWindowWidthsPerLayout() {
+        XCTAssertEqual(MainWindowMetrics.minimumWidth(for: .bottom), 360)
+        XCTAssertEqual(MainWindowMetrics.minimumWidth(for: .right), 520)
+        XCTAssertEqual(MainWindowMetrics.initialWidth(for: .bottom), 420)
+        XCTAssertEqual(MainWindowMetrics.initialWidth(for: .right), 520)
     }
 
     // MARK: - Window minimum size (§9)
@@ -91,11 +109,93 @@ final class MainSurfaceTests: XCTestCase {
         XCTAssertEqual(SurfaceForm.popover.rawValue, "popover")
     }
 
-    func testColumnModeThreshold() {
-        let cases: [(Double, ColumnMode)] = [(360, .one), (599.5, .one), (600, .two), (780, .two), (1400, .two)]
-        for (width, mode) in cases {
-            XCTAssertEqual(ColumnMode.forWindowWidth(width), mode, "\(width)")
+    // MARK: - Pane layout and bottom pane (§4.5 "pane layout" / "bottom pane")
+
+    func testPaneLayoutFromStoredValue() {
+        XCTAssertEqual(PaneLayout.windowDefault, .right)
+        let cases: [(String, Any?, PaneLayout)] = [
+            ("missing", nil, .right),
+            ("right", "right", .right),
+            ("bottom", "bottom", .bottom),
+            ("unknown string", "left", .right),
+            ("wrong case", "Bottom", .right),
+            ("number", 1, .right),
+        ]
+        for (name, stored, expected) in cases {
+            XCTAssertEqual(PaneLayout.fromStored(stored), expected, name)
         }
+    }
+
+    func testPaneSizeFromStoredValue() {
+        XCTAssertEqual(PaneSize.defaultSize, .normal)
+        let cases: [(String, Any?, PaneSize)] = [
+            ("missing", nil, .normal),
+            ("minimized", "minimized", .minimized),
+            ("normal", "normal", .normal),
+            ("maximized", "maximized", .maximized),
+            ("unknown string", "huge", .normal),
+            ("boolean", true, .normal),
+        ]
+        for (name, stored, expected) in cases {
+            XCTAssertEqual(PaneSize.fromStored(stored), expected, name)
+        }
+    }
+
+    /// ⌄ / ⌘↓ and ⌃ / ⌘↑ move one step; the ends stay.
+    func testPaneSizeSteps() {
+        XCTAssertEqual(PaneSize.maximized.steppedDown, .normal)
+        XCTAssertEqual(PaneSize.normal.steppedDown, .minimized)
+        XCTAssertEqual(PaneSize.minimized.steppedDown, .minimized)
+        XCTAssertEqual(PaneSize.minimized.steppedUp, .normal)
+        XCTAssertEqual(PaneSize.normal.steppedUp, .maximized)
+        XCTAssertEqual(PaneSize.maximized.steppedUp, .maximized)
+    }
+
+    func testBottomPaneFractionFromStoredValue() {
+        let cases: [(String, Any?, Double?)] = [
+            ("missing", nil, nil),
+            ("inside", 0.3, 0.3),
+            ("one", 1, 1),
+            ("zero", 0, nil),
+            ("above one", 1.2, nil),
+            ("negative", -0.5, nil),
+            ("boolean", true, nil),
+            ("string", "0.5", nil),
+        ]
+        for (name, stored, expected) in cases {
+            XCTAssertEqual(BottomPane.fractionFromStored(stored), expected, name)
+        }
+    }
+
+    func testBottomPaneHeightPerStep() {
+        // Area 600, minimum (band + title row) 50.
+        XCTAssertEqual(BottomPane.height(size: .minimized, fraction: 0.5, area: 600, minimumHeight: 50), 9)
+        XCTAssertEqual(BottomPane.height(size: .maximized, fraction: 0.5, area: 600, minimumHeight: 50), 600)
+        XCTAssertEqual(BottomPane.height(size: .normal, fraction: 0.5, area: 600, minimumHeight: 50), 300)
+        XCTAssertEqual(BottomPane.height(size: .normal, fraction: 0.05, area: 600, minimumHeight: 50), 50,
+                       "never below the band and the title row")
+        XCTAssertEqual(BottomPane.height(size: .normal, fraction: 1, area: 600, minimumHeight: 50), 600)
+        XCTAssertEqual(BottomPane.height(size: .normal, fraction: 0.5, area: 40, minimumHeight: 50), 40,
+                       "never above the area")
+        XCTAssertEqual(BottomPane.height(size: .minimized, fraction: 0.5, area: 5, minimumHeight: 50), 5)
+    }
+
+    /// A release near the bottom minimizes, near the top maximizes, else
+    /// the pane stops where it was released.
+    func testBottomPaneRelease() {
+        let cases: [(String, Double, PaneSize, Double?)] = [
+            ("near the bottom", 77, .minimized, nil),
+            ("just outside the bottom snap", 78, .normal, 78.0 / 600),
+            ("middle", 300, .normal, 0.5),
+            ("just outside the top snap", 572, .normal, 572.0 / 600),
+            ("near the top", 573, .maximized, nil),
+        ]
+        for (name, height, size, fraction) in cases {
+            let result = BottomPane.release(height: height, area: 600, minimumHeight: 50)
+            XCTAssertEqual(result.size, size, name)
+            XCTAssertEqual(result.fraction, fraction, name)
+        }
+        XCTAssertEqual(BottomPane.release(height: 10, area: 0, minimumHeight: 50).size, .normal, "no area")
     }
 
     // MARK: - Popover height

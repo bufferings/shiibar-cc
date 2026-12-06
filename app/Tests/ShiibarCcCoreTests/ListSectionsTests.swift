@@ -68,7 +68,7 @@ final class ListSectionsTests: XCTestCase {
         XCTAssertEqual(frames(state), [.running: ["t1"], .starred: ["c", "a", "b"], .recent: ["h1", "h2"]])
     }
 
-    func testArrowsAndThePositionCrossTheThreeSections() {
+    func testArrowsCrossTheThreeSections() {
         var state = populated()
         let expected: [UnifiedRowKey] = [.running(target: "t1"), key("c"), key("a"), key("b"), key("h1"), key("h2")]
         XCTAssertEqual(state.visibleRows.map(\.id), expected)
@@ -77,35 +77,27 @@ final class ListSectionsTests: XCTestCase {
             state.handle(.moveDown)
             XCTAssertEqual(state.selection?.key, next)
         }
-        state.handle(.openDetail)
-        guard case .conversation(let pane) = state.paneContent else { return XCTFail("expected the detail page") }
-        XCTAssertEqual(pane.positionText, "6 / 6")
-        state.handle(.previousConversation)
-        state.handle(.previousConversation)
+        state.handle(.moveUp)
+        state.handle(.moveUp)
         XCTAssertEqual(state.selection?.key, key("b"))
-        guard case .conversation(let moved) = state.paneContent else { return XCTFail("expected the detail page") }
-        XCTAssertEqual(moved.positionText, "4 / 6")
     }
 
-    func testAStarChangeKeepsTheSelectionAndThePage() {
+    func testAStarChangeKeepsTheSelectionAndThePane() {
         var state = populated()
-        state.openDetailPage(key("h1"))
+        state.showPane(key("h1"))
         state.handle(.starToggled(sessionID: "h1"))
         XCTAssertEqual(state.starredRows.map(\.sessionID), ["c", "a", "b", "h1"], "a new star goes to the end")
         XCTAssertEqual(state.selection?.key, key("h1"))
-        XCTAssertEqual(state.page, .detail)
         state.handle(.starToggled(sessionID: "h1"))
         XCTAssertEqual(state.recentRows.map(\.sessionID), ["h1", "h2"], "back at its newest-first place")
         XCTAssertEqual(state.selection?.key, key("h1"))
-        XCTAssertEqual(state.page, .detail)
     }
 
     func testAStarredRowThatResumesMovesTheSelectionToRunning() {
         var state = populated()
-        state.openDetailPage(key("a"))
+        state.showPane(key("a"))
         state.handle(.agentsUpdated([UL.agent("t1", session: "s1"), UL.agent("t2", session: "a", createdAt: 5)]))
         XCTAssertEqual(state.selection?.key, .running(target: "t2"))
-        XCTAssertEqual(state.page, .detail)
         XCTAssertEqual(state.starredRows.map(\.sessionID), ["c", "b"])
     }
 
@@ -369,10 +361,7 @@ final class ListSectionsTests: XCTestCase {
         state.handle(.moveDown)
         state.handle(.moveDown)
         XCTAssertEqual(state.selection?.key, key("h1"), "↓ skips the closed Starred")
-        state.handle(.openDetail)
-        guard case .conversation(let pane) = state.paneContent else { return XCTFail("expected the detail page") }
-        XCTAssertEqual(pane.positionText, "2 / 3")
-        state.handle(.previousConversation)
+        state.handle(.moveUp)
         XCTAssertEqual(state.selection?.key, .running(target: "t1"))
 
         var first = populated(collapsed: [.running])
@@ -405,7 +394,7 @@ final class ListSectionsTests: XCTestCase {
 
     func testClosingTheSelectedRowsSectionDeselects() {
         var state = populated()
-        state.openDetailPage(key("a"))
+        state.showPane(key("a"))
         clickHeading(&state, .recent)
         XCTAssertEqual(state.selection?.key, key("a"), "closing another section keeps it")
         clickHeading(&state, .starred)
@@ -426,7 +415,7 @@ final class ListSectionsTests: XCTestCase {
 
         // A Resume while Running is closed.
         var resume = populated(collapsed: [.running])
-        resume.openDetailPage(key("a"))
+        resume.showPane(key("a"))
         resume.handle(.agentsUpdated([UL.agent("t1", session: "s1"), UL.agent("t2", session: "a")]))
         XCTAssertNil(resume.selection)
 

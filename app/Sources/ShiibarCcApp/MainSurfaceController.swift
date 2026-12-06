@@ -1146,7 +1146,7 @@ enum SurfaceToggleFocus: Equatable {
     /// The list (`MainSurfaceModel.openedByHotKey`).
     case list
     /// The focus of a surface opened by `Open in window` / `Open in
-    /// popover`: the list when a row is selected on the list page, otherwise
+    /// popover`: the list when a row is selected, otherwise
     /// as `initial` (`MainSurfaceModel.openedBySurfaceSwitch`, §8.73).
     /// Never the result of `after(_:source:)`.
     case surfaceSwitch

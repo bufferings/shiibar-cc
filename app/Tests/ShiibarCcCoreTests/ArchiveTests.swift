@@ -146,7 +146,7 @@ final class ArchiveStateTests: XCTestCase {
         XCTAssertEqual(s.paneContent, .noSelection)
 
         var one = state()
-        one.openDetailPage(key("c"))
+        one.showPane(key("c"))
         one.handle(.archiveRequested(sessionID: "c"))
         XCTAssertNil(one.selection)
     }
@@ -391,10 +391,10 @@ final class ArchiveStateTests: XCTestCase {
         XCTAssertEqual(s.selection?.key, key("c"))
         XCTAssertEqual(s.keyContext(isPopover: false, hasMarkedText: false).isArchiveView, true)
         XCTAssertEqual(s.perform(.primary), [.invoke(.resume(sessionID: "c", cwd: "/Users/example/demo/web"))])
-        var one = archiveView()
-        one.openDetailPage(key("a"))
-        guard case .conversation(let pane) = one.paneContent else { return XCTFail("expected the detail page") }
-        XCTAssertEqual(pane.positionText, "2 / 3")
+        var bottom = archiveView()
+        bottom.showPane(key("a"))
+        guard case .conversation(let pane) = bottom.paneContent else { return XCTFail("expected the pane") }
+        XCTAssertEqual(pane.primaryButton.kind, .resume)
     }
 
     // MARK: - Selection when switching
@@ -410,9 +410,9 @@ final class ArchiveStateTests: XCTestCase {
         XCTAssertEqual(s.selection?.key, key("c"))
         s.handle(.leaveArchiveView)
         XCTAssertNil(s.selection)
-        // One column, detail page: back to the list page.
+        // With the bottom pane open.
         var one = archiveView()
-        one.openDetailPage(key("a"))
+        one.showPane(key("a"))
         one.handle(.leaveArchiveView)
         XCTAssertNil(one.selection)
         // A selected Running row (even one that just ended) is not in the
@@ -434,7 +434,7 @@ final class ArchiveStateTests: XCTestCase {
 
     func testTheAutomaticUnarchiveOfTheSelectedRowDeselects() {
         var s = archiveView()
-        s.openDetailPage(key("a"))
+        s.showPane(key("a"))
         // Resumed: a Running row with the same session_id appears.
         s.handle(.agentsUpdated([UL.agent("t1", session: "a")]))
         XCTAssertNil(s.selection, "not moved to the Running row, which the Archive view does not show")

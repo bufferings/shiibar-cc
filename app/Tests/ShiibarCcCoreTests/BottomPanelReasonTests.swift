@@ -52,19 +52,15 @@ final class BottomPanelReasonTests: XCTestCase {
         for testCase in cases {
             let buttons = BottomPanelButtons(primary: testCase.primary, branch: testCase.branch)
             XCTAssertEqual(buttons.disabledReasons, testCase.expected, testCase.name)
-            for showsViewButton in [false, true] {
-                let panel = BottomPanelModel(hints: [], buttons: buttons, showsViewButton: showsViewButton)
-                XCTAssertEqual(panel.disabledReasons, testCase.expected, testCase.name)
-            }
+            let panel = BottomPanelModel(hints: [], buttons: buttons)
+            XCTAssertEqual(panel.disabledReasons, testCase.expected, testCase.name)
         }
     }
 
     /// While the buttons are not shown (placeholders), there is no reason.
     func testNoReasonWithoutButtons() {
-        for showsViewButton in [false, true] {
-            let panel = BottomPanelModel(hints: [], buttons: nil, showsViewButton: showsViewButton)
-            XCTAssertEqual(panel.disabledReasons, [])
-        }
+        let panel = BottomPanelModel(hints: [], buttons: nil)
+        XCTAssertEqual(panel.disabledReasons, [])
     }
 
     /// Only a disabled button has a reason; an enabled button's tooltip is

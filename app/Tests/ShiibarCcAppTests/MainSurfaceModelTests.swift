@@ -66,6 +66,7 @@ final class MainSurfaceModelTests: XCTestCase {
     override func setUp() {
         super.setUp()
         defaults = InMemoryDefaults()
+        defaults.startWithTheListOnly()
     }
 
     private func makeModel() -> MainSurfaceModel {
@@ -403,31 +404,31 @@ final class MainSurfaceModelTests: XCTestCase {
 
     /// §4.5 "key operations": ⌘R runs the same Refresh as the header row's
     /// button (`MainSurfaceModel.refresh`) — with the search field focused,
-    /// with the list focused, on the detail page, and in the window.
+    /// with the list focused, with the bottom pane open, and in the window.
     func testCommandRRunsTheSameRefreshAsTheButton() {
         struct Case {
             let name: String
             let surface: MainSurface
             let searchFieldFocused: Bool
-            let detailPage: Bool
+            let paneOpen: Bool
         }
         let cases = [
-            Case(name: "popover, search field", surface: .popover, searchFieldFocused: true, detailPage: false),
-            Case(name: "popover, list", surface: .popover, searchFieldFocused: false, detailPage: false),
-            Case(name: "popover, detail page", surface: .popover, searchFieldFocused: false, detailPage: true),
-            Case(name: "window, search field", surface: .window, searchFieldFocused: true, detailPage: false),
+            Case(name: "popover, search field", surface: .popover, searchFieldFocused: true, paneOpen: false),
+            Case(name: "popover, list", surface: .popover, searchFieldFocused: false, paneOpen: false),
+            Case(name: "popover, pane open", surface: .popover, searchFieldFocused: false, paneOpen: true),
+            Case(name: "window, search field", surface: .window, searchFieldFocused: true, paneOpen: false),
         ]
         for c in cases {
             let model = makeModel()
             if c.surface == .popover {
                 openPopover(model, delivering: ["a"])
             } else {
-                model.windowWidthChanged(900)
+                model.layoutClicked(.right)
                 model.windowDidBecomeKey()
                 spy.indexes.last?.finish(succeeded: true)
                 spy.searches.last?.completion(ok(resultJSON(["a"])))
             }
-            if c.detailPage { openDetailPage(model, .conversation(sessionID: "a")) }
+            if c.paneOpen { model.showPane(.conversation(sessionID: "a")) }
             let searchesBefore = spy.searches.count
             XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: "r"), [.command], surface: c.surface,
                                searchFieldFocused: c.searchFieldFocused), .consumed, c.name)
@@ -435,7 +436,7 @@ final class MainSurfaceModelTests: XCTestCase {
             XCTAssertEqual(model.messageText, "Refreshing\u{2026}", c.name)
             XCTAssertEqual(spy.searches.count, searchesBefore + 1, c.name)
             XCTAssertEqual(reconciles.count, 1, c.name)
-            XCTAssertEqual(model.list.page, c.detailPage ? .detail : .list, "\(c.name): the page stays")
+            XCTAssertEqual(model.list.paneSize, c.paneOpen ? .normal : .minimized, "\(c.name): the pane stays")
         }
     }
 
@@ -496,7 +497,7 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertNil(SurfaceToggleFocus.after(.closePopover, source: .trayClick))
         XCTAssertNil(SurfaceToggleFocus.after(.closePopover, source: .hotKey))
 
-        // What each request does in the window (list page, rows shown).
+        // What each request does in the window (rows shown).
         let model = makeModel()
         model.surfaceDidShow(.window)
         spy.indexes.last?.finish(succeeded: true)
@@ -528,7 +529,7 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(spy.surfaceShownCount, 1, "the permission check re-runs on show")
         XCTAssertNil(model.list.selection, "no auto-select (§8.49)")
         XCTAssertTrue(spy.shows.isEmpty)
-        XCTAssertEqual(model.list.columns, .one)
+        XCTAssertEqual(model.list.layout, .bottom, "the popover is always the bottom layout")
     }
 
     func testFullBuildDisablesSearchShowsProgressAndHidesHistory() {
@@ -553,16 +554,16 @@ final class MainSurfaceModelTests: XCTestCase {
     }
 
     /// §4.6: an index run that is not a full build (any total) keeps the
-    /// previous History, the selection, the page, and the search field.
-    func testIncrementalIndexRunKeepsHistorySelectionPageAndSearchField() {
+    /// previous History, the selection, the pane, and the search field.
+    func testIncrementalIndexRunKeepsHistorySelectionPaneAndSearchField() {
         for line in [
             #"{"event":"start","total":3,"full_build":false}"#,
             #"{"event":"start","total":4200}"#, // missing key = not a full build
         ] {
             let model = makeModel()
             openPopover(model, delivering: ["a", "b"])
-            openDetailPage(model, .conversation(sessionID: "b"))
-            XCTAssertEqual(model.list.page, .detail)
+            model.showPane(.conversation(sessionID: "b"))
+            XCTAssertEqual(model.list.paneSize, .normal)
             let showsBefore = spy.shows.count
             model.surfaceDidHide(.popover)
             model.surfaceDidShow(.popover)
@@ -572,14 +573,14 @@ final class MainSurfaceModelTests: XCTestCase {
             XCTAssertEqual(model.messageText, "Indexing 1 of 3\u{2026}", "progress still shows")
             XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a", "b"], "History stays: \(line)")
             XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"), line)
-            XCTAssertEqual(model.list.page, .detail, line)
-            XCTAssertEqual(spy.shows.count, showsBefore, "the page is not reloaded")
+            XCTAssertEqual(model.list.paneSize, .normal, line)
+            XCTAssertEqual(spy.shows.count, showsBefore, "the pane is not reloaded")
             spy.indexes[1].finish(succeeded: true)
             XCTAssertNil(model.messageText)
             XCTAssertEqual(spy.searches.count, 2, "the index is followed by a search")
             spy.searches[1].completion(ok(resultJSON(["a", "b"])))
             XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"))
-            XCTAssertEqual(model.list.page, .detail)
+            XCTAssertEqual(model.list.paneSize, .normal)
         }
     }
 
@@ -623,17 +624,17 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(spy.searches.count, 1)
     }
 
-    func testWindowKeyReRunsIndexAndColumnsFollowTheWidth() {
+    func testWindowKeyReRunsIndexAndTheLayoutFollowsTheIcons() {
         let model = makeModel()
-        model.windowColumnsChanged(.two)
+        model.layoutClicked(.right)
         model.windowDidBecomeKey()
         XCTAssertEqual(model.visibleSurface, .window)
-        XCTAssertEqual(model.list.columns, .two)
+        XCTAssertEqual(model.list.layout, .right)
         XCTAssertEqual(spy.indexes.count, 1)
         model.windowDidBecomeKey()
         XCTAssertEqual(spy.indexes.count, 2, "becoming key again re-runs index -> search")
-        model.windowColumnsChanged(.one)
-        XCTAssertEqual(model.list.columns, .one)
+        model.layoutClicked(.bottom)
+        XCTAssertEqual(model.list.layout, .bottom)
     }
 
     // MARK: - Selection, pane, refetch
@@ -641,8 +642,8 @@ final class MainSurfaceModelTests: XCTestCase {
     func testRowClickLoadsTheConversationAndShowErrorsShowInThePane() {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b"])
-        openDetailPage(model, .conversation(sessionID: "b"))
-        XCTAssertEqual(model.list.page, .detail)
+        model.showPane(.conversation(sessionID: "b"))
+        XCTAssertEqual(model.list.paneSize, .normal)
         XCTAssertEqual(spy.shows.map(\.request), [.conversationsShow(sessionID: "b")])
         spy.shows[0].reply(StubReply.notInIndex)
         XCTAssertEqual(model.paneLoadError, MainSurfaceModel.unavailableText)
@@ -700,22 +701,22 @@ final class MainSurfaceModelTests: XCTestCase {
     }
 
     /// Open the popover, deliver `a` (for `query` when given), and open its
-    /// detail page with `texts` as the conversation.
-    private func openDetail(_ model: MainSurfaceModel, query: String? = nil, texts: [String]) {
+    /// bottom pane with `texts` as the conversation.
+    private func openPane(_ model: MainSurfaceModel, query: String? = nil, texts: [String]) {
         openPopover(model, delivering: ["a"])
         if let query {
             model.query = query
             waitForSearches(2)
             spy.searches[1].completion(ok(resultJSON(["a"])))
         }
-        openDetailPage(model, .conversation(sessionID: "a"))
+        model.showPane(.conversation(sessionID: "a"))
         XCTAssertEqual(spy.shows.last?.request, .conversationsShow(sessionID: "a"))
         spy.shows.last?.completion(showOK(showJSON("a", texts: texts)))
     }
 
     func testHitsAreComputedAfterShowStartingAtTheLatest() {
         let model = makeModel()
-        openDetail(model, query: "needle", texts: ["a needle here", "no match", "needle and needle"])
+        openPane(model, query: "needle", texts: ["a needle here", "no match", "needle and needle"])
         XCTAssertEqual(model.hits.count, 3)
         XCTAssertEqual(model.hits.map(\.messageIndex), [0, 2, 2], "document order")
         XCTAssertEqual(model.currentHitIndex, 2, "the initial position is the latest hit")
@@ -724,7 +725,7 @@ final class MainSurfaceModelTests: XCTestCase {
 
     func testCommandGMovesThroughTheHits() {
         let model = makeModel()
-        openDetail(model, query: "needle", texts: ["needle one", "needle two", "needle three"])
+        openPane(model, query: "needle", texts: ["needle one", "needle two", "needle three"])
         XCTAssertEqual(model.currentHitIndex, 2)
         let shiftG = ListKey.other(charactersIgnoringModifiers: "G") // shift-g arrives as "G"
         XCTAssertEqual(key(model, shiftG, [.command, .shift]), .consumed)
@@ -740,7 +741,7 @@ final class MainSurfaceModelTests: XCTestCase {
 
     func testRetypingRecomputesHitsAndClearsThem() {
         let model = makeModel()
-        openDetail(model, texts: ["alpha beta", "beta"])
+        openPane(model, texts: ["alpha beta", "beta"])
         XCTAssertTrue(model.hits.isEmpty, "an empty query has no hits")
         XCTAssertNil(model.hitCounterText)
         model.query = "beta"
@@ -752,7 +753,7 @@ final class MainSurfaceModelTests: XCTestCase {
 
     func testDecomposedImeQueryFindsComposedTextInTheBody() {
         let model = makeModel()
-        openDetail(model, query: navNFD, texts: ["see \(navNFC) here"])
+        openPane(model, query: navNFD, texts: ["see \(navNFC) here"])
         XCTAssertEqual(model.hits, [ConversationHit(messageIndex: 0, start: 4, length: 5)])
         XCTAssertEqual(model.hitCounterText, "1 of 1")
     }
@@ -760,46 +761,45 @@ final class MainSurfaceModelTests: XCTestCase {
     // MARK: - Row verbs (§4.5 "action buttons" / §4.6 "bottom panel")
 
     /// Click a row (select only — §4.5 "row click") and return the bottom
-    /// panel's buttons for it on the one-column list page.
+    /// panel's buttons for it with the bottom pane minimized.
     private func panelButtons(_ model: MainSurfaceModel, selecting key: UnifiedRowKey,
                               file: StaticString = #filePath, line: UInt = #line) -> BottomPanelButtons? {
         model.rowClicked(key)
-        XCTAssertEqual(model.list.page, .list, "a row click stays on the list page", file: file, line: line)
+        XCTAssertEqual(model.list.paneSize, .minimized, "a row click keeps the pane minimized", file: file, line: line)
         let buttons = model.list.listBottomPanel?.buttons
-        XCTAssertNotNil(buttons, "the list page's bottom panel shows the selected row's buttons", file: file, line: line)
+        XCTAssertNotNil(buttons, "the bottom panel shows the selected row's buttons", file: file, line: line)
         return buttons
     }
 
-    /// §4.5 "row click" / "opening the detail page": a click only selects;
-    /// the bottom panel's View button opens the selected row's detail page
-    /// (one column), the same as → with list focus.
-    func testRowClickSelectsAndTheViewButtonOpensTheDetailPage() {
+    /// §4.5 "row click" / "bottom pane": a click only selects; a click on
+    /// the minimized pane's band opens the pane at the normal step and
+    /// loads the selected conversation, the same as ⌘↑ with list focus.
+    /// The step is saved.
+    func testRowClickSelectsAndTheBandClickOpensThePane() {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b"])
-        XCTAssertEqual(model.list.listBottomPanel, BottomPanelModel(hints: [.move], buttons: nil, showsViewButton: true))
+        XCTAssertEqual(model.list.listBottomPanel, BottomPanelModel(hints: [.move], buttons: nil))
         model.rowClicked(.conversation(sessionID: "a"))
-        XCTAssertEqual(model.list.page, .list)
+        XCTAssertEqual(model.list.paneSize, .minimized)
         XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"))
-        XCTAssertTrue(spy.shows.isEmpty, "a click never opens (or loads) the detail page")
+        XCTAssertTrue(spy.shows.isEmpty, "a click never opens (or loads) a minimized pane")
         XCTAssertEqual(spy.focusListSurfaces, [.popover], "a click moves focus to the list")
-        XCTAssertEqual(model.list.listBottomPanel?.slots, [.view, .branch, .primary])
-        XCTAssertNotNil(model.list.listBottomPanel?.buttons, "View shows with the other buttons")
-        let paneFocus = model.paneFocusRequests[.popover] ?? 0
-        model.viewClicked()
-        XCTAssertEqual(model.list.page, .detail)
+        XCTAssertEqual(BottomPanelModel.slots, [.branch, .primary])
+        XCTAssertNotNil(model.list.listBottomPanel?.buttons)
+        model.paneBandClicked()
+        XCTAssertEqual(model.list.paneSize, .normal)
         XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"))
         XCTAssertEqual(spy.shows.map(\.request), [.conversationsShow(sessionID: "a")])
-        XCTAssertEqual(model.paneFocusRequests[.popover], paneFocus + 1)
-        XCTAssertTrue(spy.commands.isEmpty, "View runs no command")
-        guard case .conversation(let pane) = model.list.paneContent else { return XCTFail("expected the detail page") }
-        XCTAssertEqual(pane.bottomPanel.slots, [.branch, .primary], "the detail page has no View")
+        XCTAssertTrue(spy.commands.isEmpty, "opening the pane runs no command")
+        XCTAssertEqual(defaults.string(forKey: MainSurfaceDefaultsKeys.bottomPaneSize), "normal")
+        XCTAssertNotNil(model.list.listBottomPanel?.buttons, "the panel stays under the pane")
 
-        // → with list focus does the same from the list page.
+        // ⌘↑ with list focus does the same.
         let viaKey = makeModel()
         openPopover(viaKey, delivering: ["a", "b"])
         viaKey.rowClicked(.conversation(sessionID: "a"))
-        XCTAssertEqual(key(viaKey, .rightArrow), .consumed)
-        XCTAssertEqual(viaKey.list, model.list, "→ leaves the same state as View")
+        XCTAssertEqual(key(viaKey, .upArrow, [.command]), .consumed)
+        XCTAssertEqual(viaKey.list, model.list, "⌘↑ leaves the same state as the band click")
     }
 
     func testResumeSendsTheRequestAndClosesThePopoverOnSuccess() {
@@ -809,7 +809,7 @@ final class MainSurfaceModelTests: XCTestCase {
         model.buttonClicked(buttons.primary)
         XCTAssertEqual(spy.commands.map(\.request),
                        [.openResumeWindow(cwd: "/Users/example/demo", sessionID: "a", terminal: "apple-terminal", fork: false)])
-        XCTAssertEqual(model.list.page, .list, "a button never changes the page")
+        XCTAssertEqual(model.list.paneSize, .minimized, "a button never changes the pane")
         spy.commands[0].reply(StubReply.resume("opened"))
         XCTAssertEqual(spy.closePopoverCount, 1)
         XCTAssertEqual(spy.searches.count, 2, "a successful Resume re-runs the search")
@@ -900,9 +900,8 @@ final class MainSurfaceModelTests: XCTestCase {
     /// §4.5 "action buttons" / "key operations" / "row double-click": the
     /// Running row of a session the app cannot jump to has a disabled Jump
     /// (with the untracked-terminal tooltip) and an enabled Branch. Enter
-    /// and a double-click run no command; in one column they open the
-    /// detail page (Enter on the detail page then does nothing), in two
-    /// columns they move focus to the conversation pane.
+    /// and a double-click run no command; they move focus to the
+    /// conversation pane, opening a minimized bottom pane first.
     func testARowThatCannotJumpShowsItsConversationInsteadOfJumping() {
         let target = "process:48213"
         let popover = makeModel()
@@ -918,12 +917,13 @@ final class MainSurfaceModelTests: XCTestCase {
         let paneFocus = popover.paneFocusRequests[.popover] ?? 0
         XCTAssertTrue(spy.paneIndexes.isEmpty)
         XCTAssertEqual(key(popover, .returnKey), .consumed)
-        XCTAssertEqual(popover.list.page, .detail, "one column: Enter opens the detail page")
+        XCTAssertEqual(popover.list.paneSize, .normal, "Enter opens the minimized pane")
         XCTAssertEqual(spy.paneIndexes.count, 1, "the Running row's conversation starts loading (index first)")
         XCTAssertEqual(popover.paneFocusRequests[.popover], paneFocus + 1)
         XCTAssertEqual(key(popover, .returnKey), .consumed)
-        XCTAssertEqual(popover.list.page, .detail, "the detail page: Enter does nothing more")
-        XCTAssertEqual(popover.paneFocusRequests[.popover], paneFocus + 1)
+        XCTAssertEqual(popover.list.paneSize, .normal, "an open pane stays")
+        XCTAssertEqual(popover.paneFocusRequests[.popover], paneFocus + 2, "Enter moves focus to the pane again")
+        XCTAssertEqual(spy.paneIndexes.count, 1, "the shown conversation is not loaded again")
         XCTAssertTrue(spy.commands.isEmpty, "Enter never runs Jump")
         XCTAssertEqual(key(popover, .returnKey, [.command]), .consumed)
         XCTAssertEqual(spy.commands.map(\.request),
@@ -933,7 +933,7 @@ final class MainSurfaceModelTests: XCTestCase {
         for viaDoubleClick in [false, true] {
             spy.commands = []
             let window = makeModel()
-            window.windowColumnsChanged(.two)
+            window.layoutClicked(.right)
             window.windowDidBecomeKey()
             spy.indexes.last?.finish(succeeded: true)
             spy.searches.last?.completion(ok(resultJSON(["a"])))
@@ -951,7 +951,7 @@ final class MainSurfaceModelTests: XCTestCase {
             }
             let name = viaDoubleClick ? "double-click" : "Enter"
             XCTAssertEqual(window.paneFocusRequests[.window], windowPaneFocus + 1,
-                           "\(name): two columns move focus to the conversation pane")
+                           "\(name): the right layout moves focus to the conversation pane")
             XCTAssertEqual(window.list.selection?.key, .running(target: target), name)
             XCTAssertTrue(spy.commands.isEmpty, "\(name): runs no command")
         }
@@ -1047,7 +1047,7 @@ final class MainSurfaceModelTests: XCTestCase {
     /// §4.5 "global hotkey" / §8.66: opened by the hotkey, the list takes
     /// focus on the shown surface and the selection stays as it is (none
     /// stays none; a selected row stays selected); with no rows the search
-    /// field does; on the detail page the conversation pane does.
+    /// field does. An open pane does not change that.
     func testOpenedByHotKeyFocusesTheListWithoutSelecting() {
         let empty = makeModel()
         openPopover(empty, delivering: [])
@@ -1066,55 +1066,49 @@ final class MainSurfaceModelTests: XCTestCase {
         withRows.openedByHotKey()
         XCTAssertEqual(withRows.list.selection?.key, .conversation(sessionID: "b"), "a selection does not change")
 
-        openDetailPage(withRows, .conversation(sessionID: "b"))
+        withRows.showPane(.conversation(sessionID: "b"))
         let paneRequests = withRows.paneFocusRequests[.popover] ?? 0
+        spy.focusListSurfaces.removeAll()
         withRows.openedByHotKey()
-        XCTAssertEqual(withRows.list.page, .detail, "the detail page stays")
-        XCTAssertEqual(withRows.paneFocusRequests[.popover] ?? 0, paneRequests + 1)
+        XCTAssertEqual(withRows.list.paneSize, .normal, "the pane stays open")
+        XCTAssertEqual(spy.focusListSurfaces, [.popover])
+        XCTAssertEqual(withRows.paneFocusRequests[.popover] ?? 0, paneRequests)
     }
 
     /// §4.5 "popover" / "window", §8.73: after `Open in window` (popover ->
-    /// window) and `Open in popover` (window -> popover), a selected row on
-    /// the list page gives the list focus on the surface just shown; no
-    /// selection gives the search field; the one-column detail page gives
-    /// the conversation pane. Two columns count as the list page.
+    /// window) and `Open in popover` (window -> popover), a selected row
+    /// gives the list focus on the surface just shown; no selection gives
+    /// the search field. The window's layout and the pane's step do not
+    /// change that.
     func testOpenedBySurfaceSwitchFocusRuleInBothDirections() {
         enum Direction { case toWindow, toPopover }
-        enum Expected { case list, searchField, pane }
         struct Case {
             let direction: Direction
-            let windowColumns: ColumnMode
+            let windowLayout: PaneLayout
             let selected: Bool
-            let detailPage: Bool
-            let expected: Expected
+            let paneOpen: Bool
         }
-        let cases = [
-            Case(direction: .toWindow, windowColumns: .one, selected: true, detailPage: false, expected: .list),
-            Case(direction: .toWindow, windowColumns: .one, selected: false, detailPage: false, expected: .searchField),
-            Case(direction: .toWindow, windowColumns: .one, selected: true, detailPage: true, expected: .pane),
-            // The popover's detail page becomes the two-column list page.
-            Case(direction: .toWindow, windowColumns: .two, selected: true, detailPage: true, expected: .list),
-            Case(direction: .toWindow, windowColumns: .two, selected: true, detailPage: false, expected: .list),
-            Case(direction: .toWindow, windowColumns: .two, selected: false, detailPage: false, expected: .searchField),
-            Case(direction: .toPopover, windowColumns: .one, selected: true, detailPage: false, expected: .list),
-            Case(direction: .toPopover, windowColumns: .one, selected: false, detailPage: false, expected: .searchField),
-            Case(direction: .toPopover, windowColumns: .one, selected: true, detailPage: true, expected: .pane),
-            Case(direction: .toPopover, windowColumns: .two, selected: true, detailPage: false, expected: .list),
-            Case(direction: .toPopover, windowColumns: .two, selected: false, detailPage: false, expected: .searchField),
-        ]
+        var cases: [Case] = []
+        for direction in [Direction.toWindow, .toPopover] {
+            for windowLayout in [PaneLayout.bottom, .right] {
+                cases.append(Case(direction: direction, windowLayout: windowLayout, selected: true, paneOpen: false))
+                cases.append(Case(direction: direction, windowLayout: windowLayout, selected: false, paneOpen: false))
+                cases.append(Case(direction: direction, windowLayout: windowLayout, selected: true, paneOpen: true))
+            }
+        }
         let row = UnifiedRowKey.conversation(sessionID: "b")
         for testCase in cases {
             let name = "\(testCase)"
             let model = makeModel()
-            model.windowColumnsChanged(testCase.windowColumns)
+            model.layoutClicked(testCase.windowLayout)
             let from: MainSurface = testCase.direction == .toWindow ? .popover : .window
             let to: MainSurface = testCase.direction == .toWindow ? .window : .popover
             model.surfaceDidShow(from)
             spy.indexes.last?.finish(succeeded: true)
             spy.searches.last?.completion(ok(resultJSON(["a", "b"])))
             if testCase.selected {
-                if testCase.detailPage {
-                    openDetailPage(model, row)
+                if testCase.paneOpen {
+                    model.showPane(row)
                 } else {
                     model.rowClicked(row)
                 }
@@ -1129,17 +1123,13 @@ final class MainSurfaceModelTests: XCTestCase {
             spy.focusListSurfaces.removeAll()
             model.openedBySurfaceSwitch()
             XCTAssertEqual(model.list.selection?.key, testCase.selected ? row : nil, "\(name): the selection stays")
-            switch testCase.expected {
-            case .list:
+            XCTAssertEqual(model.paneFocusRequests[to] ?? 0, pane, name)
+            if testCase.selected {
                 XCTAssertEqual(spy.focusListSurfaces, [to], name)
                 XCTAssertEqual(model.searchFocusRequests[to] ?? 0, search, name)
-            case .searchField:
+            } else {
                 XCTAssertTrue(spy.focusListSurfaces.isEmpty, name)
                 XCTAssertEqual(model.searchFocusRequests[to] ?? 0, search + 1, name)
-            case .pane:
-                XCTAssertTrue(spy.focusListSurfaces.isEmpty, name)
-                XCTAssertEqual(model.paneFocusRequests[to] ?? 0, pane + 1, name)
-                XCTAssertEqual(model.list.page, .detail, name)
             }
         }
     }
@@ -1170,8 +1160,8 @@ final class MainSurfaceModelTests: XCTestCase {
     }
 
     /// §4.5: typing with list focus does nothing — the key is not assigned,
-    /// so it passes on to the focused view (the conversation pane scrolls
-    /// with Space); it never reaches the search field.
+    /// so it passes on to the focused view; it never reaches the search
+    /// field. Space goes to the conversation pane while one is shown.
     func testTypingWithListFocusPassesThroughWithoutEffect() {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b"])
@@ -1183,76 +1173,160 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(model.searchFocusRequests[.popover] ?? 0, searchFocus, "the search field does not take focus")
         XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"))
         XCTAssertEqual(model.query, "")
-        openDetailPage(model, .conversation(sessionID: "a"))
-        XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: " ")), .passThrough, "detail page: Space to the pane")
-        XCTAssertEqual(model.list.page, .detail)
+        model.showPane(.conversation(sessionID: "a"))
+        XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: " ")), .passToConversationPane,
+                       "an open pane: Space scrolls the conversation")
+        XCTAssertEqual(model.list.paneSize, .normal)
+        XCTAssertEqual(model.searchFocusRequests[.popover] ?? 0, searchFocus)
 
         let window = makeModel()
-        window.windowColumnsChanged(.two)
+        window.layoutClicked(.right)
         window.windowDidBecomeKey()
         let windowSearchFocus = window.searchFocusRequests[.window] ?? 0
         XCTAssertEqual(key(window, .other(charactersIgnoringModifiers: "t"), surface: .window), .passThrough)
         XCTAssertEqual(window.searchFocusRequests[.window] ?? 0, windowSearchFocus)
     }
 
-    /// → / ← with list focus open and close the detail page; the focus
-    /// follows (detail page: the pane; back: the list).
-    func testArrowsOpenAndCloseTheDetailPage() {
-        let model = makeModel()
-        openPopover(model, delivering: ["a", "b"])
-        XCTAssertEqual(key(model, .rightArrow), .consumed)
-        XCTAssertEqual(model.list.page, .list, "no selection: nothing")
-        model.rowClicked(.conversation(sessionID: "b"))
-        let paneFocus = model.paneFocusRequests[.popover] ?? 0
-        XCTAssertEqual(key(model, .rightArrow), .consumed)
-        XCTAssertEqual(model.list.page, .detail)
-        XCTAssertEqual(spy.shows.map(\.request), [.conversationsShow(sessionID: "b")])
-        XCTAssertEqual(model.paneFocusRequests[.popover], paneFocus + 1)
-        XCTAssertEqual(key(model, .returnKey), .consumed, "Enter on the detail page: Resume")
-        XCTAssertEqual(spy.commands.last?.request, .openResumeWindow(cwd: "/Users/example/demo", sessionID: "b", terminal: "apple-terminal", fork: false))
-        XCTAssertEqual(model.list.page, .detail, "Enter no longer toggles the page")
-        let focusList = spy.focusListSurfaces.count
-        XCTAssertEqual(key(model, .leftArrow), .consumed)
-        XCTAssertEqual(model.list.page, .list)
-        XCTAssertEqual(spy.focusListSurfaces.count, focusList + 1, "back on the list page, the focus is the list")
-    }
-
-    /// §4.5: on the one-column detail page ↑ / ↓ go to the conversation
-    /// pane (scrolling) and never switch conversations; ⌥↑ / ⌥↓ and the
-    /// header's prev / next buttons switch to the previous / next row's
-    /// conversation (nothing at the ends). ⌥↑ / ⌥↓ on the list page do
-    /// nothing; in the search field they are text editing.
-    func testDetailPageArrowsScrollAndOptionArrowsSwitch() {
+    /// §4.5 "bottom pane": ⌘↑ / ⌘↓ with list focus step the bottom pane
+    /// (minimized -> normal -> maximized and back); the focus stays on the
+    /// list, and minimizing moves a focus in the pane back to it. → / ←
+    /// do nothing. ↑ / ↓ move the selection with the pane open; Space,
+    /// Page Up and Page Down scroll the conversation.
+    func testCommandArrowsStepTheBottomPane() {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b"])
         model.rowClicked(.conversation(sessionID: "a"))
-        XCTAssertEqual(key(model, .downArrow, [.option]), .consumed)
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"), "list page: ⌥↓ does nothing")
-        XCTAssertEqual(key(model, .downArrow, [.option], searchFieldFocused: true), .passThrough,
-                       "search field: ⌥↓ is text editing")
-        openDetailPage(model, .conversation(sessionID: "a"))
-        XCTAssertEqual(model.list.page, .detail)
-        for arrow in [ListKey.downArrow, .upArrow] {
-            XCTAssertEqual(key(model, arrow), .passToConversationPane, "\(arrow)")
-        }
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"), "↑ / ↓ do not switch")
-        guard case .conversation(let pane) = model.list.paneContent else { return XCTFail("expected the pane") }
-        XCTAssertEqual(pane.hints, [.prevNext, .back])
+        XCTAssertEqual(key(model, .rightArrow), .consumed)
+        XCTAssertEqual(key(model, .leftArrow), .consumed)
+        XCTAssertEqual(model.list.paneSize, .minimized, "→ / ← do nothing")
+        XCTAssertTrue(spy.shows.isEmpty)
+        let paneFocus = model.paneFocusRequests[.popover] ?? 0
+        XCTAssertEqual(key(model, .upArrow, [.command]), .consumed)
+        XCTAssertEqual(model.list.paneSize, .normal)
+        XCTAssertEqual(spy.shows.map(\.request), [.conversationsShow(sessionID: "a")])
+        XCTAssertEqual(model.paneFocusRequests[.popover] ?? 0, paneFocus, "the list keeps the focus")
+        XCTAssertEqual(key(model, .upArrow, [.command]), .consumed)
+        XCTAssertEqual(model.list.paneSize, .maximized)
+        XCTAssertEqual(key(model, .upArrow, [.command]), .consumed)
+        XCTAssertEqual(model.list.paneSize, .maximized, "maximized: nothing above")
+        XCTAssertEqual(defaults.string(forKey: MainSurfaceDefaultsKeys.bottomPaneSize), "maximized")
+        XCTAssertEqual(key(model, .downArrow, [.command]), .consumed)
+        XCTAssertEqual(model.list.paneSize, .normal)
 
-        XCTAssertEqual(key(model, .downArrow, [.option]), .consumed)
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"))
-        XCTAssertEqual(model.list.page, .detail)
+        XCTAssertEqual(key(model, .downArrow), .consumed)
+        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"), "↓ moves the selection")
         XCTAssertEqual(spy.shows.last?.request, .conversationsShow(sessionID: "b"))
-        XCTAssertEqual(key(model, .downArrow, [.option]), .consumed)
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"), "last row: nothing")
-        XCTAssertEqual(key(model, .upArrow, [.option]), .consumed)
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"))
+        for scroll in [" ", "\u{F72C}", "\u{F72D}"] {
+            XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: scroll)), .passToConversationPane, scroll)
+        }
 
-        model.nextConversationClicked()
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"))
-        model.previousConversationClicked()
+        let focusList = spy.focusListSurfaces.count
+        XCTAssertEqual(key(model, .downArrow, [.command]), .consumed)
+        XCTAssertEqual(model.list.paneSize, .minimized)
+        XCTAssertEqual(spy.focusListSurfaces.count, focusList + 1, "minimized: the focus is the list")
+        XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: " ")), .passThrough,
+                       "no pane on screen: Space is not assigned")
+        XCTAssertEqual(defaults.string(forKey: MainSurfaceDefaultsKeys.bottomPaneSize), "minimized")
+    }
+
+    /// The right layout has no steps: ⌘↑ / ⌘↓ do nothing there.
+    func testCommandArrowsDoNothingInTheRightLayout() {
+        let model = makeModel()
+        model.layoutClicked(.right)
+        model.windowDidBecomeKey()
+        spy.indexes.last?.finish(succeeded: true)
+        spy.searches.last?.completion(ok(resultJSON(["a", "b"])))
+        model.rowClicked(.conversation(sessionID: "a"))
+        let size = model.list.paneSize
+        XCTAssertEqual(key(model, .upArrow, [.command], surface: .window), .consumed)
+        XCTAssertEqual(key(model, .downArrow, [.command], surface: .window), .consumed)
+        XCTAssertEqual(model.list.paneSize, size)
+    }
+
+    /// The title row's ⌃ / ⌄, a double click on it, and the band's click,
+    /// double click and drag (§4.5 "bottom pane"). The step and the height
+    /// are saved.
+    func testBottomPaneMouseOperations() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a"])
+        model.rowClicked(.conversation(sessionID: "a"))
+        model.paneBandClicked()
+        XCTAssertEqual(model.list.paneSize, .normal, "a band click opens the minimized pane")
+        model.paneBandClicked()
+        XCTAssertEqual(model.list.paneSize, .normal, "a band click on an open pane does nothing")
+        model.paneStepUpClicked()
+        XCTAssertEqual(model.list.paneSize, .maximized)
+        model.paneStepDownClicked()
+        XCTAssertEqual(model.list.paneSize, .normal)
+        model.paneTitleDoubleClicked()
+        XCTAssertEqual(model.list.paneSize, .maximized, "double click on the title row: maximize")
+        model.paneTitleDoubleClicked()
+        XCTAssertEqual(model.list.paneSize, .normal, "and restore")
+        model.paneStepDownClicked()
+        XCTAssertEqual(model.list.paneSize, .minimized)
+
+        XCTAssertEqual(model.bottomPaneFraction, BottomPane.defaultFraction)
+        model.paneBandReleased(height: 200, area: 500, minimumHeight: 50)
+        XCTAssertEqual(model.list.paneSize, .normal, "the drag stops where it was released")
+        XCTAssertEqual(model.bottomPaneFraction, 0.4)
+        XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.bottomPaneFraction) as? Double, 0.4)
+        model.paneBandReleased(height: 60, area: 500, minimumHeight: 50)
+        XCTAssertEqual(model.list.paneSize, .minimized, "near the bottom: minimized")
+        XCTAssertEqual(model.bottomPaneFraction, 0.4, "the height is kept for the next open")
+        model.paneBandReleased(height: 490, area: 500, minimumHeight: 50)
+        XCTAssertEqual(model.list.paneSize, .maximized, "near the top: maximized")
+        model.paneBandDoubleClicked()
+        XCTAssertEqual(model.list.paneSize, .normal)
+        XCTAssertEqual(model.bottomPaneFraction, BottomPane.defaultFraction, "double click: the default height")
+        XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.bottomPaneFraction) as? Double,
+                       BottomPane.defaultFraction)
+    }
+
+    /// The layout choice, the step and the height are read back at launch.
+    func testPaneLayoutStepAndHeightAreReadBack() {
+        defaults.set("right", forKey: MainSurfaceDefaultsKeys.paneLayout)
+        defaults.set("maximized", forKey: MainSurfaceDefaultsKeys.bottomPaneSize)
+        defaults.set(0.3, forKey: MainSurfaceDefaultsKeys.bottomPaneFraction)
+        let model = makeModel()
+        XCTAssertEqual(model.windowLayout, .right)
+        XCTAssertEqual(model.list.paneSize, .maximized)
+        XCTAssertEqual(model.bottomPaneFraction, 0.3)
+        XCTAssertEqual(model.layout(of: .popover), .bottom, "the popover is always the bottom layout")
+        XCTAssertEqual(model.layout(of: .window), .right)
+
+        let fresh = InMemoryDefaults()
+        defaults = fresh
+        let unset = makeModel()
+        XCTAssertEqual(unset.windowLayout, .right, "the window's default")
+        XCTAssertEqual(unset.list.paneSize, .normal)
+        XCTAssertEqual(unset.bottomPaneFraction, BottomPane.defaultFraction)
+    }
+
+    /// The window's layout icons (§4.5 "pane layout"): saved at once; the
+    /// window shows the new layout at once; picking the right layout opens
+    /// a minimized bottom pane.
+    func testLayoutIconsSwitchTheWindow() {
+        let model = makeModel()
+        var reported: [PaneLayout] = []
+        model.onWindowLayoutChanged = { reported.append($0) }
+        model.windowDidBecomeKey()
+        spy.indexes.last?.finish(succeeded: true)
+        spy.searches.last?.completion(ok(resultJSON(["a"])))
+        XCTAssertEqual(model.list.layout, .bottom)
+        model.rowClicked(.conversation(sessionID: "a"))
+        XCTAssertTrue(spy.shows.isEmpty)
+        model.layoutClicked(.right)
+        XCTAssertEqual(model.list.layout, .right)
+        XCTAssertEqual(model.list.paneSize, .normal)
+        XCTAssertEqual(spy.shows.map(\.request), [.conversationsShow(sessionID: "a")])
+        XCTAssertEqual(defaults.string(forKey: MainSurfaceDefaultsKeys.paneLayout), "right")
+        model.layoutClicked(.right)
+        XCTAssertEqual(reported, [.right], "the same icon again changes nothing")
+        model.layoutClicked(.bottom)
+        XCTAssertEqual(model.list.layout, .bottom)
+        XCTAssertEqual(model.list.paneSize, .normal, "the conversation stays on screen")
+        XCTAssertEqual(reported, [.right, .bottom])
         XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"))
-        XCTAssertEqual(model.list.page, .detail)
     }
 
     /// The focus location reported by the AppKit layer drives the key hints
@@ -1301,7 +1375,7 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertNotNil(model.list.listBottomPanel?.buttons)
         model.rowClicked(.conversation(sessionID: "a"))
         XCTAssertNil(model.list.selection)
-        XCTAssertEqual(model.list.listBottomPanel, BottomPanelModel(hints: [.move], buttons: nil, showsViewButton: true))
+        XCTAssertEqual(model.list.listBottomPanel, BottomPanelModel(hints: [.move], buttons: nil))
         XCTAssertEqual(spy.focusListSurfaces, [.popover, .popover], "each click moves focus to the list")
     }
 
@@ -1455,7 +1529,7 @@ final class MainSurfaceModelTests: XCTestCase {
             model.rowClicked(testCase.key)
             XCTAssertEqual(spy.commands.map(\.request), testCase.expected, testCase.name)
             XCTAssertEqual(model.list.selection?.key, testCase.key, testCase.name)
-            XCTAssertEqual(model.list.page, .list, testCase.name)
+            XCTAssertEqual(model.list.paneSize, .minimized, testCase.name)
         }
     }
 
@@ -1572,28 +1646,22 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertTrue(model.list.isSelectionActive)
     }
 
-    func testInitialFocusFollowsThePage() {
+    /// The initial focus is the search field whatever the pane shows;
+    /// ⌘F moves focus there and leaves the pane open.
+    func testInitialFocusIsTheSearchField() {
         let model = makeModel()
         openPopover(model, delivering: ["a"])
         let search = model.searchFocusRequests[.popover] ?? 0
         model.requestInitialFocus()
         XCTAssertEqual(model.searchFocusRequests[.popover], search + 1)
         XCTAssertNil(model.searchFocusRequests[.window], "a popover request never reaches the window")
-        openDetailPage(model, .conversation(sessionID: "a"))
-        XCTAssertEqual(model.paneFocusRequests[.popover], 1, "opening the detail page focuses the pane")
-        let pane = model.paneFocusRequests[.popover] ?? 0
+        model.showPane(.conversation(sessionID: "a"))
+        XCTAssertNil(model.paneFocusRequests[.popover], "opening the pane leaves the focus where it is")
         model.requestInitialFocus()
-        XCTAssertEqual(model.paneFocusRequests[.popover], pane + 1)
-        let searchBeforeBack = model.searchFocusRequests[.popover] ?? 0
-        let focusListBeforeBack = spy.focusListSurfaces.count
-        model.backClicked()
-        XCTAssertEqual(model.searchFocusRequests[.popover], searchBeforeBack, "back never focuses the search field")
-        XCTAssertEqual(spy.focusListSurfaces.count, focusListBeforeBack + 1, "back to the list focuses the list")
-        // ⌘F from the detail page: back to the list page, then the search field.
-        openDetailPage(model, .conversation(sessionID: "a"))
+        XCTAssertEqual(model.searchFocusRequests[.popover], search + 2)
         XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: "f"), [.command]), .consumed)
-        XCTAssertEqual(model.list.page, .list)
-        XCTAssertEqual(model.searchFocusRequests[.popover], searchBeforeBack + 1)
+        XCTAssertEqual(model.list.paneSize, .normal)
+        XCTAssertEqual(model.searchFocusRequests[.popover], search + 3)
     }
 
     // MARK: - Stars, pin, message line
@@ -1856,6 +1924,7 @@ final class MainSurfaceModelTests: XCTestCase {
         ]
         for (name, stored, character, points) in cases {
             defaults = InMemoryDefaults()
+            defaults.startWithTheListOnly()
             defaults.set(stored, forKey: TextSizeStore.defaultsKey)
             let model = makeModel()
             openPopover(model, delivering: ["a"])
@@ -1871,36 +1940,30 @@ final class MainSurfaceModelTests: XCTestCase {
         }
     }
 
-    /// §9: the two-column threshold is fixed at 600pt, so a text size
-    /// change never changes the column count; the width alone does, with
-    /// the switching rules unchanged.
-    func testTextSizeChangeKeepsTheColumnsAndTheWidthFlipsThem() {
+    /// §9: the layout follows the icons only, so a text size change never
+    /// changes it, and the selection is kept across a switch.
+    func testTextSizeChangeKeepsTheLayout() {
         let model = makeModel()
-        model.windowWidthChanged(600)
+        model.layoutClicked(.right)
         model.windowDidBecomeKey()
-        XCTAssertEqual(model.list.columns, .two, "600 is two columns")
+        XCTAssertEqual(model.list.layout, .right)
         spy.indexes.last?.finish(succeeded: true)
         spy.searches.last?.completion(ok(resultJSON(["a", "b"])))
         model.rowClicked(.conversation(sessionID: "b"))
 
         for _ in 0..<5 { model.textSize.increase() }
-        XCTAssertEqual(model.list.columns, .two, "18: still two columns")
+        XCTAssertEqual(model.list.layout, .right, "18: still the right layout")
         for _ in 0..<9 { model.textSize.decrease() }
-        XCTAssertEqual(model.list.columns, .two, "9: still two columns")
+        XCTAssertEqual(model.list.layout, .right, "9: still the right layout")
         model.textSize.reset()
 
-        model.windowWidthChanged(599)
-        XCTAssertEqual(model.list.columns, .one)
-        XCTAssertEqual(model.list.page, .list, "two -> one column shows the list page")
+        model.showTheWindowListOnly()
+        XCTAssertEqual(model.list.layout, .bottom)
+        XCTAssertEqual(model.list.paneSize, .minimized)
         XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"), "the selection is kept")
-
-        // From the detail page, widening into two columns keeps the same
-        // conversation selected.
-        openDetailPage(model, .conversation(sessionID: "a"))
-        XCTAssertEqual(model.list.page, .detail)
-        model.windowWidthChanged(600)
-        XCTAssertEqual(model.list.columns, .two)
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"))
+        model.layoutClicked(.right)
+        XCTAssertEqual(model.list.layout, .right)
+        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"))
     }
 
     // MARK: - Settings > Terminal (§4.5 "Settings window" > Terminal, §4.6 "Resume and Branch")
@@ -2021,16 +2084,4 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(setting.availability, .available)
         XCTAssertEqual(model.list.resumeTerminalAvailability, .available)
     }
-}
-
-/// Opens a row's detail page the way the user does in one column: a click
-/// selects the row (skipped when it is already selected, where a click would
-/// deselect it), then the bottom panel's View button opens the page (§4.5
-/// "opening the detail page").
-@MainActor
-private func openDetailPage(_ model: MainSurfaceModel, _ key: UnifiedRowKey) {
-    if model.list.selection?.key != key {
-        model.rowClicked(key)
-    }
-    model.viewClicked()
 }

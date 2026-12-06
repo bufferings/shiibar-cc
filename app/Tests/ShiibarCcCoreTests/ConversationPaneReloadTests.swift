@@ -108,7 +108,7 @@ final class ConversationPaneReloadTests: XCTestCase {
                              to: [UL.agent(target, status: .idle, session: "")]))
     }
 
-    func testTheOneColumnListPageShowsNoPaneSoNoTrigger() {
+    func testAMinimizedPaneShowsNoConversationSoNoTrigger() {
         let start = state(agents: [UL.agent(target, status: .working, session: "s1")],
                           select: .running(target: target), columns: .listOnly)
         XCTAssertNil(ConversationPaneReload.statusChangeTrigger(

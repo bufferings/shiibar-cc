@@ -190,18 +190,6 @@ final class RecentDisplayLimitTests: XCTestCase {
         XCTAssertEqual(s.selection?.key, .conversation(sessionID: "c99"))
     }
 
-    func testPositionTextCountsShownRowsOnly() {
-        var s = state(results: results(250), agents: [UL.agent("t1", session: "c0")])
-        s.openDetailPage(.conversation(sessionID: "c100"))
-        guard case .conversation(let pane) = s.paneContent else {
-            return XCTFail("expected the detail page")
-        }
-        // 1 Running row + 100 Recent rows (c1…c100).
-        XCTAssertEqual(pane.positionText, "101 / 101")
-        XCTAssertFalse(pane.canGoNext)
-        XCTAssertTrue(pane.canGoPrevious)
-    }
-
     func testRowBeyondTheCapCannotBeClicked() {
         var s = state(results: results(150))
         s.handle(.rowClicked(.conversation(sessionID: "c120")))

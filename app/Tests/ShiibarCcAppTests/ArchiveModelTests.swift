@@ -29,6 +29,7 @@ final class ArchiveModelTests: XCTestCase {
     override func setUp() {
         super.setUp()
         defaults = InMemoryDefaults()
+        defaults.startWithTheListOnly()
     }
 
     private func makeModel() -> MainSurfaceModel {
@@ -270,7 +271,7 @@ final class ArchiveModelTests: XCTestCase {
         model.agentsUpdated([agent("iterm2:T1", session: "s1")])
         openPopover(model, delivering: ["a"])
         model.rowClicked(.running(target: "iterm2:T1"))
-        model.viewClicked()
+        model.paneBandClicked()
         // A Running row's conversation: index first, then show (§4.6).
         XCTAssertTrue(spy.shows.isEmpty)
         XCTAssertEqual(spy.paneIndexes.count, 1)
@@ -297,8 +298,8 @@ final class ArchiveModelTests: XCTestCase {
         XCTAssertNil(model.paneLoadError)
 
         // Choosing the row again runs index and show again.
-        model.backClicked()
-        model.viewClicked()
+        model.minimizeBottomPane()
+        model.paneBandClicked()
         XCTAssertEqual(spy.paneIndexes.count, 2)
         spy.paneIndexes[1].finish(succeeded: true)
         XCTAssertEqual(spy.shows.count, 3)
@@ -315,7 +316,7 @@ final class ArchiveModelTests: XCTestCase {
         model.agentsUpdated([agent("iterm2:T1", session: "s1")])
         openPopover(model, delivering: ["a"])
         model.rowClicked(.running(target: "iterm2:T1"))
-        model.viewClicked()
+        model.paneBandClicked()
         spy.paneIndexes.last?.finish(succeeded: true)
         spy.shows[0].reply(StubReply.notInIndex)
         XCTAssertTrue(model.paneShowsNoConversation)
@@ -332,7 +333,7 @@ final class ArchiveModelTests: XCTestCase {
         let model = makeModel()
         openPopover(model, delivering: ["a"])
         model.rowClicked(key("a"))
-        model.viewClicked()
+        model.paneBandClicked()
         spy.shows[0].reply(StubReply.notInIndex)
         XCTAssertEqual(model.paneLoadError, MainSurfaceModel.unavailableText)
         XCTAssertFalse(model.paneShowsNoConversation)
@@ -354,7 +355,7 @@ final class ArchiveModelTests: XCTestCase {
         openPopover(model, delivering: ["a"])
         model.archivedMenuItemChosen()
         model.rowClicked(key("a"))
-        model.viewClicked()
+        model.paneBandClicked()
         spy.shows[0].reply(StubReply.notInIndex)
         XCTAssertEqual(model.paneLoadError, MainSurfaceModel.unavailableText)
         XCTAssertFalse(model.paneShowsNoConversation)
