@@ -77,6 +77,7 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
     /// Closes the popover when the app stops being active (§4.5 "popover",
     /// §8.58).
     private var deactivationCloser: PopoverDeactivationCloser?
+    private var keyActivationResync: SurfaceKeyActivationResync?
     /// Settings > Troubleshooting > Key status log (`KeyStateDebugLog`).
     private var keyStateDebugObserver: KeyStateDebugObserver?
 
@@ -97,6 +98,11 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
             center: .default,
             isPopoverShown: { [weak self] in self?.popover.isShown ?? false },
             closePopover: { [weak self] in self?.closePopover() }
+        )
+        keyActivationResync = SurfaceKeyActivationResync(
+            center: .default,
+            model: model,
+            isKeyWindow: { [weak self] surface in self?.surfaceWindow(surface)?.isKeyWindow }
         )
         setUpKeyMonitor()
         setUpMouseDownMonitor()
@@ -513,7 +519,8 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         KeyStateDebugLog.log(
             "openWindow after makeKeyAndOrderFront: opening=\(opening) window=\(KeyStateDebugLog.describe(window)) \(KeyStateDebugLog.appSnapshot())")
         reportFocus(of: window, surface: .window)
-        // Activation can complete later; `windowDidBecomeKey` reports then.
+        // Activation can complete later; `windowDidBecomeKey` reports then,
+        // or `SurfaceKeyActivationResync` when AppKit posts no key change.
         model.surfaceKeyChanged(surface: .window, isKey: window.isKeyWindow)
         if focus == .initial {
             model.requestInitialFocus()
@@ -847,17 +854,21 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         model.surfaceKeyChanged(surface: .popover, isKey: popoverWindow.isKeyWindow)
         let center = NotificationCenter.default
         popoverKeyObservers = [
-            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: popoverWindow, queue: nil) { [weak self] _ in
+            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: popoverWindow, queue: nil) { [weak self, weak popoverWindow] _ in
                 MainActor.assumeIsolated {
-                    KeyStateDebugLog.log("popover observer didBecomeKey")
+                    // The real status: AppKit can post this before the
+                    // activation completes, with the window not yet key;
+                    // the app's activation notification then reports it
+                    // (`SurfaceKeyActivationResync`).
+                    KeyStateDebugLog.log("popover observer didBecomeKey: isKeyWindow=\(popoverWindow?.isKeyWindow ?? false)")
                     self?.becameKeyAt[.popover] = ProcessInfo.processInfo.systemUptime
-                    self?.model.surfaceKeyChanged(surface: .popover, isKey: true)
+                    self?.model.surfaceKeyChanged(surface: .popover, isKey: popoverWindow?.isKeyWindow ?? false)
                 }
             },
-            center.addObserver(forName: NSWindow.didResignKeyNotification, object: popoverWindow, queue: nil) { [weak self] _ in
+            center.addObserver(forName: NSWindow.didResignKeyNotification, object: popoverWindow, queue: nil) { [weak self, weak popoverWindow] _ in
                 MainActor.assumeIsolated {
-                    KeyStateDebugLog.log("popover observer didResignKey")
-                    self?.model.surfaceKeyChanged(surface: .popover, isKey: false)
+                    KeyStateDebugLog.log("popover observer didResignKey: isKeyWindow=\(popoverWindow?.isKeyWindow ?? false)")
+                    self?.model.surfaceKeyChanged(surface: .popover, isKey: popoverWindow?.isKeyWindow ?? false)
                 }
             },
         ]

@@ -42,7 +42,7 @@ final class AppMenuModel: ObservableObject {
     /// Window is disabled when there is no closable window — e.g. every
     /// window minimized while the app stays regular). The popover's window
     /// counts while it is key (Close Window then closes the popover). Tracked off the
-    /// NSWindow key notifications, sampled a tick later so the resign case
+    /// NSWindow key notifications and the app's activation changes, sampled a tick later so the resign case
     /// reads the NEXT key window, and deduped like everything else here.
     ///
     /// Starts FALSE — the launch-time truth (no windows exist yet) — and is
@@ -56,25 +56,30 @@ final class AppMenuModel: ObservableObject {
 
     private var subscriptions: Set<AnyCancellable> = []
 
-    /// `keyWindowProvider` is only ever invoked from NSWindow notification
-    /// callbacks (post-launch by definition); the default reads
-    /// `NSApplication.shared` lazily and safely. Injectable for the
-    /// launch-safety regression test.
+    /// `keyWindowProvider` is only ever invoked from NSWindow and
+    /// NSApplication notification callbacks (post-launch by definition);
+    /// the default reads `NSApplication.shared` lazily and safely.
+    /// Injectable for the launch-safety regression test; `center` so tests
+    /// post the notifications themselves.
     init(
         keyWindowProvider: @escaping () -> Bool = {
-            // Only ever called from NSWindow notifications delivered on the
-            // main thread (post-launch); assumeIsolated makes that explicit.
+            // Only ever called from notifications delivered on the main
+            // thread (post-launch); assumeIsolated makes that explicit.
             MainActor.assumeIsolated { NSApplication.shared.keyWindow != nil }
-        }
+        },
+        center: NotificationCenter = .default
     ) {
         hasClosableWindow = false
-        let center = NotificationCenter.default
         Publishers.MergeMany(
             center.publisher(for: NSWindow.didBecomeKeyNotification),
             center.publisher(for: NSWindow.didResignKeyNotification),
             center.publisher(for: NSWindow.willCloseNotification),
             center.publisher(for: NSWindow.didMiniaturizeNotification),
-            center.publisher(for: NSWindow.didDeminiaturizeNotification)
+            center.publisher(for: NSWindow.didDeminiaturizeNotification),
+            // A window can become key with the activation and no key
+            // notification of its own (DESIGN.md §4.5 "list surface colors").
+            center.publisher(for: NSApplication.didBecomeActiveNotification),
+            center.publisher(for: NSApplication.didResignActiveNotification)
         )
         .receive(on: DispatchQueue.main) // sample after the transition lands
         .map { _ in keyWindowProvider() }
