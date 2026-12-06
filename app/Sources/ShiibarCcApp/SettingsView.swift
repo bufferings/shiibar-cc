@@ -31,12 +31,15 @@ final class SettingsViewModel: ObservableObject {
     @Published var muted: Bool
     @Published var waitingSoundName: String
     @Published var doneSoundName: String
+    /// Troubleshooting > Key status log (`KeyStateDebugLog`).
+    @Published private(set) var keyStateLogEnabled: Bool
     let availableSoundNames: [String]
 
     private let notificationManager: NotificationManager
     private let loginItemEnabledProvider: () -> Bool
     private let toggleLoginItemAction: () -> Void
     private let setAppearanceAction: (AppearanceSetting) -> Void
+    private let keyStateLogDefaults: UserDefaults
 
     init(
         notificationManager: NotificationManager,
@@ -44,7 +47,8 @@ final class SettingsViewModel: ObservableObject {
         toggleLoginItem: @escaping () -> Void,
         appearanceSetting: AppearanceSetting,
         setAppearance: @escaping (AppearanceSetting) -> Void,
-        availableSoundNames: [String] = SoundEnumerator.availableSoundNames()
+        availableSoundNames: [String] = SoundEnumerator.availableSoundNames(),
+        keyStateLogDefaults: UserDefaults = .standard
     ) {
         self.notificationManager = notificationManager
         self.loginItemEnabledProvider = loginItemEnabledProvider
@@ -56,6 +60,13 @@ final class SettingsViewModel: ObservableObject {
         self.waitingSoundName = notificationManager.waitingSoundName
         self.doneSoundName = notificationManager.doneSoundName
         self.availableSoundNames = availableSoundNames
+        self.keyStateLogDefaults = keyStateLogDefaults
+        self.keyStateLogEnabled = keyStateLogDefaults.bool(forKey: KeyStateDebugLog.defaultsKey)
+    }
+
+    func setKeyStateLogEnabled(_ value: Bool) {
+        keyStateLogEnabled = value
+        keyStateLogDefaults.set(value, forKey: KeyStateDebugLog.defaultsKey)
     }
 
     /// Re-reads `SMAppService.mainApp.status` (never cached — DESIGN.md
@@ -292,6 +303,7 @@ enum SettingsRow: CaseIterable, Equatable {
     case muteSound
     case waitingSound
     case doneSound
+    case keyStateLog
 
     var label: String {
         switch self {
@@ -303,6 +315,7 @@ enum SettingsRow: CaseIterable, Equatable {
         case .muteSound: return "Mute sound"
         case .waitingSound: return "Waiting sound"
         case .doneSound: return "Done sound"
+        case .keyStateLog: return "Key status log"
         }
     }
 
@@ -316,12 +329,13 @@ enum SettingsRow: CaseIterable, Equatable {
         case .muteSound: return "Notifications arrive silently"
         case .waitingSound: return "Plays when a session needs your input"
         case .doneSound: return "Plays when a session finishes responding"
+        case .keyStateLog: return "Records why highlights turn gray to the system log"
         }
     }
 
     var control: SettingsControlKind {
         switch self {
-        case .startAtLogin, .muteSound: return .toggleSwitch
+        case .startAtLogin, .muteSound, .keyStateLog: return .toggleSwitch
         case .appearance, .terminal: return .segmented
         case .textSize: return .numberFieldAndStepper
         case .globalShortcut: return .shortcutField
@@ -342,6 +356,7 @@ enum SettingsGeneralLayout {
     static let boxes: [SettingsBoxSpec] = [
         SettingsBoxSpec(title: "General", rows: [.startAtLogin, .appearance, .textSize, .globalShortcut, .terminal]),
         SettingsBoxSpec(title: "Sounds", rows: [.muteSound, .waitingSound, .doneSound]),
+        SettingsBoxSpec(title: "Troubleshooting", rows: [.keyStateLog]),
     ]
 }
 
@@ -654,7 +669,8 @@ struct SettingsRowView<Control: View>: View {
     }
 }
 
-/// The General tab (§4.5 "Settings window"): the General and Sounds boxes.
+/// The General tab (§4.5 "Settings window"): the General, Sounds and
+/// Troubleshooting boxes.
 struct SettingsGeneralTab: View {
     @ObservedObject var viewModel: SettingsViewModel
     @ObservedObject var textSizeField: TextSizeFieldModel
@@ -740,6 +756,13 @@ struct SettingsGeneralTab: View {
                 soundPicker(row, selection: Binding(
                     get: { viewModel.doneSoundName },
                     set: { viewModel.setDoneSoundName($0) }
+                ))
+            }
+        case .keyStateLog:
+            SettingsRowView(row: row) {
+                SettingsSwitch(isOn: Binding(
+                    get: { viewModel.keyStateLogEnabled },
+                    set: { viewModel.setKeyStateLogEnabled($0) }
                 ))
             }
         }

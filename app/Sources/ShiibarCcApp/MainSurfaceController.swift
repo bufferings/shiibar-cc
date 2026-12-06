@@ -77,6 +77,8 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
     /// Closes the popover when the app stops being active (§4.5 "popover",
     /// §8.58).
     private var deactivationCloser: PopoverDeactivationCloser?
+    /// Settings > Troubleshooting > Key status log (`KeyStateDebugLog`).
+    private var keyStateDebugObserver: KeyStateDebugObserver?
 
     /// The window's `title` (§4.5: not drawn; Mission Control and the
     /// title filters use it).
@@ -98,6 +100,10 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         )
         setUpKeyMonitor()
         setUpMouseDownMonitor()
+        keyStateDebugObserver = KeyStateDebugObserver { [weak self] trigger in
+            self?.logKeyStateConsistency(trigger)
+            self?.scheduleKeyStateConsistencyCheck("\(trigger) +0.5s", after: 0.5)
+        }
         model.onClosePopover = { [weak self] in self?.closePopover() }
         model.onOpenInWindow = { [weak self] in self?.openWindow(focus: .surfaceSwitch) }
         model.onCloseWindowForPopover = { [weak self] in self?.closeWindowForPopover() }
@@ -377,8 +383,11 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         // stored value itself stays (§9).
         let height = PopoverHeight.heightToOpen(stored: storedPopoverHeight(), maximum: maximumPopoverHeight())
         popover.contentSize = NSSize(width: popoverWidth(model.textSize.size), height: height)
+        KeyStateDebugLog.log(
+            "showPopover begin: popoverShown=\(popover.isShown) isSurfaceKey=\(model.list.isSurfaceKey) \(KeyStateDebugLog.appSnapshot())")
         model.surfaceDidShow(.popover)
         NSApp.activate(ignoringOtherApps: true)
+        KeyStateDebugLog.log("showPopover after activate: \(KeyStateDebugLog.appSnapshot())")
         // The popover follows the app's appearance (Settings > Appearance;
         // System = the OS setting); a popover with no appearance set does
         // not (NSPopover.h; §4.5 "popover").
@@ -387,6 +396,8 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         installPopoverBackground()
         popover.contentViewController?.view.window?.makeKey()
+        KeyStateDebugLog.log(
+            "showPopover after show+makeKey: popoverWindow=\(KeyStateDebugLog.describe(popover.contentViewController?.view.window)) \(KeyStateDebugLog.appSnapshot())")
         button.highlight(true)
         if let popoverWindow = popover.contentViewController?.view.window {
             popoverFocusObservation = observeFocus(of: popoverWindow, surface: .popover)
@@ -402,6 +413,9 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         case nil:
             break
         }
+        logKeyStateConsistency("showPopover end")
+        scheduleKeyStateConsistencyCheck("showPopover +0.5s", after: 0.5)
+        scheduleKeyStateConsistencyCheck("showPopover +2s", after: 2)
     }
 
     /// Paints the popover's frame (the arrow included) with the list's
@@ -422,9 +436,13 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
     }
 
     func popoverDidClose(_ notification: Notification) {
+        // `popoverShown=true` here means a new show ran before this close
+        // report arrived.
+        KeyStateDebugLog.log(
+            "popoverDidClose: popoverShown=\(popover.isShown) popoverWindow=\(KeyStateDebugLog.describe(popover.contentViewController?.view.window)) \(KeyStateDebugLog.appSnapshot())")
         lastPopoverClose = Date()
         statusItem?.button?.highlight(false)
-        removePopoverKeyObservers()
+        removePopoverKeyObservers(reason: "popoverDidClose")
         model.surfaceDidHide(.popover)
         // The popover `Open in popover` opened returns the app to
         // accessory now (§4.5).
@@ -490,6 +508,8 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        KeyStateDebugLog.log(
+            "openWindow after makeKeyAndOrderFront: opening=\(opening) window=\(KeyStateDebugLog.describe(window)) \(KeyStateDebugLog.appSnapshot())")
         reportFocus(of: window, surface: .window)
         // Activation can complete later; `windowDidBecomeKey` reports then.
         model.surfaceKeyChanged(surface: .window, isKey: window.isKeyWindow)
@@ -499,6 +519,7 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         // Open Settings / About now float over the pinned
         // window.
         applyAuxiliaryWindowLevels()
+        scheduleKeyStateConsistencyCheck("openWindow +0.5s", after: 0.5)
     }
 
     /// `Open in popover`, first step (§4.5 "header row"): close the window
@@ -526,6 +547,8 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         guard let window, isWindowOpen else { return }
         pendingListFocus.clear()
         Self.raise(window)
+        KeyStateDebugLog.log("raiseWindow: window=\(KeyStateDebugLog.describe(window)) \(KeyStateDebugLog.appSnapshot())")
+        scheduleKeyStateConsistencyCheck("raiseWindow +0.5s", after: 0.5)
     }
 
     /// Bring a window back: deminiaturize + activate + front (§8.43 — the
@@ -722,6 +745,7 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
 
     func windowDidBecomeKey(_ notification: Notification) {
         guard let window, (notification.object as? NSWindow) === window else { return }
+        KeyStateDebugLog.log("windowDidBecomeKey (delegate): skipNextWindowKey=\(skipNextWindowKey)")
         becameKeyAt[.window] = ProcessInfo.processInfo.systemUptime
         if skipNextWindowKey {
             skipNextWindowKey = false
@@ -737,6 +761,7 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
 
     func windowDidResignKey(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
+        KeyStateDebugLog.log("windowDidResignKey (delegate)")
         model.surfaceKeyChanged(surface: .window, isKey: false)
     }
 
@@ -793,7 +818,8 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
     /// The popover's window: report its key status now and whenever it
     /// changes while the popover is shown.
     private func observeKeyStatus(ofPopoverWindow popoverWindow: NSWindow) {
-        removePopoverKeyObservers()
+        removePopoverKeyObservers(reason: "reinstall")
+        KeyStateDebugLog.log("popover key observers installed on \(KeyStateDebugLog.describe(popoverWindow))")
         if popoverWindow.isKeyWindow {
             becameKeyAt[.popover] = ProcessInfo.processInfo.systemUptime
         }
@@ -802,17 +828,24 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         popoverKeyObservers = [
             center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: popoverWindow, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    KeyStateDebugLog.log("popover observer didBecomeKey")
                     self?.becameKeyAt[.popover] = ProcessInfo.processInfo.systemUptime
                     self?.model.surfaceKeyChanged(surface: .popover, isKey: true)
                 }
             },
             center.addObserver(forName: NSWindow.didResignKeyNotification, object: popoverWindow, queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated { self?.model.surfaceKeyChanged(surface: .popover, isKey: false) }
+                MainActor.assumeIsolated {
+                    KeyStateDebugLog.log("popover observer didResignKey")
+                    self?.model.surfaceKeyChanged(surface: .popover, isKey: false)
+                }
             },
         ]
     }
 
-    private func removePopoverKeyObservers() {
+    private func removePopoverKeyObservers(reason: String) {
+        if !popoverKeyObservers.isEmpty {
+            KeyStateDebugLog.log("popover key observers removed [\(reason)] popoverShown=\(popover.isShown)")
+        }
         popoverKeyObservers.forEach(NotificationCenter.default.removeObserver)
         popoverKeyObservers = []
     }
@@ -846,6 +879,9 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
             isKeyNow: eventWindow.isKeyWindow,
             becameKeyAt: becameKeyAt[surface],
             pressedAt: event.timestamp)
+        KeyStateDebugLog.log(
+            "mouseDown on \(surface): wasKey=\(wasKey) isKeyNow=\(eventWindow.isKeyWindow) isSurfaceKey=\(model.list.isSurfaceKey)")
+        logKeyStateConsistency("mouseDown")
         model.pointerDown(
             surface: surface,
             surfaceWasKey: wasKey,
@@ -853,6 +889,34 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
             clickCount: event.clickCount,
             pressedAt: event.timestamp,
             commandKey: event.modifierFlags.contains(.command))
+    }
+
+    // MARK: - Key status log (Settings > Troubleshooting)
+
+    /// Compares the visible surface's real key status with the state the
+    /// colors follow; logs `MISMATCH` when they disagree. No-op while the
+    /// switch is OFF.
+    private func logKeyStateConsistency(_ trigger: String) {
+        guard KeyStateDebugLog.isEnabled else { return }
+        guard let surface = model.visibleSurface else {
+            KeyStateDebugLog.log(
+                "check [\(trigger)]: no visible surface popoverShown=\(popover.isShown) windowOpen=\(isWindowOpen) \(KeyStateDebugLog.appSnapshot())")
+            return
+        }
+        let shownWindow = surfaceWindow(surface)
+        let windowKey = shownWindow?.isKeyWindow ?? false
+        let colorsKey = model.list.isSurfaceKey
+        let verdict = windowKey == colorsKey ? "ok" : "MISMATCH"
+        let observers = surface == .popover ? " popoverObservers=\(popoverKeyObservers.count)" : ""
+        KeyStateDebugLog.log(
+            "\(verdict) check [\(trigger)]: surface=\(surface) windowKey=\(windowKey) isSurfaceKey=\(colorsKey) searchFieldFocused=\(model.list.isSearchFieldFocused)\(observers) surfaceWindow=\(KeyStateDebugLog.describe(shownWindow)) \(KeyStateDebugLog.appSnapshot())")
+    }
+
+    private func scheduleKeyStateConsistencyCheck(_ trigger: String, after seconds: TimeInterval) {
+        guard KeyStateDebugLog.isEnabled else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            MainActor.assumeIsolated { self?.logKeyStateConsistency(trigger) }
+        }
     }
 
     private func surfaceWindow(_ surface: MainSurface) -> NSWindow? {

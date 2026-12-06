@@ -1669,7 +1669,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   「OK で確定」が無いため。閉じるのはタイトルバーの赤ボタンと ⌘W。§8.26)。
   値はすべて UserDefaults に永続。UI 文言は英語。
   **タブは 2 つ**で、左から `General`(設定)、`Setup Check`(導入の状態の確認 — 下記「Setup Check のタブ」)である。
-  General のタブの構成は、見出し付きの枠が 2 つ(General と Sounds)で、General の枠は Start at Login / Appearance / Text size / Global shortcut / Terminal の順である。
+  General のタブの構成は、見出し付きの枠が 3 つ(General、Sounds、Troubleshooting)で、General の枠は Start at Login / Appearance / Text size / Global shortcut / Terminal の順である。
   - **タブの行**: ウィンドウの上端(タイトルバーの下)に、タブのボタンを中央にそろえて並べ、行の下に 1pt の線(`separatorColor`)を引く。
     ボタンは、上にアイコン(18pt)、下に名前(11pt)で、選択中のタブは、アクセントカラーを不透明度 0.16 で重ねた角丸の背景と、アクセントカラーのアイコンと文字で示す。
     選択していないタブは、背景が無く、アイコンと文字は `labelColor` である(寸法は §9)。アイコンは、General が歯車、Setup Check がチェックの一覧の SF Symbols である
@@ -1708,6 +1708,7 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
   | Sounds | `Mute sound` | `Notifications arrive silently` | スイッチ |
   | Sounds | `Waiting sound` | `Plays when a session needs your input` | ポップアップ |
   | Sounds | `Done sound` | `Plays when a session finishes responding` | ポップアップ |
+  | Troubleshooting | `Key status log` | `Records why highlights turn gray to the system log` | スイッチ |
 
   各項目の動作は、次のとおりである:
   - **General**: Start at Login(スイッチ。`SMAppService` の状態を直接読み書きする)/
@@ -1777,6 +1778,17 @@ SwiftUI(macOS 14+(§8.34))。メニューバーの**トレイアイコン**(全�
     クリックだけでは ↑↓ が届かない。§8.26)
   - 通知の実再生は音を**通知に付属**させる(§4.5 の通知の節。Focus に従う)。音量ツマミは
     持たない(付属音に音量の概念がないため見送り。§8.26)
+  - **Troubleshooting** の **Key status log**(スイッチ。既定 OFF。値は UserDefaults に保存し(§9)、切り替えた時点で反映する):
+    選択中の行・ピンの ON・下部パネルの主ボタンの色を決める「画面が key かどうか」の状態(上記「一覧の画面の色」)の調査用の記録。
+    ON の間だけ、次の事象を unified log(subsystem はバンドル ID、category `keystate`)に既定レベルで記録する。
+    OFF の間は何も記録しない。会話の内容は記録しない。動作は変更しない。
+    記録する事象: ポップオーバーの表示(表示の前・アプリのアクティブ化の後・表示と key にする操作の後)と閉じた報告、
+    ウィンドウを開く・前面に出す操作、ポップオーバーの key の監視の開始と解除、ポップオーバーとウィンドウの key の変化の受信、アプリのすべてのウィンドウの key の変化、
+    アプリのアクティブ化と非アクティブ化、画面が key かどうかの状態の変更の要求(反映したか、無視したかと、無視した時点の表示中の画面と状態)、
+    画面の表示と非表示、画面の上のマウスのボタンの押下。
+    また、ポップオーバーを表示した時点・0.5 秒後・2 秒後、ウィンドウを開いた・前面に出した 0.5 秒後、アプリのアクティブ化と非アクティブ化の時点と 0.5 秒後、
+    マウスのボタンの押下の時点に、表示中の画面のウィンドウが実際に key かどうかと、色が従う状態を比べ、一致しない場合は `MISMATCH` で始まる行を記録する。
+    キーの入力が届いた画面の状態が key でない場合も、`MISMATCH` で始まる行を記録する(状態を key に直す動作は、記録の有無に関係しない)
 - **文字の大きさ**(§8.52): Settings の Text size は、本文の文字の大きさ(pt)の整数で、範囲は 9〜18、
   既定は 13 である(§9)。ポップオーバーとウィンドウの全体(一覧、見出し行、下部パネル、会話ペイン)に
   適用する。固定フッター(警告行、メッセージ行、キーの案内)と、会話ペインのヘッダ・検索バー行を含む。
@@ -5043,6 +5055,7 @@ Conversations ウィンドウの追加でメニューの文法が崩れていた
 | 祖先 walk 上限               | 10 段(`shiibar-cc-hook` が実行する。上限まで、制御端末を持つプロセスが見つからなければ、`pid` と `tty` を持たない要求を送る。daemon は、SessionEnd だけを `target` を持たない report として適用し、ほかのイベントでは何もしない。§4.1。`shiibar-cc subscribe` も同じ上限で実行し、見つからなければ `exclude_pid` を付けない。§4.4) | 固定 |
 | Ghostty の最小のバージョン   | 1.4.0(AppleScript の `terminal` に `tty` があることを確認したバージョン。`v1.3.1` には無い。比較は、最初の `-` または `+` より前の部分で行う。これ未満の Ghostty のセッションは `process:` になり、Resume / Branch の開く先にできない。§4.1・§4.3・§7-8) | 固定 |
 | 対応ターミナルのバンドル ID  | iTerm2 = `com.googlecode.iterm2` / Terminal = `com.apple.Terminal` / Ghostty = `com.mitchellh.ghostty`(Settings の Terminal の、インストールの判定に使用する。§4.5) | 固定 |
+| Key status log | UserDefaults の `cc.shiibar.keyStateLog`(真偽値。既定 false。§4.5「Settings ウィンドウ」の Troubleshooting) | Settings ウィンドウ |
 | Resume / Branch のターミナル | UserDefaults の `cc.shiibar.resumeTerminal`(`iterm2` / `apple-terminal` / `ghostty`)。最初の値の決め方は §4.5「Settings ウィンドウ」の Terminal | Settings ウィンドウ |
 | last_assistant_message の切り詰め | 先頭 200 文字   | 固定                     |
 | Refresh の結果の一時表示     | 2 秒(`✓ Refresh done` / `Refresh failed`。§4.6) | 固定 |
