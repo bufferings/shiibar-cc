@@ -71,7 +71,8 @@ final class GlobalShortcutFieldClickTests: XCTestCase {
             toggleLoginItem: {},
             appearanceSetting: .system,
             setAppearance: { _ in },
-            availableSoundNames: ["Glass"])
+            availableSoundNames: ["Glass"],
+            keyStateLogDefaults: defaults)
         let textSizeField = TextSizeFieldModel(store: TextSizeStore(defaults: defaults))
         let windowModel = SettingsWindowModel(
             general: settings, textSizeField: textSizeField, hotKey: model,

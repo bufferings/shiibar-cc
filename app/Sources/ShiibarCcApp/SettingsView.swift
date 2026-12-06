@@ -48,7 +48,7 @@ final class SettingsViewModel: ObservableObject {
         appearanceSetting: AppearanceSetting,
         setAppearance: @escaping (AppearanceSetting) -> Void,
         availableSoundNames: [String] = SoundEnumerator.availableSoundNames(),
-        keyStateLogDefaults: UserDefaults = .standard
+        keyStateLogDefaults: UserDefaults
     ) {
         self.notificationManager = notificationManager
         self.loginItemEnabledProvider = loginItemEnabledProvider

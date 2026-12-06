@@ -23,12 +23,14 @@ enum KeyStateDebugLog {
     /// UserDefaults key of the Settings switch (DESIGN.md §9).
     static let defaultsKey = "cc.shiibar.keyStateLog"
 
-    /// The defaults the switch is read from (the Settings switch writes the
-    /// same store).
-    static let defaults: UserDefaults = .standard
+    /// The defaults the switch is read from: the store the Settings switch
+    /// writes, handed over by `MainSurfaceController.start()`. Nil (never
+    /// set, as in tests that do not start the controller) = OFF, so no
+    /// test reads the machine's defaults.
+    static var defaults: UserDefaults?
 
     /// Read on every call, so the switch applies the moment it flips.
-    static var isEnabled: Bool { defaults.bool(forKey: defaultsKey) }
+    static var isEnabled: Bool { defaults?.bool(forKey: defaultsKey) ?? false }
 
     static func log(_ message: @autoclosure () -> String) {
         guard isEnabled else { return }

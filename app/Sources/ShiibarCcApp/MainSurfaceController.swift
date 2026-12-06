@@ -100,6 +100,7 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         )
         setUpKeyMonitor()
         setUpMouseDownMonitor()
+        KeyStateDebugLog.defaults = defaults
         keyStateDebugObserver = KeyStateDebugObserver { [weak self] trigger in
             self?.logKeyStateConsistency(trigger)
             self?.scheduleKeyStateConsistencyCheck("\(trigger) +0.5s", after: 0.5)
