@@ -30,13 +30,21 @@ let width = image.width, imageHeight = image.height
 // The bitmap below is 8-bit RGBA, so only an RGB color space fits it.
 let rgbColorSpace = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
     ?? CGColorSpace(name: CGColorSpace.sRGB)!
-var pixels = [UInt8](repeating: 0, count: width * imageHeight * 4)
-let context = CGContext(
-    data: &pixels, width: width, height: imageHeight, bitsPerComponent: 8, bytesPerRow: width * 4,
+// The context allocates and owns the pixel buffer (data: nil), so the buffer
+// stays valid for as long as the context lives. A pointer made from a Swift
+// array with `&array` is only valid during the call that receives it.
+guard let context = CGContext(
+    data: nil, width: width, height: imageHeight, bitsPerComponent: 8, bytesPerRow: width * 4,
     // Keep the capture's own color space (Display P3 on many Macs) so the
     // repainted strip matches the rest of the image.
-    space: rgbColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    space: rgbColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+      let data = context.data else {
+    FileHandle.standardError.write("cannot create a \(width)x\(imageHeight) bitmap\n".data(using: .utf8)!)
+    exit(1)
+}
 context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: imageHeight))
+let bytesPerRow = context.bytesPerRow
+let pixels = data.bindMemory(to: UInt8.self, capacity: bytesPerRow * imageHeight)
 
 for range in args[4...] {
     let bounds = range.split(separator: ":").compactMap { Int($0) }
@@ -46,7 +54,7 @@ for range in args[4...] {
     }
     let x0 = bounds[0], x1 = bounds[1]
     for y in 0..<min(height, imageHeight) {
-        let row = y * width * 4
+        let row = y * bytesPerRow
         let left = row + (x0 - 1) * 4, right = row + x1 * 4
         for x in x0..<x1 {
             let t = Double(x - x0 + 1) / Double(x1 - x0 + 1)
