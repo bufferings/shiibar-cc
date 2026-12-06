@@ -33,14 +33,18 @@ let rgbColorSpace = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
 // The context allocates and owns the pixel buffer (data: nil), so the buffer
 // stays valid for as long as the context lives. A pointer made from a Swift
 // array with `&array` is only valid during the call that receives it.
-let context = CGContext(
+guard let context = CGContext(
     data: nil, width: width, height: imageHeight, bitsPerComponent: 8, bytesPerRow: width * 4,
     // Keep the capture's own color space (Display P3 on many Macs) so the
     // repainted strip matches the rest of the image.
-    space: rgbColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    space: rgbColorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+      let data = context.data else {
+    FileHandle.standardError.write("cannot create a \(width)x\(imageHeight) bitmap\n".data(using: .utf8)!)
+    exit(1)
+}
 context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: imageHeight))
 let bytesPerRow = context.bytesPerRow
-let pixels = context.data!.bindMemory(to: UInt8.self, capacity: bytesPerRow * imageHeight)
+let pixels = data.bindMemory(to: UInt8.self, capacity: bytesPerRow * imageHeight)
 
 for range in args[4...] {
     let bounds = range.split(separator: ":").compactMap { Int($0) }
