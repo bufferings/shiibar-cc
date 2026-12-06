@@ -89,8 +89,8 @@ there moves you into the list (selecting the first row if none is
 selected), so typing a query and pressing Return twice jumps to or resumes the top
 match. Once the list has focus, ↑ / ↓ select a row, Return jumps or
 resumes (or selects the first row if none is selected), ⌘Return branches, and ⌘↓ / ⌘↑ shrink or grow the
-conversation pane at the bottom one step at a time (Space and Page Up /
-Page Down scroll the conversation). ⌘F (or a click) takes you
+conversation pane at the bottom one step at a time (Space, ⇧Space and
+Page Up / Page Down scroll the conversation). ⌘F (or a click) takes you
 back to the search field, and Esc closes the popover. The hint at the
 bottom left shows the keys that work right now. The buttons at the
 bottom, with their keys (↩ for Jump / Resume, ⌘↩ for Branch),
