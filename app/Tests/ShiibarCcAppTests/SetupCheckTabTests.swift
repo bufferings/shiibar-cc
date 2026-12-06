@@ -127,7 +127,7 @@ final class SetupCheckTabTests: XCTestCase {
             general: SettingsViewModel(
                 notificationManager: NotificationManager(), loginItemEnabledProvider: { false },
                 toggleLoginItem: {}, appearanceSetting: .system, setAppearance: { _ in },
-                availableSoundNames: ["Glass"]),
+                availableSoundNames: ["Glass"], keyStateLogDefaults: defaults),
             textSizeField: TextSizeFieldModel(store: TextSizeStore(defaults: defaults)),
             hotKey: GlobalHotKeyModel(registrar: Registrar(), defaults: defaults),
             setupCheck: setupCheck,
