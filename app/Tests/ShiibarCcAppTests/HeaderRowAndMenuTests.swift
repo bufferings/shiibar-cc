@@ -116,6 +116,27 @@ final class HeaderRowAndMenuTests: XCTestCase {
         XCTAssertEqual(PaneLayoutControl.tooltip(.bottom), "Conversation at the bottom")
     }
 
+    /// §4.5 "bottom pane": the title row's ⌄ reads `Restore` while the pane
+    /// is maximized and `Minimize` at the normal step; ⌃ reads `Maximize`.
+    func testPaneStepButtonTooltips() {
+        XCTAssertEqual(PaneStepButtons.downTooltip(.maximized), "Restore")
+        XCTAssertEqual(PaneStepButtons.downTooltip(.normal), "Minimize")
+        XCTAssertEqual(PaneStepButtons.upTooltip, "Maximize")
+    }
+
+    /// §9 "window size": the window's minimum content size follows the
+    /// layout — 520pt wide in the right layout (the list column's and the
+    /// right column's minimums), 360pt in the bottom layout; the height
+    /// does not change.
+    func testWindowMinimumContentSizePerLayout() {
+        let right = MainSurfaceController.minimumContentSize(for: .right)
+        let bottom = MainSurfaceController.minimumContentSize(for: .bottom)
+        XCTAssertEqual(right.width, 520)
+        XCTAssertEqual(bottom.width, 360)
+        XCTAssertEqual(right.height, bottom.height)
+        XCTAssertEqual(right.height, CGFloat(MainWindowMetrics.minimumHeight))
+    }
+
     /// In full screen no traffic lights sit at the window's leading edge:
     /// the search field starts at the normal padding, and every other
     /// element stays as in a normal window.
