@@ -517,7 +517,7 @@ final class MainSurfaceModel: ObservableObject {
     // MARK: - User input
 
     func rowClicked(_ key: UnifiedRowKey) { send(.rowClicked(key)) }
-    /// A click on the list's empty space (§4.5 "row selection").
+    /// A click on the list's empty space (§4.5 "deselecting").
     func listBackgroundClicked() { send(.listBackgroundClicked) }
     func starClicked(sessionID: String) { send(.starToggled(sessionID: sessionID)) }
 

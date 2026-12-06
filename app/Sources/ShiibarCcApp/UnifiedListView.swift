@@ -351,6 +351,8 @@ struct ListBodyView: View {
                             .font(.system(size: scale.listNoteFont))
                             .foregroundStyle(SurfaceColors.secondary)
                             .lineLimit(1)
+                            // Empty space for a click (§4.5 "deselecting").
+                            .allowsHitTesting(false)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.vertical, scale.hiddenRowsVertical)
                             .background(ListElementFrameReporter(kind: .moreLine))
@@ -363,14 +365,18 @@ struct ListBodyView: View {
                 }
             }
             .padding(.bottom, scale.listBottom)
-            // §4.5 "row selection": a click on the list's empty space — the
+            // §4.5 "deselecting": a click on the list's empty space — the
             // gaps between the frames and headings, the side margins, and
-            // below the last row — deselects. Rows, headings and controls
-            // take their own clicks first. At least as tall as the list, so
-            // the space below a short list is part of it.
+            // below the last row — deselects. The tap target sits behind
+            // the rows and headings, so it gets only the clicks that land
+            // on none of them. At least as tall as the list, so the space
+            // below a short list is part of it.
             .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .topLeading)
-            .contentShape(Rectangle())
-            .onTapGesture { model.listBackgroundClicked() }
+            .background {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.listBackgroundClicked() }
+            }
             // Drawn over the rows without moving them (window-design.html
             // `.dropline`), in list-content coordinates.
             .overlay(alignment: .topLeading) { DropLineView(overlay: dragOverlay) }
@@ -422,6 +428,8 @@ struct ListBodyView: View {
         Text(text)
             .font(.system(size: scale.listNoteFont))
             .foregroundStyle(SurfaceColors.secondary)
+            // Empty space for a click (§4.5 "deselecting").
+            .allowsHitTesting(false)
             .padding(.horizontal, 4)
             .padding(.vertical, scale.emptyStateVertical)
             .padding(.horizontal, SurfaceMetrics.listSide)

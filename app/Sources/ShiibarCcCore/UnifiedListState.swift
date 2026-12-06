@@ -34,7 +34,7 @@ public struct RowSelection: Equatable, Sendable {
 public struct PointerPress: Equatable, Sendable {
     /// The selection was active (the surface was key) as the button went
     /// down: a click on the list's empty space deselects only then (§4.5
-    /// "row selection"; the first click on a surface that is not key only
+    /// "deselecting"; the first click on a surface that is not key only
     /// makes it key).
     public let selectionActive: Bool
     /// The system's click count of the press (`NSEvent.clickCount`): 2 for
@@ -114,10 +114,8 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// Re-take the elapsed-time base (on show, then every 60s — §4.5/§9).
     case clockTicked(now: Int64)
     /// A click on a row outside its star (§4.5 "row click"): selects the row, in one column and in two, and moves focus
-    /// to the list. A click on the selected row deselects it only when the
-    /// selection was active as the mouse button went down
-    /// (`.pointerDown`); a click on an inactive selected row keeps it and only
-    /// moves focus. Never opens the detail page.
+    /// to the list. A click on the selected row keeps it selected and moves
+    /// focus too. Never opens the detail page.
     ///
     /// The press's click count tells the clicks of a double-click apart
     /// (§4.5 "row double-click"): the second click on the same row selects
@@ -176,17 +174,18 @@ public enum UnifiedListEvent: Equatable, Sendable {
     case surfaceKeyChanged(Bool)
     /// The left mouse button went down on the visible surface, before the
     /// click reaches any view: whether the surface was key at that moment.
-    /// AppKit can make the window key before a row's click action runs, so
-    /// the row click that follows decides from this snapshot (§4.5 "row
-    /// click": only an active selected row deselects).
+    /// AppKit can make the window key before a click's action runs, so a
+    /// click on the list's empty space that follows decides from this
+    /// snapshot (§4.5 "deselecting": no deselect when the surface was not
+    /// key at the press).
     ///
     /// `clickCount` is the system's click count of the press, `pressedAt`
     /// its own time (`NSEvent.timestamp`) and `commandKey` whether ⌘ was
     /// held; see `PointerPress`.
     case pointerDown(
         surfaceKey: Bool, clickCount: Int = 1, pressedAt: TimeInterval? = nil, commandKey: Bool = false)
-    /// The visible surface closed (popover closed / window closed): a
-    /// pending deselect and the click sequence are dropped, a row drag is
+    /// The visible surface closed (popover closed / window closed): the
+    /// click sequence is dropped, a row drag is
     /// cancelled, and the reason a row cannot be dragged goes away.
     case surfaceHidden
     /// The column mode of the visible surface changed.
@@ -201,10 +200,7 @@ public enum UnifiedListEvent: Equatable, Sendable {
     case headingClicked(ListHeading)
     /// The mouse button went down on a row: whether on its star, the
     /// system's click count, and where (any fixed coordinates, used only to
-    /// measure the distance the pointer moves). The second (or later) press
-    /// of a multi-click on a selected Starred or Recent row cancels that
-    /// row's pending deselect: the deselect never runs while the button is
-    /// held (§4.5 "row double-click" / "row drag").
+    /// measure the distance the pointer moves; §4.5 "row drag").
     case rowPressed(UnifiedRowKey, clickCount: Int, onStar: Bool, x: Double, y: Double)
     /// The pointer moved with the button still down after `.rowPressed`
     /// (same coordinates). Once it is §9's distance away, the press is
@@ -258,7 +254,7 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// one-column detail page this returns to the list page.
     case escapeDeselect
     /// A click on the list's empty space — not on a row, a heading or a
-    /// control (§4.5 "row selection"): deselect, unless the surface was
+    /// control (§4.5 "deselecting"): deselect, unless the surface was
     /// not key at the press (that click only makes it key).
     case listBackgroundClicked
     /// The §9 time has passed since the timer with this id started
@@ -957,8 +953,7 @@ public struct UnifiedListState: Equatable, Sendable {
     /// on the list — the surface is key. The search field having focus does
     /// not make it inactive: ↑ / ↓, Enter and ⌘Enter act on the list there
     /// too. The selected row's ground is the accent tint while active and
-    /// the unemphasized selection color while not; a click on the selected
-    /// row deselects it only while active (§4.5 "row click").
+    /// the unemphasized selection color while not.
     public var isSelectionActive: Bool { isSurfaceKey }
 
     /// The list's key hints (§4.5 "key hints"): the two-column left
