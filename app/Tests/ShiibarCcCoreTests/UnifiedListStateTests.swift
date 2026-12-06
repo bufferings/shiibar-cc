@@ -379,8 +379,12 @@ final class UnifiedListStateTests: XCTestCase {
     private enum RowLook: CaseIterable {
         case unselected
         case active
-        case inactiveSearchField
+        /// Selected, with the search field focused: still active (§4.5
+        /// "row selection").
+        case activeSearchField
         case inactiveNotKey
+
+        var isActive: Bool { self == .active || self == .activeSearchField }
     }
 
     private func prepared(_ look: RowLook, columns: ColumnMode, key: UnifiedRowKey) -> UnifiedListState {
@@ -390,7 +394,7 @@ final class UnifiedListStateTests: XCTestCase {
             state.handle(.rowClicked(.conversation(sessionID: "h3")))
         case .active:
             state.handle(.rowClicked(key))
-        case .inactiveSearchField:
+        case .activeSearchField:
             state.handle(.rowClicked(key))
             state.handle(.searchFieldFocusChanged(true))
         case .inactiveNotKey:
@@ -422,7 +426,7 @@ final class UnifiedListStateTests: XCTestCase {
                     var single = prepared(look, columns: columns, key: key)
                     let clickEffects = click(&single, key, pressedAt: 50)
                     XCTAssertEqual(single.selection?.key, key, "\(name): the click keeps / makes the selection")
-                    if look == .active {
+                    if look.isActive {
                         XCTAssertEqual(clickEffects, [.scheduleDeferredDeselect(id: 1, pressedAt: 50), .focusList], name)
                         XCTAssertEqual(single.pendingDeselect, PendingDeselect(id: 1, key: key), name)
                         XCTAssertEqual(single.handle(.deferredDeselectDue(id: 1)), [], name)
@@ -447,7 +451,7 @@ final class UnifiedListStateTests: XCTestCase {
                     XCTAssertEqual(second, [.focusList, .invoke(invocation)], name)
                     XCTAssertEqual(double.selection?.key, key, "\(name): a double-click never deselects")
                     XCTAssertNil(double.pendingDeselect, "\(name): the first click's deselect is cancelled")
-                    if look == .active {
+                    if look.isActive {
                         XCTAssertEqual(double.handle(.deferredDeselectDue(id: 1)), [], name)
                         XCTAssertEqual(double.selection?.key, key, "\(name): a late timer changes nothing")
                     }
