@@ -353,7 +353,8 @@ struct PaneLayoutControl: View {
 }
 
 /// A window with the conversation pane drawn on the right or at the
-/// bottom, the pane filled (window-design.html `paneIcon`, 16-unit box).
+/// bottom, the pane filled (window-design.html `i-pane-right` /
+/// `i-pane-bottom`, 16-unit box).
 struct PaneLayoutIconView: View {
     let layout: PaneLayout
     var size: CGFloat = 13

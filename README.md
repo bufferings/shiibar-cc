@@ -67,15 +67,14 @@ Branch instead). On a running
 session the main button is **Jump** (it brings up that session's terminal
 tab, and clicking a notification does the same). For a session in a terminal
 Shiibar CC can't drive, clicking a notification selects its row instead, and
-double-clicking the row shows its conversation: the conversation page in
-one column, the conversation pane in two. On a past conversation the main button is **Resume** (it reopens the
+double-clicking the row shows its conversation in the conversation pane. On a past conversation the main button is **Resume** (it reopens the
 conversation in a new window of the terminal chosen in Settings). **Branch**, next to it, starts a
 new conversation from a copy of either kind.
 
 <img src="docs/assets/menubar-dropdown.png" width="450"
      alt="The Shiibar CC popover under the tray icon: a search field, the
           Running section with each session's status symbol, the History
-          section of past conversations, and the View →, Branch ⌘↩ and
+          section of past conversations, and the Branch ⌘↩ and
           Jump ↩ buttons at the bottom for the selected row">
 
 Notifications carry the outcome, not just an alert — which session
@@ -89,11 +88,12 @@ The keyboard works too. The search field only edits your query; Return
 there moves you into the list (selecting the first row if none is
 selected), so typing a query and pressing Return twice jumps to or resumes the top
 match. Once the list has focus, ↑ / ↓ select a row, Return jumps or
-resumes (or selects the first row if none is selected), ⌘Return branches, and → opens the conversation and ← goes back
-to the list (in the popover or a narrow window). ⌘F (or a click) takes you
+resumes (or selects the first row if none is selected), ⌘Return branches, and ⌘↓ / ⌘↑ shrink or grow the
+conversation pane at the bottom one step at a time (Space and Page Up /
+Page Down scroll the conversation). ⌘F (or a click) takes you
 back to the search field, and Esc closes the popover. The hint at the
 bottom left shows the keys that work right now. The buttons at the
-bottom, with their keys (→ for View, ↩ for Jump / Resume, ⌘↩ for Branch),
+bottom, with their keys (↩ for Jump / Resume, ⌘↩ for Branch),
 show while the list has focus and hide while you type in the search field. ⌘R (or the **Refresh** button next to the search field)
 refreshes the whole list: the running sessions and the
 past conversations. While the conversation of a running session is open,
@@ -112,11 +112,10 @@ you restart the app: a click opens the window when it is closed, brings it
 to the front when it is open but not in front, and closes it when it is
 already in front (closing it hands the keyboard back to the app you were
 in). **Open in popover** (the button in the window's header) goes back to the
-popover. Widen the window and the selected conversation shows next to the
-list, with the header across both columns (the search field stretching up
-to the buttons at the right edge); drag the line between the two to
-resize the list, and double-click the line to go back to the default
-width. Pin the window (the pin button, to the right of Open in popover) to
+popover. Two icons in the window's header choose where the selected
+conversation shows: next to the list (the default) or below it, as in the
+popover. Next to the list, drag the band between the two to resize the
+list, and double-click the band to go back to the default width. Pin the window (the pin button, to the right of Open in popover) to
 keep it in front of other windows; while it is pinned, Settings and About
 open in front of it. While the window is open the app shows up in the
 Dock with a regular menu bar menu (⌘, opens Settings… — where you can
@@ -128,8 +127,7 @@ front. No shortcut is set until you record one: in Settings… → General →
 (for example ⌃⌥Space). The combination is taken from every app, so pick
 one you don't use elsewhere. It needs ⌃, ⌥ or ⌘ unless the key is a
 function key (F1–F20). Esc cancels recording, and × removes the shortcut.
-Pressing the shortcut opens the popover with the list focused (or the
-conversation, if one is open), so ↑ / ↓ and Return work right away;
+Pressing the shortcut opens the popover with the list focused, so ↑ / ↓ and Return work right away;
 pressing it again closes the popover. After **Open in window**, the
 shortcut does what a click on the tray icon does — it opens the window,
 brings it to the front, or closes it when it is already in front — and,
@@ -139,11 +137,13 @@ as in the popover, the list is focused when the window comes up.
 
 Alongside the live status view, Shiibar CC keeps a searchable index of your
 Claude Code conversation history across every folder; that index is what
-fills History. Select a row and press the **View** button at
-the bottom (or →) to **read** the conversation from the
-bottom (latest) up: in the popover, and in a narrow window, it slides in as
-a page of its own; in a wide window there is no **View** button, and the
-selected row's conversation shows next to the list. Search is incremental; each word of
+fills History. Select a row to **read** its conversation from the
+bottom (latest) up, below the list or next to it. Below the list, a band
+separates the two: drag it to change the height (release it near either end
+to hide the conversation or give it the whole space), click it to bring a
+hidden conversation back, and double-click it for the default height. The
+⌄ / ⌃ buttons on the conversation's title row do the same one step at a
+time, and double-clicking the title row maximizes it or restores it. Search is incremental; each word of
 two or more characters matches as a case-insensitive substring ("auth" finds
 "authentication"), multiple words are AND-ed, and the matches are
 highlighted in the conversation (⌘G / ⇧⌘G step through them). Star a
@@ -171,7 +171,7 @@ Conversations from non-interactive runs (`claude -p`) are not listed
 either.
 
 <img src="docs/assets/conversations-window.png" width="700"
-     alt="The Shiibar CC window, wide enough for two columns: a search
+     alt="The Shiibar CC window with the conversation next to the list: a search
           field across the top, the Running and History list on the left,
           and the selected conversation rendered as Markdown on the right,
           with the Branch ⌘↩ and Resume ↩ buttons at the bottom">
