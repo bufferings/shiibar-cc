@@ -1445,6 +1445,22 @@ final class MainSurfaceModelTests: XCTestCase {
         }
     }
 
+    /// §4.5 "key operations": with text in the search field and no
+    /// selection, Esc clears the text and leaves the popover open; the next
+    /// Esc closes it.
+    func testSearchFieldEscapeClearsTheTextBeforeClosing() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a"])
+        model.query = "needle"
+        spy.focusListSurfaces = []
+        XCTAssertEqual(key(model, .escape, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(model.query, "")
+        XCTAssertEqual(spy.closePopoverCount, 0, "the text goes first")
+        XCTAssertTrue(spy.focusListSurfaces.isEmpty, "focus stays in the search field")
+        XCTAssertEqual(key(model, .escape, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(spy.closePopoverCount, 1)
+    }
+
     /// Showing the other surface directly (`Open in window` / `Open in
     /// popover`) ends the old surface first: the selection stays, and the
     /// old surface's later close report changes nothing.

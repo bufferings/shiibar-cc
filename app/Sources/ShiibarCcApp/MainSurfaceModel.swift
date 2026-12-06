@@ -932,9 +932,9 @@ final class MainSurfaceModel: ObservableObject {
             case .markRead(let target):
                 markRead(target: target)
             case .clearSearchText:
-                // A notification click cleared the search (§4.5
-                // "notification click"): results of searches started before
-                // it are stale, so an older filtered result arriving before
+                // A notification click or Esc in the search field cleared
+                // the search (§4.5 "notification click" / "key operations"):
+                // results of searches started before it are stale, so an older filtered result arriving before
                 // the debounced browse search cannot hide the clicked row.
                 // The list's Running filter stays suspended until the result
                 // of a search started after the click arrives.

@@ -312,6 +312,20 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertEqual(detail.page, .list)
     }
 
+    /// §4.5 "key operations", Esc in the search field with text: it clears
+    /// the text only — the selection, the page and the focus stay.
+    func testEscapeWithSearchTextClearsOnlyTheText() {
+        for columns in [ColumnMode.one, .two] {
+            var state = populated(columns: columns)
+            state.handle(.rowClicked(.conversation(sessionID: "h1")))
+            state.handle(.searchFieldFocusChanged(true))
+            XCTAssertEqual(state.perform(.clearSearchText), [.clearSearchText], "\(columns)")
+            XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h1"), "\(columns)")
+            XCTAssertEqual(state.page, .list, "\(columns)")
+            XCTAssertTrue(state.isSearchFieldFocused, "\(columns)")
+        }
+    }
+
     /// A click on another row while the selection is inactive selects it as
     /// usual (click-through on a window that is not key — §4.5).
     func testClickOnAnotherRowWhileGraySelects() {
