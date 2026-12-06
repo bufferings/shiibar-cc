@@ -44,9 +44,12 @@ final class SurfaceKeyActivationResync {
     /// Reports the visible surface's real key status to the model (which
     /// ignores a report that changes nothing).
     static func resync(model: MainSurfaceModel, isKeyWindow: @MainActor (MainSurface) -> Bool?, trigger: String) {
-        guard let surface = model.visibleSurface, let isKey = isKeyWindow(surface) else {
-            KeyStateDebugLog.log(
-                "app \(trigger) resync: no visible surface window visibleSurface=\(String(describing: model.visibleSurface))")
+        guard let surface = model.visibleSurface else {
+            KeyStateDebugLog.log("app \(trigger) resync: skipped, no visible surface")
+            return
+        }
+        guard let isKey = isKeyWindow(surface) else {
+            KeyStateDebugLog.log("app \(trigger) resync: skipped, surface=\(surface) has no window")
             return
         }
         KeyStateDebugLog.log("app \(trigger) resync: surface=\(surface) windowKey=\(isKey) isSurfaceKey=\(model.list.isSurfaceKey)")
