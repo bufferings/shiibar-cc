@@ -31,6 +31,7 @@ struct PaneSplitView<ListPart: View, PanePart: View>: View {
     @State private var dragHeight: CGFloat?
     @State private var dragStartHeight: CGFloat = 0
     @Environment(\.surfaceScale) private var scale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var band: CGFloat { CGFloat(BottomPane.bandThickness) }
 
@@ -50,10 +51,32 @@ struct PaneSplitView<ListPart: View, PanePart: View>: View {
                 band: band
             ) {
                 list.clipped()
+                    .transaction(Self.keepSplitAnimationOut)
                 DividerBandView(layout: layout)
                     .overlay(dragArea(area: area))
+                    .transaction(Self.keepSplitAnimationOut)
                 pane.clipped()
+                    .transaction(Self.keepSplitAnimationOut)
             }
+            // Only the split's geometry moves gradually, and only for the
+            // changes `BottomPane.stepAnimationDuration(for:reduceMotion:)`
+            // names: `SplitLayout` interpolates `paneBlockHeight`.
+            .transaction { [layout, reduceMotion] transaction in
+                guard layout == .bottom else { return }
+                if let duration = BottomPane.stepAnimationDuration(
+                    for: transaction.paneChangeCause, reduceMotion: reduceMotion) {
+                    transaction.animation = .easeOut(duration: duration)
+                }
+            }
+        }
+    }
+
+    /// The list, the band and the pane take a pane change's frames from
+    /// `SplitLayout` frame by frame; their own content does not animate
+    /// (no cross-fades in the list or the pane's web view host).
+    private static func keepSplitAnimationOut(_ transaction: inout Transaction) {
+        if transaction.paneChangeCause != nil {
+            transaction.animation = nil
         }
     }
 
@@ -89,18 +112,24 @@ struct PaneSplitView<ListPart: View, PanePart: View>: View {
                 onDrag: { delta in
                     var transaction = Transaction()
                     transaction.disablesAnimations = true
+                    transaction.paneChangeCause = .bandDrag
                     withTransaction(transaction) {
                         dragHeight = min(max(dragStartHeight + CGFloat(delta), band), area)
                     }
                 },
                 onEnd: { moved in
-                    if moved, let height = dragHeight {
-                        model.paneBandReleased(
-                            height: Double(height), area: Double(area), minimumHeight: Double(minimumPaneHeight))
-                    } else if !moved {
-                        model.paneBandClicked()
+                    // The step's height takes over from the drag height in
+                    // the same change, so a release near an end moves from
+                    // where it was released, and one in the middle stays.
+                    withPaneChange(moved ? .bandRelease : .bandClick) {
+                        if moved, let height = dragHeight {
+                            model.paneBandReleased(
+                                height: Double(height), area: Double(area), minimumHeight: Double(minimumPaneHeight))
+                        } else if !moved {
+                            model.paneBandClicked()
+                        }
+                        dragHeight = nil
                     }
-                    dragHeight = nil
                 },
                 onCancel: { dragHeight = nil },
                 onDoubleClick: { model.paneBandDoubleClicked() }
@@ -109,15 +138,42 @@ struct PaneSplitView<ListPart: View, PanePart: View>: View {
     }
 }
 
+/// The operation behind the current change of the split
+/// (`BottomPane.stepAnimationDuration(for:reduceMotion:)`); nil for every
+/// other change.
+private struct PaneChangeCauseKey: TransactionKey {
+    static let defaultValue: PaneChangeCause? = nil
+}
+
+extension Transaction {
+    var paneChangeCause: PaneChangeCause? {
+        get { self[PaneChangeCauseKey.self] }
+        set { self[PaneChangeCauseKey.self] = newValue }
+    }
+}
+
+/// Runs `body` with its state changes marked as made by `cause`, so the
+/// split decides whether to move gradually (`PaneSplitView`).
+@MainActor
+func withPaneChange(_ cause: PaneChangeCause, _ body: () -> Void) {
+    withTransaction(\.paneChangeCause, cause, body)
+}
+
 /// Places the split's three subviews — the list, the band, the pane — side
 /// by side (the right layout) or one above the other (the bottom layout).
 /// `paneBlockHeight` is the band and the pane together, in the bottom
-/// layout only.
+/// layout only; it is the animatable value, so a pane change in an animated
+/// transaction re-places the subviews frame by frame.
 private struct SplitLayout: Layout {
     let layout: PaneLayout
     let listWidth: CGFloat
-    let paneBlockHeight: CGFloat
+    var paneBlockHeight: CGFloat
     let band: CGFloat
+
+    var animatableData: CGFloat {
+        get { paneBlockHeight }
+        set { paneBlockHeight = newValue }
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()

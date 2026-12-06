@@ -521,6 +521,10 @@ final class MainSurfaceModel: ObservableObject {
     /// shows again when the window goes back to the bottom layout.
     func layoutClicked(_ layout: PaneLayout) {
         guard layout != windowLayout else { return }
+        withPaneChange(.layoutSwitch) { applyWindowLayout(layout) }
+    }
+
+    private func applyWindowLayout(_ layout: PaneLayout) {
         windowLayout = layout
         defaults.set(layout.rawValue, forKey: MainSurfaceDefaultsKeys.paneLayout)
         if layout == .bottom {
@@ -539,27 +543,31 @@ final class MainSurfaceModel: ObservableObject {
     // MARK: - Bottom pane (§4.5 "bottom pane")
 
     /// The title row's ⌃: one step up.
-    func paneStepUpClicked() { send(.paneStepUp) }
+    func paneStepUpClicked() { withPaneChange(.stepButton) { send(.paneStepUp) } }
 
     /// The title row's ⌄: one step down.
-    func paneStepDownClicked() { send(.paneStepDown) }
+    func paneStepDownClicked() { withPaneChange(.stepButton) { send(.paneStepDown) } }
 
     /// A double click on the title row: maximized <-> the normal step.
     func paneTitleDoubleClicked() {
-        send(.paneSizeChanged(list.paneSize == .maximized ? .normal : .maximized))
+        withPaneChange(.titleDoubleClick) {
+            send(.paneSizeChanged(list.paneSize == .maximized ? .normal : .maximized))
+        }
     }
 
     /// A click on the minimized band: the pane opens at the remembered
     /// height.
     func paneBandClicked() {
         guard list.paneSize == .minimized else { return }
-        send(.paneSizeChanged(.normal))
+        withPaneChange(.bandClick) { send(.paneSizeChanged(.normal)) }
     }
 
     /// A double click on the band: the normal step at the default height.
     func paneBandDoubleClicked() {
-        setBottomPaneFraction(BottomPane.defaultFraction)
-        send(.paneSizeChanged(.normal))
+        withPaneChange(.bandDoubleClick) {
+            setBottomPaneFraction(BottomPane.defaultFraction)
+            send(.paneSizeChanged(.normal))
+        }
     }
 
     /// A band drag ended at `height` (the pane block's height) in an area
@@ -567,10 +575,12 @@ final class MainSurfaceModel: ObservableObject {
     /// the step and the height it leaves (`BottomPane.release`).
     func paneBandReleased(height: Double, area: Double, minimumHeight: Double) {
         let result = BottomPane.release(height: height, area: area, minimumHeight: minimumHeight)
-        if let fraction = result.fraction {
-            setBottomPaneFraction(fraction)
+        withPaneChange(.bandRelease) {
+            if let fraction = result.fraction {
+                setBottomPaneFraction(fraction)
+            }
+            send(.paneSizeChanged(result.size))
         }
-        send(.paneSizeChanged(result.size))
     }
 
     private func setBottomPaneFraction(_ fraction: Double) {
@@ -733,7 +743,11 @@ final class MainSurfaceModel: ObservableObject {
         case .perform(let command):
             keySurface = surface
             defer { keySurface = nil }
-            runTracked { $0.perform(command) }
+            if command == .paneStepUp || command == .paneStepDown {
+                withPaneChange(.stepKey) { runTracked { $0.perform(command) } }
+            } else {
+                runTracked { $0.perform(command) }
+            }
             return .consumed
         }
     }
