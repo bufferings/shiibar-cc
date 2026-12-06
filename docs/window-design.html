@@ -393,7 +393,7 @@
     <li><strong>色</strong>: <strong>オレンジ = waiting</strong>(状態記号と、閉じている Running の印)、<strong>黄 = スター専用</strong>。
       <strong>青(固定の <code>systemBlue</code>)</strong>は、未確認(unreviewed)の点・閉じている Running の印(waiting の行が無いとき)に使用し、利用者のアクセントカラーに従わない。
       行の選択・ピンの ON・下部パネルの主ボタン(Jump / Resume)・行のドラッグの移動先の表示(線と輪、強調の枠)は、利用者のアクセントカラー(<code>controlAccentColor</code>)で示し、
-      ウィンドウが key でない間は灰色にする(検索欄にフォーカスがある間は、行の選択を灰色にしない。DESIGN.md §4.5「一覧の画面の色」)。
+      ウィンドウが key でない間は灰色にする(DESIGN.md §4.5「一覧の画面の色」「行の選択」)。
       会話ペインの本文のリンクと、<code>Show full message</code> / <code>Show less</code> のテキストボタンも、利用者のアクセントカラーで示す。
       <code>You</code> のラベルは <code>systemBlue</code> である。
       working と idle には色を使用しない — 記号と濃度で表す(DESIGN.md §3.1)</li>
@@ -1044,8 +1044,8 @@
         <div class="stat"><div class="msgline">Indexing 340 of 4,200…</div></div>
         <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec ph">View<span class="kc">→</span></span><span class="btn sec ph">Branch<span class="kc">⌘↩</span></span><span class="btn ph">Resume<span class="kc">↩</span></span></div>
       </div>
-      <figcaption>全構築中(検索欄は無効・メッセージ行に進捗)。一覧にフォーカスがあり、行を選択していないので、
-        キーの案内は ↑↓ だけになり、下部パネルにボタンを表示しない</figcaption>
+      <figcaption>全構築中(検索欄は無効・メッセージ行に進捗)。キーの案内は <code>↑↓ Move</code> で、
+        行を選択していないので、下部パネルにボタンを表示しない</figcaption>
     </figure>
     <figure>
       <div class="app strip side" style="padding:4px 10px">
@@ -1161,7 +1161,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       (しきい値と幅は DESIGN.md §9)。列の境界は 1px の区切り線で、左右にドラッグすると、左の列の幅を
       変更できる(境界のダブルクリックで既定の幅に戻す。DESIGN.md §4.5「幅による切り替え」)</li>
     <li>ウィンドウの幅を変更して 1 列と 2 列が切り替わっても、キーの操作対象は変化しない。
-      一覧にフォーカスがある状態で切り替わった場合は、一覧にフォーカスを保持し、下部パネルのボタンも表示したままである。
+      一覧にフォーカスがある状態で切り替わった場合は、一覧にフォーカスを保持する。
       検索欄にフォーカスがある状態で切り替わった場合は、検索欄にフォーカスを保持する
       (DESIGN.md §4.5「幅による切り替え」の「幅を変更したとき」)</li>
     <li>右の列のヘッダは<strong>フォルダとタイトルだけ</strong>を表示する(1 行目 = フォルダラベル · 経過時間、2 行目 = タイトル。タイトルは 15px)。
