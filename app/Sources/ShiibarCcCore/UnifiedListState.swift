@@ -426,8 +426,10 @@ public struct BottomPanelModel: Equatable, Sendable {
 
     /// Whether the panel shows the selected row's buttons (§4.6 "bottom
     /// panel"): while a row is selected, with either focus — Enter and
-    /// ⌘Enter run them from the search field too, so every button on screen
-    /// is one the keys run. The same rule in one column and in two.
+    /// ⌘Enter run them from the search field too, so while the surface is
+    /// key every button on screen is one the keys run. The key status does
+    /// not hide them (click-through, §4.5). The same rule in one column and
+    /// in two.
     public static func showsButtons(hasSelection: Bool) -> Bool {
         hasSelection
     }
