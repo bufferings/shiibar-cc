@@ -31,8 +31,6 @@ final class SelectionMarkReadTests: XCTestCase {
                  before: running, after: otherRunning, expected: .start),
             Case(name: "user selects a History row", trigger: .userSelection, before: running, after: history,
                  expected: .cancel),
-            Case(name: "active click deselects", trigger: .deselectClick, before: running, after: running,
-                 expected: .cancel),
             Case(name: "surface closed", trigger: .surfaceClosed, before: running, after: running,
                  expected: .cancel),
             Case(name: "rekey carries the selection over", trigger: .rekey, before: running, after: otherRunning,
@@ -236,7 +234,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
     }
 
     private func inactiveClick(_ state: inout UnifiedListState, _ key: UnifiedRowKey) {
-        state.handle(.pointerDown(surfaceKey: false, searchFieldFocused: false))
+        state.handle(.pointerDown(surfaceKey: false))
         state.handle(.rowClicked(key))
     }
 
@@ -254,7 +252,7 @@ final class UnifiedListMarkReadTests: XCTestCase {
             Case(name: "↓ with no selection", select: { $0.handle(.moveDown) }, expected: "iterm2:A"),
             Case(name: "Enter in the search field", select: {
                 $0.handle(.searchFieldFocusChanged(true))
-                return $0.handle(.enterFromSearchField)
+                return $0.handle(.selectFirstRow)
             }, expected: "iterm2:A"),
             Case(name: "Enter with list focus", select: { $0.handle(.selectFirstRow) }, expected: "iterm2:A"),
             Case(name: "next conversation on the detail page", select: { state in
@@ -314,24 +312,20 @@ final class UnifiedListMarkReadTests: XCTestCase {
         XCTAssertEqual(passing.handle(.markReadDue(id: passedTimer ?? -1)), [], "the passed row stays unreviewed")
         XCTAssertEqual(fire(&passing), [.markRead(target: "process:4242")])
 
-        // Active click on the selected row: deselects, nothing marked.
-        var deselected = populated()
-        deselected.handle(.rowClicked(undrivable))
-        let timer = deselected.markReadTimerID
-        deselected.handle(.rowClicked(undrivable))
-        XCTAssertNil(deselected.selection)
-        XCTAssertNil(deselected.markReadTimerID)
-        XCTAssertEqual(deselected.handle(.markReadDue(id: timer ?? -1)), [])
-
-        // The same with a press: the deselect waits for the double-click
-        // interval, and the timer stops at the click.
-        var deferred = populated()
-        deferred.handle(.rowClicked(undrivable))
-        let deferredTimer = deferred.markReadTimerID
-        deferred.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1, pressedAt: 1))
-        deferred.handle(.rowClicked(undrivable))
-        XCTAssertNotNil(deferred.pendingDeselect)
-        XCTAssertEqual(deferred.handle(.markReadDue(id: deferredTimer ?? -1)), [])
+        // Esc and a click on the list's empty space deselect: nothing marked.
+        let deselectors: [(String, (inout UnifiedListState) -> Void)] = [
+            ("Esc", { _ = $0.perform(.deselect) }),
+            ("empty space click", { _ = $0.handle(.listBackgroundClicked) }),
+        ]
+        for (name, deselect) in deselectors {
+            var deselected = populated()
+            deselected.handle(.rowClicked(undrivable))
+            let timer = deselected.markReadTimerID
+            deselect(&deselected)
+            XCTAssertNil(deselected.selection, name)
+            XCTAssertNil(deselected.markReadTimerID, name)
+            XCTAssertEqual(deselected.handle(.markReadDue(id: timer ?? -1)), [], name)
+        }
 
         // The selected row left the list (the session ended).
         var removed = populated()
@@ -402,9 +396,9 @@ final class UnifiedListMarkReadTests: XCTestCase {
         var double = populated()
         double.handle(.rowClicked(undrivable))
         let firstTimer = double.markReadTimerID
-        double.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1, pressedAt: 1))
+        double.handle(.pointerDown(surfaceKey: true, clickCount: 1, pressedAt: 1))
         double.handle(.rowClicked(undrivable))
-        double.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2, pressedAt: 1.1))
+        double.handle(.pointerDown(surfaceKey: true, clickCount: 2, pressedAt: 1.1))
         double.handle(.rowClicked(undrivable))
         XCTAssertEqual(double.selection?.key, undrivable, "a double-click never deselects")
         XCTAssertNotEqual(double.markReadTimerID, firstTimer)
@@ -436,35 +430,6 @@ final class UnifiedListMarkReadTests: XCTestCase {
         let jumpTimer = jump.markReadTimerID
         XCTAssertEqual(jump.perform(.primary), [.invoke(.jump(target: "iterm2:A"))])
         XCTAssertEqual(jump.markReadTimerID, jumpTimer)
-    }
-
-    /// Enter showing the conversation, or a notification click for the
-    /// row, within the double-click interval after the active click: the
-    /// pending deselect is cancelled, so the row stays selected, the pane
-    /// stays, and the timer that operation started runs to the end.
-    func testSelectingTheRowAgainCancelsAPendingDeselect() {
-        let cases: [(String, (inout UnifiedListState) -> [UnifiedListEffect])] = [
-            ("Enter shows the conversation", { $0.perform(.showConversation) }),
-            ("notification click for the row",
-             { $0.handle(.notificationClicked(target: "process:4242", hasSearchText: false)) }),
-        ]
-        for (name, operate) in cases {
-            var state = populated(columns: .two)
-            state.handle(.rowClicked(undrivable))
-            state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1, pressedAt: 1))
-            state.handle(.rowClicked(undrivable))
-            guard let pending = state.pendingDeselect else { return XCTFail("\(name): the deselect waits") }
-            XCTAssertNil(state.markReadTimerID, "\(name): the active click stopped the timer")
-            _ = operate(&state)
-            XCTAssertNil(state.pendingDeselect, name)
-            let timer = state.markReadTimerID
-            XCTAssertNotNil(timer, name)
-            XCTAssertEqual(state.handle(.deferredDeselectDue(id: pending.id)), [], name)
-            XCTAssertEqual(state.selection?.key, undrivable, "\(name): stays selected")
-            XCTAssertEqual(state.markReadTimerID, timer, "\(name): the timer keeps running")
-            guard case .conversation = state.paneContent else { return XCTFail("\(name): the pane stays") }
-            XCTAssertEqual(fire(&state), [.markRead(target: "process:4242")], name)
-        }
     }
 
     // MARK: - rekey

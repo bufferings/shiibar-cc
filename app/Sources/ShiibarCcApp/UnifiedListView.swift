@@ -311,6 +311,9 @@ struct ListBodyView: View {
     /// following the pointer redraws only them.
     @StateObject private var dragOverlay = ListDragOverlay()
     @Environment(\.surfaceScale) private var scale
+    /// The list's visible height: the content is at least this tall, so a
+    /// click below a short list lands on the list's empty space.
+    @State private var viewportHeight: CGFloat = 0
 
     var body: some View {
         let list = model.list
@@ -348,6 +351,8 @@ struct ListBodyView: View {
                             .font(.system(size: scale.listNoteFont))
                             .foregroundStyle(SurfaceColors.secondary)
                             .lineLimit(1)
+                            // Empty space for a click (§4.5 "deselecting").
+                            .allowsHitTesting(false)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.vertical, scale.hiddenRowsVertical)
                             .background(ListElementFrameReporter(kind: .moreLine))
@@ -360,6 +365,18 @@ struct ListBodyView: View {
                 }
             }
             .padding(.bottom, scale.listBottom)
+            // §4.5 "deselecting": a click on the list's empty space — the
+            // gaps between the frames and headings, the side margins, and
+            // below the last row — deselects. The tap target sits behind
+            // the rows and headings, so it gets only the clicks that land
+            // on none of them. At least as tall as the list, so the space
+            // below a short list is part of it.
+            .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .topLeading)
+            .background {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.listBackgroundClicked() }
+            }
             // Drawn over the rows without moving them (window-design.html
             // `.dropline`), in list-content coordinates.
             .overlay(alignment: .topLeading) { DropLineView(overlay: dragOverlay) }
@@ -372,6 +389,11 @@ struct ListBodyView: View {
                 MainActor.assumeIsolated { scroller.elementsChanged(elements) }
             }
         }
+        .background(GeometryReader { geometry in
+            Color.clear
+                .onAppear { viewportHeight = geometry.size.height }
+                .onChange(of: geometry.size.height) { _, height in viewportHeight = height }
+        })
         // Over the visible list, not in the content: it moves nothing.
         .overlay(alignment: .top) {
             // The popover always shows one column (§4.5).
@@ -406,6 +428,8 @@ struct ListBodyView: View {
         Text(text)
             .font(.system(size: scale.listNoteFont))
             .foregroundStyle(SurfaceColors.secondary)
+            // Empty space for a click (§4.5 "deselecting").
+            .allowsHitTesting(false)
             .padding(.horizontal, 4)
             .padding(.vertical, scale.emptyStateVertical)
             .padding(.horizontal, SurfaceMetrics.listSide)
@@ -1446,8 +1470,8 @@ struct RowView: View {
     let row: UnifiedListRow
     let position: Position
     let isSelected: Bool
-    /// The list has the keys (the surface is key and the search field does
-    /// not have the focus): the selection is the accent tint, else the
+    /// The list has the keys (the surface is key, with either focus): the
+    /// selection is the accent tint, else the
     /// system's unemphasized selection color (§4.5 "row selection").
     var isSelectionActive = true
     /// The row being dragged, left in place faded (§4.5 "row drag", §9).

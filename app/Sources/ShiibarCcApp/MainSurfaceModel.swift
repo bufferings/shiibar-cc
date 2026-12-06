@@ -254,12 +254,6 @@ final class MainSurfaceModel: ObservableObject {
     private let markReadSchedule: (_ seconds: Double, _ action: @escaping @MainActor () -> Void) -> Void
     /// The `seen` requests in flight, for the resend after a `rekey`.
     private var seenRequests = SeenRequestTracker()
-    /// The system double-click interval (`NSEvent.doubleClickInterval`) and
-    /// the system uptime clock the press times use (`NSEvent.timestamp`):
-    /// a single click's deselect of an active selected row waits for the interval
-    /// after its press (§4.5 "row double-click"). Injected for tests.
-    private let doubleClickInterval: () -> TimeInterval
-    private let uptime: () -> TimeInterval
     /// The text size of both surfaces (DESIGN.md §4.5 "text size"); the
     /// roots observe it for the scale and the widths.
     let textSize: TextSizeStore
@@ -352,8 +346,6 @@ final class MainSurfaceModel: ObservableObject {
         clock: @escaping () -> Date = Date.init,
         schedule: @escaping (_ seconds: Double, _ action: @escaping @MainActor () -> Void) -> Void = MainSurfaceModel.scheduleOnMain,
         markReadSchedule: @escaping (_ seconds: Double, _ action: @escaping @MainActor () -> Void) -> Void = MainSurfaceModel.scheduleOnMain,
-        doubleClickInterval: @escaping () -> TimeInterval = { NSEvent.doubleClickInterval },
-        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         webPaneFactory: @escaping @MainActor () -> WebPaneController = { WebPaneController() }
     ) {
         self.defaults = defaults
@@ -364,8 +356,6 @@ final class MainSurfaceModel: ObservableObject {
         self.clock = clock
         self.schedule = schedule
         self.markReadSchedule = markReadSchedule
-        self.doubleClickInterval = doubleClickInterval
-        self.uptime = uptime
         self.webPaneFactory = webPaneFactory
         let now = Int64(clock().timeIntervalSince1970)
         self.list = UnifiedListState(
@@ -448,8 +438,7 @@ final class MainSurfaceModel: ObservableObject {
     func surfaceDidShow(_ surface: MainSurface) {
         // A direct switch (`Open in window`, when the popover's close report
         // arrives after the window is shown): the old surface counts as
-        // hidden first, so a pending deselect and the
-        // other per-press state end as on any close (§4.5 "row
+        // hidden first, so the per-press state ends as on any close (§4.5 "row
         // double-click"). Its own close report, which can arrive after
         // this, is then a no-op.
         if let previous = visibleSurface, previous != surface {
@@ -532,6 +521,8 @@ final class MainSurfaceModel: ObservableObject {
     // MARK: - User input
 
     func rowClicked(_ key: UnifiedRowKey) { send(.rowClicked(key)) }
+    /// A click on the list's empty space (§4.5 "deselecting").
+    func listBackgroundClicked() { send(.listBackgroundClicked) }
     func starClicked(sessionID: String) { send(.starToggled(sessionID: sessionID)) }
 
     /// A click on a heading (§4.5 "collapsing sections"; Core decides
@@ -676,7 +667,8 @@ final class MainSurfaceModel: ObservableObject {
             KeyStateDebugLog.log("MISMATCH model handleKey: a key event reached \(surface) while isSurfaceKey=false; set to true")
             send(.surfaceKeyChanged(true))
         }
-        let context = list.keyContext(isPopover: surface == .popover, hasMarkedText: hasMarkedText)
+        let context = list.keyContext(
+            isPopover: surface == .popover, hasMarkedText: hasMarkedText, hasSearchText: !query.isEmpty)
         switch UnifiedListKeys.decide(key: key, modifiers: modifiers, context: context) {
         case .passThrough:
             return .passThrough
@@ -714,24 +706,20 @@ final class MainSurfaceModel: ObservableObject {
     }
 
     /// The left mouse button went down on the surface, before AppKit
-    /// dispatches the click (the AppKit layer's event monitor): the key
-    /// status and the search field's focus at that moment decide what a
-    /// click on the selected row does (§4.5 "row click"); the system click
-    /// count and the press time tell a double-click apart and time the
-    /// deferred deselect, and ⌘ at the second press makes a double-click run
-    /// Branch (§4.5 "row double-click"). Presses on a surface that is not on
+    /// dispatches the click (the AppKit layer's event monitor): the system
+    /// click count tells a double-click apart, and ⌘ at the second press
+    /// makes a double-click run Branch (§4.5 "row double-click"). Presses on a surface that is not on
     /// screen are ignored.
     func pointerDown(
         surface: MainSurface,
         surfaceWasKey: Bool,
-        searchFieldFocused: Bool,
         clickCount: Int = 1,
         pressedAt: TimeInterval? = nil,
         commandKey: Bool = false
     ) {
         guard visibleSurface == surface else { return }
-        send(.pointerDown(surfaceKey: surfaceWasKey, searchFieldFocused: searchFieldFocused,
-                          clickCount: clickCount, pressedAt: pressedAt, commandKey: commandKey))
+        send(.pointerDown(surfaceKey: surfaceWasKey, clickCount: clickCount, pressedAt: pressedAt,
+                          commandKey: commandKey))
     }
 
     /// Focus requests issued by the AppKit layer when a surface opens
@@ -753,9 +741,8 @@ final class MainSurfaceModel: ObservableObject {
     }
 
     /// `Open in window` opened the window or `Open in popover` opened the
-    /// popover (§4.5 "popover" / "window", §8.73): with a selection on the
-    /// list page the list takes focus instead of the search field (Core
-    /// decides — `UnifiedListEvent.openedBySurfaceSwitch`).
+    /// popover (§4.5 "popover" / "window"): the focus of an ordinary open
+    /// (Core decides — `UnifiedListEvent.openedBySurfaceSwitch`).
     func openedBySurfaceSwitch() {
         send(.openedBySurfaceSwitch)
     }
@@ -950,21 +937,14 @@ final class MainSurfaceModel: ObservableObject {
                 schedule(seconds) { [weak self] in
                     self?.send(.dragRefusalDismissDue(id: id))
                 }
-            case .scheduleDeferredDeselect(let id, let pressedAt):
-                // Measured from the press (§4.5): the click action runs on
-                // mouse-up, part of the interval has already passed.
-                let elapsed = pressedAt.map { max(0, uptime() - $0) } ?? 0
-                schedule(max(0, doubleClickInterval() - elapsed)) { [weak self] in
-                    self?.send(.deferredDeselectDue(id: id))
-                }
             case .closePopover:
                 onClosePopover()
             case .markRead(let target):
                 markRead(target: target)
             case .clearSearchText:
-                // A notification click cleared the search (§4.5
-                // "notification click"): results of searches started before
-                // it are stale, so an older filtered result arriving before
+                // A notification click or Esc in the search field cleared
+                // the search (§4.5 "notification click" / "key operations"):
+                // results of searches started before it are stale, so an older filtered result arriving before
                 // the debounced browse search cannot hide the clicked row.
                 // The list's Running filter stays suspended until the result
                 // of a search started after the click arrives.

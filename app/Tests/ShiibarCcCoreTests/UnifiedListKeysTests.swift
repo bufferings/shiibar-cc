@@ -44,17 +44,17 @@ final class UnifiedListKeysTests: XCTestCase {
     ]
 
     /// The §4.5 table, transcribed: left column = the search field has
-    /// focus, right column = the list has focus.
+    /// focus, right column = the list has focus. ↑ / ↓, Enter and ⌘Enter
+    /// are the same in both columns.
     private func expected(_ name: String, _ c: ListKeyContext) -> ListKeyDecision {
         if c.hasMarkedText { return .passThrough } // everything goes to the input method
         let field = c.searchFieldFocused
         switch name {
-        // Search field: nothing (swallowed — no caret move, no selection
-        // move, no focus move). List: move the selection; the one-column
-        // detail page scrolls the conversation (the pane's standard
-        // behavior, like Space and Page Up / Page Down).
+        // Either focus: move the selection (in the search field too —
+        // swallowed, no caret move); the one-column detail page scrolls the
+        // conversation (the pane's standard behavior, like Space and Page
+        // Up / Page Down).
         case "↑", "↓":
-            if field { return .ignore }
             if c.columns == .one && c.page == .detail { return .passToConversationPane }
             return .perform(name == "↑" ? .moveUp : .moveDown)
         // Search field: text editing (not intercepted). List: the one-column
@@ -65,13 +65,8 @@ final class UnifiedListKeysTests: XCTestCase {
             guard c.columns == .one && c.page == .detail else { return .ignore }
             return .perform(name == "⌥↑" ? .previousConversation : .nextConversation)
         case "Enter":
-            if field {
-                // Focus to the list (selecting the first row when nothing is
-                // selected); no rows: nothing.
-                return (c.hasSelection || c.hasRows) ? .perform(.enterFromSearchField) : .ignore
-            }
-            // No selection: the first row, as in the search field (§8.66);
-            // no rows: nothing.
+            // Either focus, and focus stays where it is.
+            // No selection: the first row (§8.66); no rows: nothing.
             if !c.hasSelection { return c.hasRows ? .perform(.selectFirstRow) : .ignore }
             // A row the app cannot jump to (its primary is the disabled
             // Jump): show its conversation, every page (§4.5 "key
@@ -80,8 +75,7 @@ final class UnifiedListKeysTests: XCTestCase {
             // Jump / Resume, every page; nothing with a disabled button.
             return c.primaryEnabled ? .perform(.primary) : .ignore
         case "⌘Enter":
-            // Search field: nothing. List: Branch.
-            if field { return .ignore }
+            // Either focus: Branch.
             return (c.hasSelection && c.branchEnabled) ? .perform(.branch) : .ignore
         case "⇧⌘Enter":
             return .passThrough
@@ -102,10 +96,13 @@ final class UnifiedListKeysTests: XCTestCase {
         case "⌘F": return field ? .ignore : .perform(.focusSearch)
         // Refresh with either focus and on every page (§4.6).
         case "⌘R": return .perform(.refresh)
-        // The Archive view: back to the normal list only, on every page and
-        // with either focus (the popover stays open).
+        // The first that applies: the search field's text is cleared; the
+        // Archive view returns to the normal list only; a selection is
+        // cleared (on every page, with either focus); the popover closes.
         case "Esc":
+            if field && c.hasSearchText { return .perform(.clearSearchText) }
             if c.isArchiveView { return .perform(.leaveArchiveView) }
+            if c.hasSelection { return .perform(.deselect) }
             return c.isPopover ? .perform(.closePopover) : .ignore
         case "⌘+", "⌘=": return .perform(.increaseTextSize)
         case "⌘−": return .perform(.decreaseTextSize)
@@ -138,6 +135,7 @@ final class UnifiedListKeysTests: XCTestCase {
                                     for hasMarkedText in bools {
                                         for isPopover in (columns == .one ? bools : [false]) {
                                             for isArchiveView in bools {
+                                              for hasSearchText in bools {
                                                 let paneVisible = columns == .two ? hasSelection : page == .detail
                                                 result.append(ListKeyContext(
                                                     columns: columns, page: page,
@@ -147,7 +145,9 @@ final class UnifiedListKeysTests: XCTestCase {
                                                     primaryShowsConversation: primaryShowsConversation,
                                                     branchEnabled: branchEnabled,
                                                     conversationPaneVisible: paneVisible, isPopover: isPopover,
-                                                    hasMarkedText: hasMarkedText, isArchiveView: isArchiveView))
+                                                    hasMarkedText: hasMarkedText, isArchiveView: isArchiveView,
+                                                    hasSearchText: hasSearchText))
+                                              }
                                             }
                                         }
                                     }
@@ -164,11 +164,11 @@ final class UnifiedListKeysTests: XCTestCase {
     func testTableRowsAcrossEveryContext() {
         let all = contexts
         // Per focus × marked text × normal list or Archive view (8
-        // combinations): one column list page (no selection 2 rows-states ×
+        // combinations), each with and without search text: one column list page (no selection 2 rows-states ×
         // 2 surfaces + selection 2 × 6 buttons × 2) = 28, detail page 2 × 6
         // × 2 = 24, two columns 2 + 2 × 6 = 14. Buttons: 3 primary states ×
         // Branch enabled / disabled.
-        XCTAssertEqual(all.count, (28 + 24 + 14) * 8)
+        XCTAssertEqual(all.count, (28 + 24 + 14) * 8 * 2)
         for keyCase in tableKeys {
             for context in all {
                 XCTAssertEqual(
@@ -182,8 +182,8 @@ final class UnifiedListKeysTests: XCTestCase {
     /// §4.5 "key operations": with list focus, Enter on a row whose primary
     /// is the disabled Jump of a row the app cannot jump to shows its
     /// conversation on every page (the one-column detail page included);
-    /// ⌘Enter still runs Branch, or nothing while Branch is disabled. In the
-    /// search field Enter still moves focus to the list.
+    /// ⌘Enter still runs Branch, or nothing while Branch is disabled. The
+    /// same in the search field.
     func testEnterOnARowThatCannotJumpShowsTheConversation() {
         let pages: [(ColumnMode, ListPage)] = [(.one, .list), (.one, .detail), (.two, .list)]
         for (columns, page) in pages {
@@ -200,7 +200,9 @@ final class UnifiedListKeysTests: XCTestCase {
                                branchEnabled ? .perform(.branch) : .ignore, name)
                 context.searchFieldFocused = true
                 XCTAssertEqual(UnifiedListKeys.decide(key: .returnKey, modifiers: [], context: context),
-                               .perform(.enterFromSearchField), name)
+                               .perform(.showConversation), name)
+                XCTAssertEqual(UnifiedListKeys.decide(key: .returnKey, modifiers: [.command], context: context),
+                               branchEnabled ? .perform(.branch) : .ignore, name)
                 // A disabled primary that is not that Jump (a disabled
                 // Resume, the snapshot awaiting the refetch): nothing.
                 context.searchFieldFocused = false
@@ -361,13 +363,12 @@ final class UnifiedListKeysTests: XCTestCase {
 
     // MARK: - Key hints (§4.5 "key hints", §4.6 "bottom panel")
 
-    /// §4.5 "key hints": the list's hints depend on the focus only — the
-    /// same in one column and two, with or without a selection (the state
-    /// tests cover those combinations). → is not a hint; it is shown inside
-    /// the View button.
+    /// §4.5 "key hints": the list's hints are `↑↓ Move` alone — the same
+    /// with either focus, in one column and two, with or without a
+    /// selection (the state tests cover those combinations). → is not a
+    /// hint; it is shown inside the View button.
     func testFooterHints() {
-        XCTAssertEqual(KeyHints.footer(listFocused: true), [.move])
-        XCTAssertEqual(KeyHints.footer(listFocused: false), [.list])
+        XCTAssertEqual(KeyHints.footer, [.move])
     }
 
     /// §4.6 "bottom panel": `View →`, the key in the same style as the other
@@ -380,7 +381,6 @@ final class UnifiedListKeysTests: XCTestCase {
     }
 
     func testHintStrings() {
-        XCTAssertEqual(KeyHint.list, KeyHint(key: "↩", label: "List"))
         XCTAssertEqual(KeyHint.move, KeyHint(key: "↑↓", label: "Move"))
         XCTAssertEqual(KeyHint.prevNext, KeyHint(key: "⌥↑↓", label: "Prev / Next"))
         XCTAssertEqual(KeyHint.back, KeyHint(key: "←", label: "Back"))

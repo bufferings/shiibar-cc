@@ -286,7 +286,7 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
     }
 
     /// The focus after `Open in window` / `Open in popover` (§4.5 "popover"
-    /// / "window", §8.73). Deferred a turn, like the hotkey's.
+    /// / "window"). Deferred a turn, like the hotkey's.
     private func focusAfterSurfaceSwitch() {
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated { self?.model.openedBySurfaceSwitch() }
@@ -886,7 +886,6 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         model.pointerDown(
             surface: surface,
             surfaceWasKey: wasKey,
-            searchFieldFocused: Self.isSearchFieldFocused(in: eventWindow),
             clickCount: event.clickCount,
             pressedAt: event.timestamp,
             commandKey: event.modifierFlags.contains(.command))
@@ -1192,8 +1191,8 @@ enum SurfaceToggleFocus: Equatable {
     /// The list (`MainSurfaceModel.openedByHotKey`).
     case list
     /// The focus of a surface opened by `Open in window` / `Open in
-    /// popover`: the list when a row is selected on the list page, otherwise
-    /// as `initial` (`MainSurfaceModel.openedBySurfaceSwitch`, §8.73).
+    /// popover`: the same as `initial`, decided by Core when the surface
+    /// has opened (`MainSurfaceModel.openedBySurfaceSwitch`).
     /// Never the result of `after(_:source:)`.
     case surfaceSwitch
 
