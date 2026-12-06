@@ -1,3 +1,4 @@
+import Foundation
 import ShiibarCcCore
 @testable import ShiibarCcApp
 
