@@ -149,6 +149,52 @@ final class HeaderRowAndMenuTests: XCTestCase {
         }
     }
 
+    /// The window takes two rows when narrow for the text size
+    /// (`WindowHeaderRows`); the popover never does, and a window without a
+    /// known width stays in one row. The hit counter does not change it.
+    func testTwoRows() {
+        let large = TextSize(clamping: 18)
+        for hits in [false, true] {
+            XCTAssertTrue(HeaderRowLayout(surface: .window, hitCounterAvailable: hits, windowWidth: 360, textSize: large)
+                .isTwoRows, "\(hits)")
+            XCTAssertFalse(HeaderRowLayout(surface: .window, hitCounterAvailable: hits, windowWidth: 445, textSize: large)
+                .isTwoRows, "\(hits)")
+            XCTAssertFalse(HeaderRowLayout(surface: .window, hitCounterAvailable: hits, windowWidth: 360).isTwoRows,
+                           "\(hits): 13")
+            XCTAssertFalse(HeaderRowLayout(surface: .window, hitCounterAvailable: hits, textSize: large).isTwoRows,
+                           "\(hits): no width")
+            XCTAssertFalse(HeaderRowLayout(surface: .popover, hitCounterAvailable: hits, windowWidth: 200, textSize: large)
+                .isTwoRows, "\(hits): the popover")
+            XCTAssertFalse(HeaderRowLayout(surface: .window, hitCounterAvailable: hits, fullScreen: true,
+                                           windowWidth: 400, textSize: large).isTwoRows, "\(hits): full screen")
+        }
+    }
+
+    /// The two-row decision and the drawn row read the same numbers: the
+    /// window's buttons are the four square buttons and the two-segment
+    /// layout control, and their sizes, the gaps and the paddings in
+    /// `SurfaceMetrics` / `SurfaceScale` are `WindowHeaderRows`'s.
+    func testTwoRowDecisionMatchesTheDrawnRow() {
+        let buttons = HeaderRowButton.buttons(for: .window)
+        XCTAssertEqual(buttons.filter { $0 != .layout }.count, WindowHeaderRows.squareButtonCount)
+        XCTAssertEqual(buttons.filter { $0 == .layout }.count, 1)
+        XCTAssertEqual(PaneLayoutControl.order.count, WindowHeaderRows.layoutSegmentCount)
+        XCTAssertEqual(SurfaceMetrics.headerSide, CGFloat(WindowHeaderRows.side))
+        XCTAssertEqual(SurfaceMetrics.headerSpacing, CGFloat(WindowHeaderRows.spacing))
+        XCTAssertEqual(SurfaceMetrics.trafficLightsWidth, CGFloat(WindowHeaderRows.trafficLightsWidth))
+        XCTAssertEqual(SurfaceMetrics.layoutSegmentLine, CGFloat(WindowHeaderRows.layoutSegmentLine))
+        for points in TextSize.minimum...TextSize.maximum {
+            let textSize = TextSize(clamping: points)
+            let scale = SurfaceScale(ratio: CGFloat(textSize.ratio))
+            let drawn = CGFloat(WindowHeaderRows.squareButtonCount) * scale.headerButton
+                + CGFloat(WindowHeaderRows.layoutSegmentCount) * scale.layoutSegmentWidth
+                + SurfaceMetrics.layoutSegmentLine
+                + CGFloat(buttons.count - 1) * SurfaceMetrics.headerSpacing
+            XCTAssertEqual(drawn, CGFloat(WindowHeaderRows.buttonsWidth(ratio: textSize.ratio)), accuracy: 1e-9,
+                           "\(points)")
+        }
+    }
+
     /// The window's top inset in full screen is the height the title bar
     /// takes over the content; outside full screen it is always 0.
     func testFullScreenTopInset() {

@@ -382,7 +382,8 @@ struct PaneLayoutControl: View {
         HStack(spacing: 0) {
             ForEach(Array(Self.order.enumerated()), id: \.element) { index, layout in
                 if index > 0 {
-                    Rectangle().fill(SurfaceColors.line).frame(width: 1, height: scale.layoutSegmentHeight)
+                    Rectangle().fill(SurfaceColors.line)
+                        .frame(width: SurfaceMetrics.layoutSegmentLine, height: scale.layoutSegmentHeight)
                 }
                 segment(layout)
             }
