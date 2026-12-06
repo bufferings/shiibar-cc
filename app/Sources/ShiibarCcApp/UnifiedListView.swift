@@ -100,7 +100,9 @@ struct RefreshButtonState: Equatable {
 /// What the header row shows for a surface (§4.5 "header row"). The search
 /// field fills the row up to the next element; the hit counter with ‹ ›
 /// follows it while it is shown, so the field gets shorter by the counter
-/// and a gap.
+/// and a gap. A window too narrow for the field at the text size takes two
+/// rows (`WindowHeaderRows`): the traffic lights and the buttons on the
+/// first, the field and the counter on the second.
 struct HeaderRowLayout: Equatable {
     enum Element: Hashable {
         case trafficLightSpace
@@ -112,16 +114,25 @@ struct HeaderRowLayout: Equatable {
     let showsTrafficLightSpace: Bool
     let showsHitCounter: Bool
     let buttons: [HeaderRowButton]
+    let isTwoRows: Bool
 
     /// `hitCounterAvailable`: the conversation pane shows a conversation
     /// with hits (the counter's own condition, `hitCounterAvailable(...)`).
     /// `fullScreen`: the window is in full screen, where no traffic lights
     /// sit at the row's leading edge, so the search field starts at the
-    /// normal padding.
-    init(surface: MainSurface, hitCounterAvailable: Bool, fullScreen: Bool = false) {
+    /// normal padding. `windowWidth`: the window's content width (nil =
+    /// not known yet, one row); the popover ignores it and `textSize`.
+    init(surface: MainSurface, hitCounterAvailable: Bool, fullScreen: Bool = false,
+         windowWidth: CGFloat? = nil, textSize: TextSize = .default) {
         showsTrafficLightSpace = surface == .window && !fullScreen
         showsHitCounter = hitCounterAvailable
         buttons = HeaderRowButton.buttons(for: surface)
+        if surface == .window, let windowWidth {
+            isTwoRows = WindowHeaderRows.isTwoRows(
+                windowWidth: Double(windowWidth), textSize: textSize, isFullScreen: fullScreen)
+        } else {
+            isTwoRows = false
+        }
     }
 
     /// Left to right.
@@ -144,11 +155,15 @@ struct HeaderRowLayout: Equatable {
 }
 
 /// The header row (`HeaderRowLayout`). The search field stays at one place
-/// in the view tree in both layouts, so a layout switch never builds a new
-/// one (it would take the latest focus request and move the focus).
+/// in the view tree in both pane layouts and in one or two rows, so neither
+/// switch builds a new one (it would take the latest focus request and move
+/// the focus, and a field being typed in would lose its caret).
 struct HeaderRowView: View {
     @ObservedObject var model: MainSurfaceModel
     let surface: MainSurface
+    /// The surface's content width, for the window's one-or-two-row choice.
+    let width: CGFloat
+    let textSize: TextSize
     @State private var menuAnchor: NSView?
     @Environment(\.surfaceScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -159,7 +174,9 @@ struct HeaderRowView: View {
             hitCounterAvailable: HeaderRowLayout.hitCounterAvailable(
                 conversationShowsMessages: conversationShowsMessages, hitCount: model.hits.count,
                 hasLoadError: model.paneLoadError != nil),
-            fullScreen: model.isFullScreen(surface))
+            fullScreen: model.isFullScreen(surface),
+            windowWidth: width,
+            textSize: textSize)
     }
 
     private var conversationShowsMessages: Bool? {
@@ -174,18 +191,31 @@ struct HeaderRowView: View {
         // `.searchField` always, so the same field stays when the hit
         // counter comes and goes. The row's background drags the
         // window from its empty parts (paddings, gaps, the traffic-light
-        // space); the search field takes its own clicks.
-        HStack(spacing: SurfaceMetrics.headerSpacing) {
+        // space, the first row's space between the traffic lights and the
+        // buttons in two rows); the search field takes its own clicks.
+        // One row and two rows are two layouts of the same children
+        // (`AnyLayout`), so switching between them keeps every child's
+        // identity: the search field keeps its focus, caret and text.
+        let rowLayout = layout.isTwoRows
+            ? AnyLayout(WindowHeaderTwoRowLayout(
+                firstRowHeight: scale.headerRowHeight, rowGap: scale.windowHeaderPadding,
+                searchFieldHeight: scale.searchFieldHeight, spacing: SurfaceMetrics.headerSpacing))
+            : AnyLayout(HStackLayout(spacing: SurfaceMetrics.headerSpacing))
+        rowLayout {
             ForEach(layout.elements, id: \.self) { element in
                 headerElement(element)
+                    .layoutValue(key: HeaderElementKey.self, value: element)
             }
         }
         .padding(.horizontal, SurfaceMetrics.headerSide)
-        .frame(height: scale.headerRowHeight)
+        .frame(height: layout.isTwoRows ? scale.windowHeaderTwoRowsHeight : scale.headerRowHeight)
         // The window: equal space above and below, the row on the traffic
-        // lights (§4.5 "header row"). The popover keeps its own paddings.
+        // lights (§4.5 "header row"); in two rows the first row stays on
+        // them. The popover keeps its own paddings.
         .padding(.top, surface == .window ? scale.windowHeaderPadding : scale.headerTop)
-        .padding(.bottom, surface == .window ? scale.windowHeaderPadding : scale.headerBottom)
+        .padding(.bottom, surface == .window
+            ? (layout.isTwoRows ? scale.windowHeaderSecondRowBottom : scale.windowHeaderPadding)
+            : scale.headerBottom)
         .background(surface == .window ? WindowDragArea() : nil)
     }
 
@@ -297,6 +327,62 @@ struct HeaderRowView: View {
             .buttonStyle(HoverChipButtonStyle(restingOpacity: 0.10))
             .foregroundStyle(SurfaceColors.secondary)
             .background(MenuAnchorView { menuAnchor = $0 })
+        }
+    }
+}
+
+/// Which header element a child of the header row is, for
+/// `WindowHeaderTwoRowLayout`.
+private struct HeaderElementKey: LayoutValueKey {
+    static let defaultValue: HeaderRowLayout.Element? = nil
+}
+
+/// The window header in two rows (`WindowHeaderRows`). The first row,
+/// `firstRowHeight` tall: the traffic-light space at the leading edge and
+/// the buttons at the trailing edge, `spacing` apart, centered on the row
+/// as in one row. The second row, `rowGap` below it: the search field from
+/// the leading edge, and the hit counter at the trailing edge while it is
+/// shown, `spacing` after the field.
+struct WindowHeaderTwoRowLayout: Layout {
+    let firstRowHeight: CGFloat
+    let rowGap: CGFloat
+    let searchFieldHeight: CGFloat
+    let spacing: CGFloat
+
+    private var height: CGFloat { firstRowHeight + rowGap + searchFieldHeight }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 0, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let firstRowMidY = bounds.minY + firstRowHeight / 2
+        let secondRowMidY = bounds.minY + firstRowHeight + rowGap + searchFieldHeight / 2
+        var trailing = bounds.maxX
+        for subview in subviews.reversed() {
+            guard case .button = subview[HeaderElementKey.self] else { continue }
+            let size = subview.sizeThatFits(.unspecified)
+            trailing -= size.width
+            subview.place(at: CGPoint(x: trailing, y: firstRowMidY), anchor: .leading, proposal: ProposedViewSize(size))
+            trailing -= spacing
+        }
+        var fieldTrailing = bounds.maxX
+        for subview in subviews {
+            switch subview[HeaderElementKey.self] {
+            case .trafficLightSpace:
+                subview.place(at: CGPoint(x: bounds.minX, y: firstRowMidY), anchor: .leading, proposal: .unspecified)
+            case .hitCounter:
+                let size = subview.sizeThatFits(.unspecified)
+                subview.place(at: CGPoint(x: bounds.maxX - size.width, y: secondRowMidY), anchor: .leading,
+                              proposal: ProposedViewSize(size))
+                fieldTrailing = bounds.maxX - size.width - spacing
+            default:
+                continue
+            }
+        }
+        for subview in subviews where subview[HeaderElementKey.self] == .searchField {
+            subview.place(at: CGPoint(x: bounds.minX, y: secondRowMidY), anchor: .leading,
+                          proposal: ProposedViewSize(width: max(0, fieldTrailing - bounds.minX), height: searchFieldHeight))
         }
     }
 }

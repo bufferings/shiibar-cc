@@ -183,15 +183,16 @@ enum SurfaceColors {
 /// included), corner radii (the header buttons' hover ground included),
 /// border widths, and parts the OS draws.
 enum SurfaceMetrics {
-    /// `.hrow` horizontal padding 10.
-    static let headerSide: CGFloat = 10
+    /// `.hrow` horizontal padding 10 (`WindowHeaderRows.side`, the one
+    /// source the window header's two-row decision reads too).
+    static let headerSide = CGFloat(WindowHeaderRows.side)
     /// In the window the header row shares its vertical center with the
     /// traffic lights (§4.5 "header row"). The window uses the unified
     /// title bar (52pt), whose buttons are centered 26pt from the top; the
     /// OS draws them at one size whatever the text size.
     static let windowTrafficLightCenter: CGFloat = 26
     /// Space the traffic lights take at the leading edge of a header.
-    static let trafficLightsWidth: CGFloat = 78
+    static let trafficLightsWidth = CGFloat(WindowHeaderRows.trafficLightsWidth)
     /// The window header's smallest space above and below its row: the
     /// header grows (its row's center moves below the traffic lights') only
     /// when the row is too tall for the 52pt title bar area with this
@@ -199,7 +200,9 @@ enum SurfaceMetrics {
     static let windowHeaderMinimumPadding: CGFloat = 6
     /// `.hrow` gap between its items (fixed; the buttons' corner radius 7 is
     /// fixed too — `HoverChipButtonStyle`).
-    static let headerSpacing: CGFloat = 8
+    static let headerSpacing = CGFloat(WindowHeaderRows.spacing)
+    /// The line between the window header's layout control segments.
+    static let layoutSegmentLine = CGFloat(WindowHeaderRows.layoutSegmentLine)
     /// The list's horizontal padding (`.rows`): the row frames and the
     /// text-and-line headings sit this far in from the list's edges; the
     /// bands do not (they span the list's whole width).
@@ -283,7 +286,7 @@ struct SurfaceScale: Equatable {
     var searchFieldHeight: CGFloat { scaled(28) }
     /// `.hb`: the header buttons (and the pane header's back button), 24pt
     /// square at 13.
-    var headerButton: CGFloat { scaled(24) }
+    var headerButton: CGFloat { scaled(CGFloat(WindowHeaderRows.buttonAtBase)) }
     /// `.ic`: their icons, 15pt at 13, and the icons' line widths (1.4; the
     /// pin 1.2; the ⌄ chevron 1.6).
     var headerIcon: CGFloat { scaled(15) }
@@ -311,8 +314,20 @@ struct SurfaceScale: Equatable {
         max(SurfaceMetrics.windowTrafficLightCenter - contentHeight / 2, SurfaceMetrics.windowHeaderMinimumPadding)
     }
 
-    /// The window's header row: the space above and below it.
+    /// The window's header row: the space above and below it. A header in
+    /// two rows (`WindowHeaderRows`) keeps this space above its first row,
+    /// so the buttons stay on the traffic lights, and the same space
+    /// between its two rows.
     var windowHeaderPadding: CGFloat { Self.windowHeaderPadding(contentHeight: headerRowHeight) }
+
+    /// A two-row window header: the space below its second row (the search
+    /// field), `.hrow` bottom padding.
+    var windowHeaderSecondRowBottom: CGFloat { headerBottom }
+
+    /// The height of a two-row window header's rows, the space between them
+    /// included: the first row is as tall as a one-row header's row, the
+    /// second as tall as the search field.
+    var windowHeaderTwoRowsHeight: CGFloat { headerRowHeight + windowHeaderPadding + searchFieldHeight }
 
     // MARK: List
 
@@ -451,7 +466,7 @@ struct SurfaceScale: Equatable {
     }
     /// The window header row's layout control (`.lay`): 26×22 segments with
     /// 13pt icons.
-    var layoutSegmentWidth: CGFloat { scaled(26) }
+    var layoutSegmentWidth: CGFloat { scaled(CGFloat(WindowHeaderRows.layoutSegmentWidthAtBase)) }
     var layoutSegmentHeight: CGFloat { scaled(22) }
     var layoutIcon: CGFloat { scaled(13) }
     var layoutIconLine: CGFloat { scaled(1.5) }

@@ -259,6 +259,19 @@ final class SurfaceScaleTests: XCTestCase {
         XCTAssertEqual(large.bottomPaneTitleRowHeight, 47 * 18.0 / 13.0 + 1, accuracy: 1e-9)
     }
 
+    /// A two-row window header: the first row as tall as a one-row header's
+    /// row and the same space above it (still centered on the traffic
+    /// lights), the same space again between the rows, the search field,
+    /// and `.hrow` bottom padding below it.
+    func testWindowHeaderTwoRows() {
+        for points in Self.textSizes {
+            let scale = SurfaceScale(ratio: points / 13)
+            XCTAssertEqual(scale.windowHeaderTwoRowsHeight,
+                           scale.headerRowHeight + scale.windowHeaderPadding + scale.searchFieldHeight, "\(points)")
+            XCTAssertEqual(scale.windowHeaderSecondRowBottom, 8 * points / 13, accuracy: 1e-9, "\(points)")
+        }
+    }
+
     func testWindowHeaderPaddingRule() {
         XCTAssertEqual(SurfaceScale.windowHeaderPadding(contentHeight: 28), 12)
         XCTAssertEqual(SurfaceScale.windowHeaderPadding(contentHeight: 40), 6, "exactly the minimum")

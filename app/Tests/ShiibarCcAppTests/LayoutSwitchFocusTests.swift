@@ -347,8 +347,10 @@ final class LayoutSwitchFocusTests: XCTestCase {
     /// Without the counter the field ends one gap left of the Refresh
     /// button, and the ⌄ button stays inside the window: in the right
     /// layout at its 520pt minimum and at 1200pt, and in the bottom layout
-    /// at the window's 360pt minimum, at text sizes 9, 13 and 18. The row
-    /// stays centered on the traffic lights.
+    /// at the window's 360pt minimum, at text sizes 9, 13 and 18 — except
+    /// where the header takes two rows (the 360pt window at 18, covered by
+    /// `testTwoRowsAtTheMinimumWidth`). The row stays centered on the
+    /// traffic lights.
     func testFieldFillsUpToTheButtons() throws {
         let cases: [(PaneLayout, CGFloat)] = [
             (.right, CGFloat(MainWindowMetrics.rightLayoutMinimumWidth)),
@@ -361,6 +363,10 @@ final class LayoutSwitchFocusTests: XCTestCase {
             let host = try XCTUnwrap(try searchField(in: window).superview)
             let anchor = try XCTUnwrap(Self.find(MenuAnchorNSView.self, in: try XCTUnwrap(window.contentView)))
             for points in [9, 13, 18] {
+                let twoRows = WindowHeaderRows.isTwoRows(
+                    windowWidth: Double(width), textSize: TextSize(clamping: points), isFullScreen: false)
+                XCTAssertEqual(twoRows, layout == .bottom && points == 18, "\(layout) \(width) at \(points)")
+                if twoRows { continue }
                 setTextSize(model, points)
                 let name = "\(layout) \(width) at \(points)"
                 let refresh = try refreshButtonFrame(in: window)
@@ -380,6 +386,122 @@ final class LayoutSwitchFocusTests: XCTestCase {
             }
             window.orderOut(nil)
         }
+    }
+
+    /// The window at its 360pt minimum and text size 18 (§4.5 "header
+    /// row"): the buttons on the first row, right-aligned and centered on
+    /// the traffic lights; the search field across the second row inside
+    /// the header's side paddings. Back at 13 the header is one row again.
+    /// The field is the same view throughout, keeps the focus, its text and
+    /// its caret, and the switch neither sends a search nor changes the
+    /// query.
+    func testTwoRowsAtTheMinimumWidth() throws {
+        let width = CGFloat(MainWindowMetrics.minimumWidth)
+        let (model, window) = try openWindow(width: width, layout: .bottom)
+        let searchesBeforeQuery = searches.count
+        model.query = "abc"
+        pump(until: { self.searches.count > searchesBeforeQuery })
+        let field = try searchField(in: window)
+        XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window))
+        let caret = NSRange(location: 1, length: 0)
+        try XCTUnwrap(field.currentEditor()).selectedRange = caret
+        let searchesBefore = searches.count
+        let contentView = try XCTUnwrap(window.contentView)
+        let host = try XCTUnwrap(field.superview)
+        let anchor = try XCTUnwrap(Self.find(MenuAnchorNSView.self, in: contentView))
+        let oneRowHost = frameInWindow(host)
+
+        setTextSize(model, 18)
+        let scale = SurfaceScale(ratio: 18.0 / 13.0)
+        pump(until: { self.frameInWindow(host).width > oneRowHost.width })
+        XCTAssertTrue(try searchField(in: window) === field, "the same search field")
+        XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window), "the field keeps the focus")
+        XCTAssertEqual(field.stringValue, "abc")
+        XCTAssertEqual(field.currentEditor()?.selectedRange, caret, "the caret stays")
+        XCTAssertEqual(model.query, "abc")
+
+        let contentHeight = contentView.frame.height
+        let refresh = try refreshButtonFrame(in: window)
+        XCTAssertEqual(frameInWindow(anchor).maxX, width - SurfaceMetrics.headerSide, accuracy: 0.5,
+                       "the buttons end at the side padding")
+        XCTAssertEqual(contentHeight - refresh.midY, 26, accuracy: 0.5, "the buttons are on the traffic lights")
+        XCTAssertEqual(contentHeight - frameInWindow(anchor).midY, 26, accuracy: 0.5)
+        XCTAssertEqual(frameInWindow(host).minX, SurfaceMetrics.headerSide, accuracy: 0.5, "the field's left edge")
+        XCTAssertEqual(frameInWindow(host).maxX, width - SurfaceMetrics.headerSide, accuracy: 0.5,
+                       "the field spans the second row")
+        XCTAssertEqual(frameInWindow(host).height, scale.searchFieldHeight, accuracy: 0.5)
+        let fieldTop = contentHeight - frameInWindow(host).maxY
+        XCTAssertEqual(fieldTop, scale.windowHeaderPadding + scale.headerRowHeight + scale.windowHeaderPadding,
+                       accuracy: 0.5, "the second row is under the first")
+
+        setTextSize(model, 13)
+        pump(until: { abs(self.frameInWindow(host).width - oneRowHost.width) <= 0.5 })
+        XCTAssertTrue(try searchField(in: window) === field)
+        XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window))
+        XCTAssertEqual(field.currentEditor()?.selectedRange, caret)
+        XCTAssertEqual(frameInWindow(host).minX, oneRowHost.minX, accuracy: 0.5, "one row again")
+        XCTAssertEqual(frameInWindow(host).width, oneRowHost.width, accuracy: 0.5)
+        XCTAssertEqual(frameInWindow(host).width, CGFloat(WindowHeaderRows.searchFieldMinimumAtBase), accuracy: 0.5,
+                       "the field at 13 in a 360pt window is the minimum the decision uses")
+        XCTAssertEqual(searches.count, searchesBefore, "no search is sent")
+    }
+
+    /// Two rows with the hit counter: the counter and ‹ › at the second
+    /// row's trailing edge, the field one gap left of the counter, both
+    /// below the buttons.
+    func testTwoRowsWithTheHitCounter() throws {
+        let width = CGFloat(MainWindowMetrics.minimumWidth)
+        let (model, window) = try openWindow(width: width, layout: .bottom, paneSize: .normal)
+        setTextSize(model, 18)
+        let searchesBefore = searches.count
+        model.query = "needle"
+        pump(until: { self.searches.count > searchesBefore })
+        try XCTUnwrap(searches.last).reply(
+            #"{"ok":true,"conversations":[{"session_id":"s1","cwd":"/Users/example/demo","title":"t","updated_at":100,"live":false,"last_prompt":null}]}"#)
+        model.rowClicked(.conversation(sessionID: "s1"))
+        pump(until: { !self.shows.isEmpty })
+        try XCTUnwrap(shows.last).reply(StubReply.show(
+            #"{"session_id":"s1","cwd":"/Users/example/demo","title":"t","messages":[{"seq":0,"role":"user","text":"a needle here"}]}"#))
+        pump(until: { !model.hits.isEmpty })
+        XCTAssertNotNil(model.hitCounterText, "the counter is shown")
+
+        let contentView = try XCTUnwrap(window.contentView)
+        let host = try XCTUnwrap(try searchField(in: window).superview)
+        let segmented = try XCTUnwrap(Self.find(NSSegmentedControl.self, in: contentView))
+        let controlRect = { segmented.convert(segmented.alignmentRect(forFrame: segmented.bounds), to: nil) }
+        let font = NSFont.systemFont(ofSize: SurfaceScale(ratio: 18.0 / 13.0).findBarFont)
+        let text = (try XCTUnwrap(model.hitCounterText) as NSString).size(withAttributes: [.font: font]).width
+        pump(until: { abs(controlRect().maxX - (width - SurfaceMetrics.headerSide)) <= 0.5 })
+        let control = controlRect()
+        XCTAssertEqual(control.maxX, width - SurfaceMetrics.headerSide, accuracy: 0.5, "the counter ends at the padding")
+        XCTAssertEqual(control.midY, frameInWindow(host).midY, accuracy: 0.5, "the counter is on the field's row")
+        XCTAssertGreaterThan(try refreshButtonFrame(in: window).minY, frameInWindow(host).maxY,
+                             "the buttons are above the field")
+        XCTAssertEqual(frameInWindow(host).minX, SurfaceMetrics.headerSide, accuracy: 0.5)
+        XCTAssertEqual(frameInWindow(host).maxX,
+                       control.minX - SurfaceMetrics.headerSpacing - text - SurfaceMetrics.headerSpacing,
+                       accuracy: 1, "one gap before the counter")
+    }
+
+    /// Widening the window at text size 18 joins the two rows at the
+    /// threshold, with the same focused field.
+    func testWideningTheWindowJoinsTheRows() throws {
+        let (model, window) = try openWindow(width: CGFloat(MainWindowMetrics.minimumWidth), layout: .bottom)
+        setTextSize(model, 18)
+        let field = try searchField(in: window)
+        let host = try XCTUnwrap(field.superview)
+        XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window))
+        let threshold = CGFloat(WindowHeaderRows.oneRowMinimumWidth(textSize: TextSize(clamping: 18), isFullScreen: false))
+        window.setContentSize(NSSize(width: threshold, height: height))
+        pump(until: { self.frameInWindow(host).minX > SurfaceMetrics.headerSide + 1 })
+        XCTAssertTrue(try searchField(in: window) === field)
+        XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window))
+        let refresh = try refreshButtonFrame(in: window)
+        XCTAssertEqual(frameInWindow(host).maxX, refresh.minX - SurfaceMetrics.headerSpacing, accuracy: 0.5,
+                       "one row: one gap before Refresh")
+        XCTAssertEqual(frameInWindow(host).width,
+                       CGFloat(WindowHeaderRows.searchFieldMinimum(textSize: TextSize(clamping: 18))), accuracy: 0.5,
+                       "the field at its minimum")
     }
 
     private func setTextSize(_ model: MainSurfaceModel, _ points: Int) {

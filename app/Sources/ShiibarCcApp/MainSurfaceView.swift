@@ -54,7 +54,7 @@ struct MainSurfaceView: View {
             // Across the surface, above the list and the pane (§4.5 "header
             // row"). The right layout draws a line under it; in the bottom
             // layout the list's first band draws its own top line.
-            HeaderRowView(model: model, surface: surface)
+            HeaderRowView(model: model, surface: surface, width: width, textSize: textSize.size)
                 .frame(width: width)
                 .background(listBackground)
             if layout == .right {
