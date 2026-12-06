@@ -1071,14 +1071,14 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(withRows.paneFocusRequests[.popover] ?? 0, paneRequests + 1)
     }
 
-    /// §4.5 "popover" / "window", §8.73: after `Open in window` (popover ->
-    /// window) and `Open in popover` (window -> popover), a selected row on
-    /// the list page gives the list focus on the surface just shown; no
-    /// selection gives the search field; the one-column detail page gives
-    /// the conversation pane. Two columns count as the list page.
+    /// §4.5 "popover" / "window": after `Open in window` (popover -> window)
+    /// and `Open in popover` (window -> popover), the surface just shown
+    /// gets the same focus as an ordinary open: the search field on the list
+    /// page, with or without a selection; the conversation pane on the
+    /// one-column detail page. Two columns count as the list page.
     func testOpenedBySurfaceSwitchFocusRuleInBothDirections() {
         enum Direction { case toWindow, toPopover }
-        enum Expected { case list, searchField, pane }
+        enum Expected { case searchField, pane }
         struct Case {
             let direction: Direction
             let windowColumns: ColumnMode
@@ -1087,17 +1087,17 @@ final class MainSurfaceModelTests: XCTestCase {
             let expected: Expected
         }
         let cases = [
-            Case(direction: .toWindow, windowColumns: .one, selected: true, detailPage: false, expected: .list),
+            Case(direction: .toWindow, windowColumns: .one, selected: true, detailPage: false, expected: .searchField),
             Case(direction: .toWindow, windowColumns: .one, selected: false, detailPage: false, expected: .searchField),
             Case(direction: .toWindow, windowColumns: .one, selected: true, detailPage: true, expected: .pane),
             // The popover's detail page becomes the two-column list page.
-            Case(direction: .toWindow, windowColumns: .two, selected: true, detailPage: true, expected: .list),
-            Case(direction: .toWindow, windowColumns: .two, selected: true, detailPage: false, expected: .list),
+            Case(direction: .toWindow, windowColumns: .two, selected: true, detailPage: true, expected: .searchField),
+            Case(direction: .toWindow, windowColumns: .two, selected: true, detailPage: false, expected: .searchField),
             Case(direction: .toWindow, windowColumns: .two, selected: false, detailPage: false, expected: .searchField),
-            Case(direction: .toPopover, windowColumns: .one, selected: true, detailPage: false, expected: .list),
+            Case(direction: .toPopover, windowColumns: .one, selected: true, detailPage: false, expected: .searchField),
             Case(direction: .toPopover, windowColumns: .one, selected: false, detailPage: false, expected: .searchField),
             Case(direction: .toPopover, windowColumns: .one, selected: true, detailPage: true, expected: .pane),
-            Case(direction: .toPopover, windowColumns: .two, selected: true, detailPage: false, expected: .list),
+            Case(direction: .toPopover, windowColumns: .two, selected: true, detailPage: false, expected: .searchField),
             Case(direction: .toPopover, windowColumns: .two, selected: false, detailPage: false, expected: .searchField),
         ]
         let row = UnifiedRowKey.conversation(sessionID: "b")
@@ -1128,9 +1128,6 @@ final class MainSurfaceModelTests: XCTestCase {
             model.openedBySurfaceSwitch()
             XCTAssertEqual(model.list.selection?.key, testCase.selected ? row : nil, "\(name): the selection stays")
             switch testCase.expected {
-            case .list:
-                XCTAssertEqual(spy.focusListSurfaces, [to], name)
-                XCTAssertEqual(model.searchFocusRequests[to] ?? 0, search, name)
             case .searchField:
                 XCTAssertTrue(spy.focusListSurfaces.isEmpty, name)
                 XCTAssertEqual(model.searchFocusRequests[to] ?? 0, search + 1, name)
@@ -1273,70 +1270,75 @@ final class MainSurfaceModelTests: XCTestCase {
         model.searchFieldFocusChanged(surface: .window, focused: false)
         XCTAssertTrue(model.list.isSearchFieldFocused, "the hidden window's report is ignored")
         // A key event carries the live focus location too.
-        XCTAssertEqual(key(model, .escape, surface: .window, searchFieldFocused: false), .consumed)
+        XCTAssertEqual(key(model, .leftArrow, surface: .window, searchFieldFocused: false), .consumed)
         XCTAssertFalse(model.list.isSearchFieldFocused)
         XCTAssertEqual(model.list.footerHints, [.move])
         XCTAssertNotNil(model.list.listBottomPanel?.buttons)
     }
 
-    /// §4.5 "row click": clicking the selected row deselects it.
-    func testClickOnTheSelectedRowDeselects() {
+    /// §4.5 "row click": clicking the selected row keeps it selected and
+    /// moves focus to the list.
+    func testClickOnTheSelectedRowKeepsIt() {
         let model = makeModel()
         openPopover(model, delivering: ["a"])
         model.rowClicked(.conversation(sessionID: "a"))
-        XCTAssertNotNil(model.list.listBottomPanel?.buttons)
+        model.pointerDown(surface: .popover, surfaceWasKey: true, clickCount: 1)
         model.rowClicked(.conversation(sessionID: "a"))
-        XCTAssertNil(model.list.selection)
-        XCTAssertEqual(model.list.listBottomPanel, BottomPanelModel(hints: [.move], buttons: nil, showsViewButton: true))
+        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"))
+        XCTAssertNotNil(model.list.listBottomPanel?.buttons)
         XCTAssertEqual(spy.focusListSurfaces, [.popover, .popover], "each click moves focus to the list")
     }
 
-    /// §4.5 "row click" through the model: the press snapshot from the
-    /// AppKit layer's mouse-down monitor decides, even when the surface
-    /// became key and the search field resigned before the row's action.
-    /// The search field's focus at the press does not matter.
-    func testRowClickOnTheSelectedRowUsesThePressSnapshot() {
-        struct Case {
-            let name: String
-            let surfaceWasKey: Bool
-            let searchFieldFocused: Bool
-            let expectDeselect: Bool
-        }
-        let cases = [
-            Case(name: "active at the press", surfaceWasKey: true, searchFieldFocused: false, expectDeselect: true),
-            Case(name: "search field focus at the press", surfaceWasKey: true, searchFieldFocused: true,
-                 expectDeselect: true),
-            Case(name: "not key at the press", surfaceWasKey: false, searchFieldFocused: false, expectDeselect: false),
-        ]
-        for testCase in cases {
+    /// §4.5 "click on the list's empty space": it deselects, except when
+    /// the surface was not key at the press (that click only makes it key).
+    /// The press snapshot decides, even when the surface became key before
+    /// the click's action.
+    func testListBackgroundClickUsesThePressSnapshot() {
+        for surfaceWasKey in [true, false] {
+            let name = "key at the press: \(surfaceWasKey)"
             let model = makeModel()
             openPopover(model, delivering: ["a", "b"])
             model.rowClicked(.conversation(sessionID: "a"))
-            model.surfaceKeyChanged(surface: .popover, isKey: testCase.surfaceWasKey)
-            model.searchFieldFocusChanged(surface: .popover, focused: testCase.searchFieldFocused)
-            XCTAssertEqual(model.list.isSelectionActive, testCase.surfaceWasKey, testCase.name)
-            model.pointerDown(surface: .popover, surfaceWasKey: testCase.surfaceWasKey)
-            // AppKit: the window becomes key and the search field resigns
-            // before the row's click action runs.
+            model.surfaceKeyChanged(surface: .popover, isKey: surfaceWasKey)
+            model.pointerDown(surface: .popover, surfaceWasKey: surfaceWasKey)
             model.surfaceKeyChanged(surface: .popover, isKey: true)
-            model.searchFieldFocusChanged(surface: .popover, focused: false)
-            XCTAssertTrue(model.list.isSelectionActive, testCase.name)
-            spy.focusListSurfaces = []
+            model.listBackgroundClicked()
+            XCTAssertEqual(model.list.selection?.key, surfaceWasKey ? nil : .conversation(sessionID: "a"), name)
+            XCTAssertEqual(spy.closePopoverCount, 0, "\(name): the popover stays open")
+        }
+    }
+
+    /// §4.5 "key operations", Esc: in the list the first Esc deselects and,
+    /// with no selection, closes the popover (nothing in the window). In the
+    /// search field Esc clears the text first, focus staying there, and
+    /// with an empty field acts as in the list.
+    func testEscapeDeselectsThenCloses() {
+        for surface in [MainSurface.popover, .window] {
+            let model = makeModel()
+            if surface == .popover {
+                openPopover(model, delivering: ["a"])
+            } else {
+                model.windowDidBecomeKey()
+                spy.indexes[0].finish(succeeded: true)
+                spy.searches[0].completion(ok(resultJSON(["a"])))
+            }
+            let closes = spy.closePopoverCount
+            model.query = "a"
             model.rowClicked(.conversation(sessionID: "a"))
-            // §4.5 "row double-click": the deselect waits for the
-            // double-click interval (the injected scheduler).
-            XCTAssertEqual(spy.scheduled.count, testCase.expectDeselect ? 1 : 0, testCase.name)
-            spy.scheduled.forEach { $0.action() }
-            XCTAssertEqual(model.list.selection?.key, testCase.expectDeselect ? nil : .conversation(sessionID: "a"), testCase.name)
-            XCTAssertEqual(spy.focusListSurfaces, [.popover], "\(testCase.name): the click moves focus to the list")
+            XCTAssertEqual(key(model, .escape, surface: surface, searchFieldFocused: true), .consumed)
+            XCTAssertEqual(model.query, "", "\(surface): Esc clears the text")
+            XCTAssertNotNil(model.list.selection, "\(surface): the text goes first")
+            XCTAssertEqual(key(model, .escape, surface: surface, searchFieldFocused: true), .consumed)
+            XCTAssertNil(model.list.selection, "\(surface): then Esc deselects")
+            XCTAssertEqual(spy.closePopoverCount, closes, "\(surface): not closed yet")
+            XCTAssertEqual(key(model, .escape, surface: surface, searchFieldFocused: false), .consumed)
+            XCTAssertEqual(spy.closePopoverCount, closes + (surface == .popover ? 1 : 0), "\(surface)")
         }
     }
 
     /// §4.5 "row double-click" through the model: a double-click runs Jump
     /// (Running row) or Resume (History row) with the spy, in the popover and
-    /// in the window, from any row look; a single click on an active selected row
-    /// deselects only when the injected scheduler fires, after the system
-    /// double-click interval counted from the press.
+    /// in the window, from any row look; the selection stays.
     func testDoubleClickRunsJumpOrResume() {
         struct Case {
             let name: String
@@ -1376,9 +1378,6 @@ final class MainSurfaceModelTests: XCTestCase {
                 XCTAssertEqual(spy.commands.map(\.request), [testCase.expected], name)
                 XCTAssertEqual(model.list.selection?.key, testCase.key, name)
                 XCTAssertEqual(spy.focusListSurfaces, [testCase.surface, testCase.surface], name)
-                // The first click's deselect (preselected = active) is off.
-                spy.scheduled.forEach { $0.action() }
-                XCTAssertEqual(model.list.selection?.key, testCase.key, "\(name): never deselected")
                 // A third click does not run it again.
                 model.pointerDown(surface: testCase.surface, surfaceWasKey: true,
                                   clickCount: 3, pressedAt: 100.4)
@@ -1446,63 +1445,10 @@ final class MainSurfaceModelTests: XCTestCase {
         }
     }
 
-    /// The deferred deselect waits for the system double-click interval
-    /// from the press: the click action runs on mouse-up, so the time since
-    /// the press is subtracted (never below zero).
-    func testDeferredDeselectWaitsForTheIntervalFromThePress() {
-        struct Case {
-            let pressedAt: TimeInterval?
-            let now: TimeInterval
-            let expectedDelay: Double
-        }
-        let cases = [
-            Case(pressedAt: 100, now: 100.1, expectedDelay: 0.4),
-            Case(pressedAt: 100, now: 100, expectedDelay: 0.5),
-            Case(pressedAt: 100, now: 101, expectedDelay: 0),
-            Case(pressedAt: nil, now: 100.1, expectedDelay: 0.5),
-        ]
-        for testCase in cases {
-            spy = Spy()
-            let spy = self.spy
-            spy.attach()
-            let model = MainSurfaceModel(
-                home: "/Users/example", defaults: defaults, textSize: TextSizeStore(defaults: defaults),
-                requester: spy.requester,
-                schedule: { seconds, action in spy.scheduled.append((seconds: seconds, action: action)) },
-                markReadSchedule: { _, _ in },
-                doubleClickInterval: { 0.5 },
-                uptime: { testCase.now })
-            openPopover(model, delivering: ["a"])
-            model.rowClicked(.conversation(sessionID: "a"))
-            model.pointerDown(surface: .popover, surfaceWasKey: true,
-                              clickCount: 1, pressedAt: testCase.pressedAt)
-            model.rowClicked(.conversation(sessionID: "a"))
-            let name = "pressed \(String(describing: testCase.pressedAt)), now \(testCase.now)"
-            XCTAssertEqual(spy.scheduled.count, 1, name)
-            XCTAssertEqual(spy.scheduled.first?.seconds ?? -1, testCase.expectedDelay, accuracy: 1e-9, name)
-            XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"), "\(name): not yet")
-            spy.scheduled[0].action()
-            XCTAssertNil(model.list.selection, name)
-        }
-    }
-
-    /// Closing the surface cancels a pending deselect.
-    func testClosingTheSurfaceCancelsThePendingDeselect() {
-        let model = makeModel()
-        openPopover(model, delivering: ["a"])
-        model.rowClicked(.conversation(sessionID: "a"))
-        model.pointerDown(surface: .popover, surfaceWasKey: true, clickCount: 1)
-        model.rowClicked(.conversation(sessionID: "a"))
-        XCTAssertEqual(spy.scheduled.count, 1)
-        model.surfaceDidHide(.popover)
-        spy.scheduled[0].action()
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"))
-    }
-
     /// Showing the other surface directly (`Open in window` / `Open in
-    /// popover`) ends the old surface first: a pending deselect is
-    /// cancelled, and the old surface's later close report changes nothing.
-    func testSwitchingSurfacesDirectlyCancelsThePendingDeselect() {
+    /// popover`) ends the old surface first: the selection stays, and the
+    /// old surface's later close report changes nothing.
+    func testSwitchingSurfacesDirectlyKeepsTheSelection() {
         for (from, to) in [(MainSurface.popover, MainSurface.window), (.window, .popover)] {
             let name = "\(from) -> \(to)"
             let model = makeModel()
@@ -1510,11 +1456,7 @@ final class MainSurfaceModelTests: XCTestCase {
             spy.indexes.last?.finish(succeeded: true)
             spy.searches.last?.completion(ok(resultJSON(["a"])))
             model.rowClicked(.conversation(sessionID: "a"))
-            model.pointerDown(surface: from, surfaceWasKey: true, clickCount: 1)
-            model.rowClicked(.conversation(sessionID: "a"))
-            XCTAssertEqual(spy.scheduled.count, 1, name)
             model.surfaceDidShow(to)
-            spy.scheduled[0].action()
             XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"), "\(name): the selection stays")
             model.surfaceDidHide(from)
             XCTAssertEqual(model.visibleSurface, to, "\(name): the old surface's close is a no-op")
@@ -1716,7 +1658,10 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertNil(model.list.cardDrag)
         XCTAssertEqual(spy.closePopoverCount, 0, "Esc cancels the drag only")
         XCTAssertEqual(key(model, .escape), .consumed)
-        XCTAssertEqual(spy.closePopoverCount, 1, "after the drag Esc closes the popover again")
+        XCTAssertNil(model.list.selection, "after the drag Esc deselects")
+        XCTAssertEqual(spy.closePopoverCount, 0)
+        XCTAssertEqual(key(model, .escape), .consumed)
+        XCTAssertEqual(spy.closePopoverCount, 1, "with no selection Esc closes the popover")
     }
 
     func testADropSendsTheOrderAndASearchCancelsADrag() {
@@ -2011,13 +1956,10 @@ final class MainSurfaceModelTests: XCTestCase {
 }
 
 /// Opens a row's detail page the way the user does in one column: a click
-/// selects the row (skipped when it is already selected, where a click would
-/// deselect it), then the bottom panel's View button opens the page (§4.5
-/// "opening the detail page").
+/// selects the row, then the bottom panel's View button opens the page
+/// (§4.5 "opening the detail page").
 @MainActor
 private func openDetailPage(_ model: MainSurfaceModel, _ key: UnifiedRowKey) {
-    if model.list.selection?.key != key {
-        model.rowClicked(key)
-    }
+    model.rowClicked(key)
     model.viewClicked()
 }

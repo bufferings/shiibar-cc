@@ -96,10 +96,13 @@ final class UnifiedListKeysTests: XCTestCase {
         case "⌘F": return field ? .ignore : .perform(.focusSearch)
         // Refresh with either focus and on every page (§4.6).
         case "⌘R": return .perform(.refresh)
-        // The Archive view: back to the normal list only, on every page and
-        // with either focus (the popover stays open).
+        // The first that applies: the search field's text is cleared; the
+        // Archive view returns to the normal list only; a selection is
+        // cleared (on every page, with either focus); the popover closes.
         case "Esc":
+            if field && c.hasSearchText { return .perform(.clearSearchText) }
             if c.isArchiveView { return .perform(.leaveArchiveView) }
+            if c.hasSelection { return .perform(.deselect) }
             return c.isPopover ? .perform(.closePopover) : .ignore
         case "⌘+", "⌘=": return .perform(.increaseTextSize)
         case "⌘−": return .perform(.decreaseTextSize)
@@ -132,6 +135,7 @@ final class UnifiedListKeysTests: XCTestCase {
                                     for hasMarkedText in bools {
                                         for isPopover in (columns == .one ? bools : [false]) {
                                             for isArchiveView in bools {
+                                              for hasSearchText in bools {
                                                 let paneVisible = columns == .two ? hasSelection : page == .detail
                                                 result.append(ListKeyContext(
                                                     columns: columns, page: page,
@@ -141,7 +145,9 @@ final class UnifiedListKeysTests: XCTestCase {
                                                     primaryShowsConversation: primaryShowsConversation,
                                                     branchEnabled: branchEnabled,
                                                     conversationPaneVisible: paneVisible, isPopover: isPopover,
-                                                    hasMarkedText: hasMarkedText, isArchiveView: isArchiveView))
+                                                    hasMarkedText: hasMarkedText, isArchiveView: isArchiveView,
+                                                    hasSearchText: hasSearchText))
+                                              }
                                             }
                                         }
                                     }
@@ -158,11 +164,11 @@ final class UnifiedListKeysTests: XCTestCase {
     func testTableRowsAcrossEveryContext() {
         let all = contexts
         // Per focus × marked text × normal list or Archive view (8
-        // combinations): one column list page (no selection 2 rows-states ×
+        // combinations), each with and without search text: one column list page (no selection 2 rows-states ×
         // 2 surfaces + selection 2 × 6 buttons × 2) = 28, detail page 2 × 6
         // × 2 = 24, two columns 2 + 2 × 6 = 14. Buttons: 3 primary states ×
         // Branch enabled / disabled.
-        XCTAssertEqual(all.count, (28 + 24 + 14) * 8)
+        XCTAssertEqual(all.count, (28 + 24 + 14) * 8 * 2)
         for keyCase in tableKeys {
             for context in all {
                 XCTAssertEqual(

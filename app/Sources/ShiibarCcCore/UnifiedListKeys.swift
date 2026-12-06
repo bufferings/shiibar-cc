@@ -92,6 +92,8 @@ public struct ListKeyContext: Equatable, Sendable {
     public var cardDragging: Bool
     /// The Archive view is shown (§4.6 "Archive view").
     public var isArchiveView: Bool
+    /// The search field has text (the Archive view's search included).
+    public var hasSearchText: Bool
 
     public init(
         columns: ColumnMode,
@@ -106,7 +108,8 @@ public struct ListKeyContext: Equatable, Sendable {
         isPopover: Bool,
         hasMarkedText: Bool,
         cardDragging: Bool = false,
-        isArchiveView: Bool = false
+        isArchiveView: Bool = false,
+        hasSearchText: Bool = false
     ) {
         self.columns = columns
         self.page = page
@@ -121,6 +124,7 @@ public struct ListKeyContext: Equatable, Sendable {
         self.hasMarkedText = hasMarkedText
         self.cardDragging = cardDragging
         self.isArchiveView = isArchiveView
+        self.hasSearchText = hasSearchText
     }
 }
 
@@ -163,8 +167,13 @@ public enum ListKeyCommand: Equatable, Sendable {
     case focusSearch
     /// ⌘R: Refresh (§4.6), with either focus and on every page.
     case refresh
-    /// Esc in the popover.
+    /// Esc in the popover with no selection.
     case closePopover
+    /// Esc with a selection: deselect (§4.5 "key operations").
+    case deselect
+    /// Esc in the search field while it has text: clear the text; focus
+    /// stays in the search field.
+    case clearSearchText
     case increaseTextSize
     case decreaseTextSize
     case resetTextSize
@@ -212,9 +221,11 @@ public enum UnifiedListKeys {
     ///   editing in the search field; with list focus the focused view gets
     ///   it unchanged (the conversation pane scrolls with Space; see
     ///   `isTyping` for the app's no-beep guard);
-    /// - Esc: closes the popover; consumed with no effect in the window;
-    ///   while the Archive view is shown, returns to the normal list only
-    ///   (the popover stays open), on every page and with either focus;
+    /// - Esc, the first that applies: in the search field with text, clear
+    ///   the text; while the Archive view is shown, return to the normal
+    ///   list only; with a selection, deselect (on every page and with
+    ///   either focus); otherwise close the popover, consumed with no
+    ///   effect in the window;
     /// - ⌘G / ⇧⌘G: only while the conversation pane is visible (consumed
     ///   otherwise);
     /// - ⌘F: with list focus only (consumed with no effect in the search
@@ -269,7 +280,9 @@ public enum UnifiedListKeys {
             return .passThrough
         case .escape:
             guard modifiers.isEmpty else { return .passThrough }
+            if inSearchField && context.hasSearchText { return .perform(.clearSearchText) }
             if context.isArchiveView { return .perform(.leaveArchiveView) }
+            if context.hasSelection { return .perform(.deselect) }
             return context.isPopover ? .perform(.closePopover) : .ignore
         case .other(let characters):
             if let command = ConversationsKeyCommands.command(

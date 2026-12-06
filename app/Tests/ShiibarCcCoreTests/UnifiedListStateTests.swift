@@ -214,111 +214,102 @@ final class UnifiedListStateTests: XCTestCase {
         }
     }
 
-    /// §4.5 "row click": clicking the selected row deselects it (no
-    /// selection) and moves focus to the list. Two columns then show
-    /// `No conversation selected`; one column stays on the list page.
-    func testClickOnTheSelectedRowDeselects() {
-        let cases: [(String, ColumnMode, UnifiedRowKey)] = [
-            ("one column, History", .one, .conversation(sessionID: "h2")),
-            ("one column, Running", .one, .running(target: "t1")),
-            ("two columns, History", .two, .conversation(sessionID: "h2")),
-            ("two columns, Running", .two, .running(target: "t1")),
+    /// §4.5 "row click": a click on the selected row keeps it selected and
+    /// moves focus to the list, whatever the look — active, the search
+    /// field focused, or the surface not key at the press.
+    func testClickOnTheSelectedRowKeepsIt() {
+        let keys: [UnifiedRowKey] = [.conversation(sessionID: "h2"), .running(target: "t1")]
+        let looks: [(name: String, surfaceKey: Bool, searchFieldFocused: Bool)] = [
+            ("active", true, false), ("search field focus", true, true), ("not key", false, false),
         ]
-        for (name, columns, key) in cases {
-            var state = populated(columns: columns)
-            state.handle(.rowClicked(key))
-            XCTAssertNotNil(state.selection, name)
-            let effects = state.handle(.rowClicked(key))
-            XCTAssertNil(state.selection, name)
-            XCTAssertEqual(effects, [.focusList], name)
-            XCTAssertEqual(state.page, .list, name)
-            XCTAssertNil(state.listBottomPanel?.buttons, "\(name): no buttons without a selection")
-            XCTAssertEqual(state.paneContent, columns == .two ? .noSelection : .hidden, name)
-            // A third click selects it again.
-            state.handle(.rowClicked(key))
-            XCTAssertEqual(state.selection?.key, key, name)
+        for columns in [ColumnMode.one, .two] {
+            for key in keys {
+                for look in looks {
+                    let name = "\(columns), \(key), \(look.name)"
+                    var state = populated(columns: columns)
+                    state.handle(.rowClicked(key))
+                    let selection = state.selection
+                    XCTAssertNotNil(selection, name)
+                    state.handle(.surfaceKeyChanged(look.surfaceKey))
+                    state.handle(.searchFieldFocusChanged(look.searchFieldFocused))
+                    state.handle(.pointerDown(surfaceKey: look.surfaceKey, clickCount: 1, pressedAt: 1))
+                    state.handle(.surfaceKeyChanged(true))
+                    let effects = state.handle(.rowClicked(key))
+                    XCTAssertEqual(state.selection, selection, "\(name): kept")
+                    XCTAssertEqual(effects, [.focusList], name)
+                    XCTAssertEqual(state.page, .list, name)
+                    XCTAssertNil(state.selectionActiveAtPointerDown, "\(name): the snapshot is consumed")
+                }
+            }
         }
     }
 
-    /// §4.5 "row click": a click on the selected row deselects it only when
-    /// the selection was active; an inactive selected row (the search field
-    /// had focus, or the surface was not key) keeps its selection and the
-    /// click moves focus to the list. The look that decides is the one at
-    /// the press (`.pointerDown`), whatever AppKit changed before the row's
-    /// click action ran; without a press snapshot the current look decides.
-    /// With a press, the deselect waits for the double-click interval (§4.5
-    /// "row double-click"); without one no second click can follow, so it
-    /// deselects at once.
-    func testClickOnTheSelectedRowFollowsTheLookAtThePress() {
+    /// §4.5 "row selection": a click on the list's empty space deselects
+    /// (two columns then show `No conversation selected`), unless the
+    /// surface was not key at the press — that click only makes it key.
+    /// Without a press snapshot the current key status decides. With no
+    /// selection it changes nothing.
+    func testListBackgroundClickDeselects() {
         struct Case {
             let name: String
-            /// The live state before the press.
+            /// The press snapshot (nil: no `.pointerDown`).
+            let pressSurfaceKey: Bool?
             let surfaceKey: Bool
             let searchFieldFocused: Bool
-            /// The press snapshot (nil: no `.pointerDown`): the key status
-            /// and, unused by the decision, the search field's focus.
-            let press: (surfaceKey: Bool, searchFieldFocused: Bool)?
-            /// What AppKit reports between the press and the click action
-            /// (the window became key / the search field resigned).
-            let afterPressSurfaceKey: Bool
-            let afterPressSearchFieldFocused: Bool
             let expectDeselect: Bool
         }
         let cases = [
-            Case(name: "active at the press", surfaceKey: true, searchFieldFocused: false,
-                 press: (true, false), afterPressSurfaceKey: true, afterPressSearchFieldFocused: false,
+            Case(name: "key at the press", pressSurfaceKey: true, surfaceKey: true, searchFieldFocused: false,
                  expectDeselect: true),
-            Case(name: "search field focus at the press, resigned before the action", surfaceKey: true,
-                 searchFieldFocused: true, press: (true, true),
-                 afterPressSurfaceKey: true, afterPressSearchFieldFocused: false, expectDeselect: true),
-            Case(name: "not key at the press, key before the action", surfaceKey: false, searchFieldFocused: false,
-                 press: (false, false), afterPressSurfaceKey: true, afterPressSearchFieldFocused: false,
-                 expectDeselect: false),
-            Case(name: "not key and search field focus at the press", surfaceKey: false, searchFieldFocused: true,
-                 press: (false, true), afterPressSurfaceKey: true, afterPressSearchFieldFocused: false,
-                 expectDeselect: false),
-            Case(name: "the activation made it key before the press was seen", surfaceKey: true,
-                 searchFieldFocused: false, press: (false, false),
-                 afterPressSurfaceKey: true, afterPressSearchFieldFocused: false, expectDeselect: false),
-            Case(name: "no press snapshot, active", surfaceKey: true, searchFieldFocused: false,
-                 press: nil, afterPressSurfaceKey: true, afterPressSearchFieldFocused: false, expectDeselect: true),
-            Case(name: "no press snapshot, inactive (not key)", surfaceKey: false, searchFieldFocused: false,
-                 press: nil, afterPressSurfaceKey: false, afterPressSearchFieldFocused: false, expectDeselect: false),
-            Case(name: "no press snapshot, search field focus (active)", surfaceKey: true, searchFieldFocused: true,
-                 press: nil, afterPressSurfaceKey: true, afterPressSearchFieldFocused: true, expectDeselect: true),
+            Case(name: "key, search field focus", pressSurfaceKey: true, surfaceKey: true, searchFieldFocused: true,
+                 expectDeselect: true),
+            Case(name: "not key at the press, key before the action", pressSurfaceKey: false, surfaceKey: true,
+                 searchFieldFocused: false, expectDeselect: false),
+            Case(name: "no press snapshot, key", pressSurfaceKey: nil, surfaceKey: true, searchFieldFocused: false,
+                 expectDeselect: true),
+            Case(name: "no press snapshot, not key", pressSurfaceKey: nil, surfaceKey: false,
+                 searchFieldFocused: false, expectDeselect: false),
         ]
         for columns in [ColumnMode.one, .two] {
             for testCase in cases {
                 let name = "\(columns), \(testCase.name)"
-                let key = UnifiedRowKey.conversation(sessionID: "h2")
                 var state = populated(columns: columns)
-                state.handle(.rowClicked(key))
-                state.handle(.surfaceKeyChanged(testCase.surfaceKey))
+                state.handle(.rowClicked(.conversation(sessionID: "h2")))
                 state.handle(.searchFieldFocusChanged(testCase.searchFieldFocused))
-                if let press = testCase.press {
-                    XCTAssertEqual(state.handle(.pointerDown(surfaceKey: press.surfaceKey)), [], name)
-                    XCTAssertEqual(state.selectionActiveAtPointerDown, press.surfaceKey, name)
+                if let pressSurfaceKey = testCase.pressSurfaceKey {
+                    state.handle(.pointerDown(surfaceKey: pressSurfaceKey))
                 }
-                state.handle(.surfaceKeyChanged(testCase.afterPressSurfaceKey))
-                state.handle(.searchFieldFocusChanged(testCase.afterPressSearchFieldFocused))
-                let effects = state.handle(.rowClicked(key))
+                state.handle(.surfaceKeyChanged(testCase.surfaceKey))
+                XCTAssertEqual(state.handle(.listBackgroundClicked), [], name)
                 XCTAssertNil(state.selectionActiveAtPointerDown, "\(name): the snapshot is consumed")
-                if testCase.expectDeselect, testCase.press != nil {
-                    XCTAssertEqual(effects, [.scheduleDeferredDeselect(id: 1, pressedAt: nil), .focusList], name)
-                    XCTAssertEqual(state.selection?.key, key, "\(name): kept until no double-click can follow")
-                    XCTAssertEqual(state.handle(.deferredDeselectDue(id: 1)), [], name)
-                } else {
-                    XCTAssertEqual(effects, [.focusList], name)
-                }
                 if testCase.expectDeselect {
                     XCTAssertNil(state.selection, name)
                     XCTAssertEqual(state.paneContent, columns == .two ? .noSelection : .hidden, name)
                 } else {
-                    XCTAssertEqual(state.selection, RowSelection(key: key, sessionID: "h2"), name)
-                    XCTAssertEqual(state.page, .list, name)
+                    XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h2"), name)
                 }
             }
         }
+        var none = populated()
+        XCTAssertEqual(none.handle(.listBackgroundClicked), [])
+        XCTAssertNil(none.selection, "no selection: nothing")
+    }
+
+    /// §4.5 "key operations": Esc with a selection deselects; on the
+    /// one-column detail page it also returns to the list page (the list
+    /// takes focus, as on any return to the list page).
+    func testEscapeDeselects() {
+        var two = populated(columns: .two)
+        two.handle(.rowClicked(.conversation(sessionID: "h1")))
+        XCTAssertEqual(two.perform(.deselect), [])
+        XCTAssertNil(two.selection)
+        XCTAssertEqual(two.paneContent, .noSelection)
+
+        var detail = populated(columns: .one)
+        detail.openDetailPage(.conversation(sessionID: "h1"))
+        XCTAssertEqual(detail.perform(.deselect), [.focusList])
+        XCTAssertNil(detail.selection)
+        XCTAssertEqual(detail.page, .list)
     }
 
     /// A click on another row while the selection is inactive selects it as
@@ -338,26 +329,6 @@ final class UnifiedListStateTests: XCTestCase {
                 XCTAssertTrue(state.isSelectionActive, "\(name): key again, the selection is active")
             }
         }
-    }
-
-    /// The press snapshot belongs to the one click that follows: a later
-    /// click without a new press decides from the current look.
-    func testPressSnapshotIsUsedOnce() {
-        var state = populated()
-        let key = UnifiedRowKey.conversation(sessionID: "h1")
-        state.handle(.rowClicked(key))
-        state.handle(.pointerDown(surfaceKey: false))
-        state.handle(.rowClicked(key))
-        XCTAssertEqual(state.selection?.key, key, "inactive at the press: kept")
-        state.handle(.rowClicked(key))
-        XCTAssertNil(state.selection, "active now, no new press: deselects")
-        // A newer press replaces an unused one.
-        state.handle(.rowClicked(key))
-        state.handle(.pointerDown(surfaceKey: false))
-        state.handle(.pointerDown(surfaceKey: true))
-        XCTAssertEqual(state.handle(.rowClicked(key)), [.scheduleDeferredDeselect(id: 1, pressedAt: nil), .focusList])
-        state.handle(.deferredDeselectDue(id: 1))
-        XCTAssertNil(state.selection)
     }
 
     // MARK: - Double-click (§4.5 "row double-click")
@@ -384,7 +355,6 @@ final class UnifiedListStateTests: XCTestCase {
         case activeSearchField
         case inactiveNotKey
 
-        var isActive: Bool { self == .active || self == .activeSearchField }
     }
 
     private func prepared(_ look: RowLook, columns: ColumnMode, key: UnifiedRowKey) -> UnifiedListState {
@@ -406,10 +376,9 @@ final class UnifiedListStateTests: XCTestCase {
 
     /// §4.5 "row click" / "row double-click": unselected / active / inactive ×
     /// click / double-click, one column and two, Running (Jump) and History
-    /// (Resume). A single click on an active selected row deselects only once the
-    /// double-click interval has passed; a double-click selects, focuses the
-    /// list and runs the primary button whatever the row looked like, and
-    /// never deselects.
+    /// (Resume). A single click selects the row (a selected row stays
+    /// selected); a double-click selects, focuses the list and runs the
+    /// primary button whatever the row looked like. Neither deselects.
     func testClickAndDoubleClickByRowLook() {
         let rows: [(UnifiedRowKey, String, RowInvocation)] = [
             (.running(target: "t2"), "s2", .jump(target: "t2")),
@@ -426,17 +395,7 @@ final class UnifiedListStateTests: XCTestCase {
                     var single = prepared(look, columns: columns, key: key)
                     let clickEffects = click(&single, key, pressedAt: 50)
                     XCTAssertEqual(single.selection?.key, key, "\(name): the click keeps / makes the selection")
-                    if look.isActive {
-                        XCTAssertEqual(clickEffects, [.scheduleDeferredDeselect(id: 1, pressedAt: 50), .focusList], name)
-                        XCTAssertEqual(single.pendingDeselect, PendingDeselect(id: 1, key: key), name)
-                        XCTAssertEqual(single.handle(.deferredDeselectDue(id: 1)), [], name)
-                        XCTAssertNil(single.selection, "\(name): no second click came, deselected")
-                        XCTAssertNil(single.pendingDeselect, name)
-                        XCTAssertEqual(single.paneContent, columns == .two ? .noSelection : .hidden, name)
-                    } else {
-                        XCTAssertEqual(clickEffects, [.focusList] + load, name)
-                        XCTAssertNil(single.pendingDeselect, "\(name): nothing deferred")
-                    }
+                    XCTAssertEqual(clickEffects, [.focusList] + load, name)
                     XCTAssertEqual(single.page, .list, name)
 
                     // Double-click.
@@ -450,11 +409,6 @@ final class UnifiedListStateTests: XCTestCase {
                     XCTAssertEqual(first.contains(.focusList), true, name)
                     XCTAssertEqual(second, [.focusList, .invoke(invocation)], name)
                     XCTAssertEqual(double.selection?.key, key, "\(name): a double-click never deselects")
-                    XCTAssertNil(double.pendingDeselect, "\(name): the first click's deselect is cancelled")
-                    if look.isActive {
-                        XCTAssertEqual(double.handle(.deferredDeselectDue(id: 1)), [], name)
-                        XCTAssertEqual(double.selection?.key, key, "\(name): a late timer changes nothing")
-                    }
                     XCTAssertEqual(double.page, .list, "\(name): a double-click never opens the detail page")
                 }
             }
@@ -539,7 +493,6 @@ final class UnifiedListStateTests: XCTestCase {
                 XCTAssertEqual(click(&double, key, count: 2, pressedAt: 50.2), [.focusList] + shown, name)
                 XCTAssertEqual(double.page, columns == .one ? .detail : .list, name)
                 XCTAssertEqual(double.selection?.key, key, "\(name): a double-click never deselects")
-                XCTAssertNil(double.pendingDeselect, name)
 
                 // A double-click on an unselected row selects it first.
                 var fresh = withRowsThatCannotJump(columns: columns)
@@ -675,7 +628,7 @@ final class UnifiedListStateTests: XCTestCase {
     }
 
     /// §4.5 "row click": a single click with ⌘ held is the same as a plain
-    /// click (it selects; on the active selected row the deselect is deferred).
+    /// click (it selects; on the selected row it keeps the selection).
     func testCommandClickIsAPlainClick() {
         for columns in [ColumnMode.one, .two] {
             var plain = populated(columns: columns)
@@ -685,7 +638,6 @@ final class UnifiedListStateTests: XCTestCase {
             XCTAssertEqual(command.selection, plain.selection, "\(columns)")
             // A second, separate single click on the active selected row.
             XCTAssertEqual(click(&command, key, count: 1, command: true), click(&plain, key, count: 1), "\(columns)")
-            XCTAssertEqual(command.pendingDeselect, plain.pendingDeselect, "\(columns)")
         }
     }
 
@@ -701,10 +653,9 @@ final class UnifiedListStateTests: XCTestCase {
             XCTAssertEqual(click(&state, key, count: 3), [.focusList], "\(columns)")
             XCTAssertEqual(click(&state, key, count: 4), [.focusList], "\(columns)")
             XCTAssertEqual(state.selection?.key, key, "\(columns)")
-            XCTAssertNil(state.pendingDeselect, "\(columns)")
-            // A new sequence: a single click on the active selected row defers its
-            // deselect again.
-            XCTAssertEqual(click(&state, key, count: 1), [.scheduleDeferredDeselect(id: 1, pressedAt: nil), .focusList])
+            // A new sequence: a single click on the selected row keeps it.
+            XCTAssertEqual(click(&state, key, count: 1), [.focusList])
+            XCTAssertEqual(state.selection?.key, key, "\(columns)")
         }
     }
 
@@ -723,16 +674,6 @@ final class UnifiedListStateTests: XCTestCase {
                            [.focusList, .invoke(.resume(sessionID: "h2", cwd: "/Users/example/demo/web"))],
                            "\(columns): the next click on the same row completes a double-click there")
         }
-        // The first click on an active selected row, the second on another row: the
-        // other row is selected and the pending deselect is gone.
-        var state = populated()
-        click(&state, .conversation(sessionID: "h1"))
-        click(&state, .conversation(sessionID: "h1"), count: 1)
-        XCTAssertNotNil(state.pendingDeselect)
-        click(&state, .conversation(sessionID: "h3"), count: 2)
-        XCTAssertNil(state.pendingDeselect)
-        XCTAssertEqual(state.handle(.deferredDeselectDue(id: 1)), [])
-        XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h3"))
     }
 
     /// A press that reached no row (empty space, a button, the star) ends
@@ -744,105 +685,7 @@ final class UnifiedListStateTests: XCTestCase {
         click(&state, key, count: 1)
         state.handle(.pointerDown(surfaceKey: true, clickCount: 2, pressedAt: nil))
         // No row click for that press; the next press counts 3.
-        XCTAssertEqual(click(&state, key, count: 3), [.scheduleDeferredDeselect(id: 1, pressedAt: nil), .focusList],
-                       "a plain click on the active selected row")
-    }
-
-    /// The pending deselect is cancelled by any other change of the
-    /// selection or the page (↑ / ↓, the row leaving the list, → or View
-    /// opening the detail page) and when the surface closes.
-    func testPendingDeselectIsCancelledByOtherChanges() {
-        let key = UnifiedRowKey.conversation(sessionID: "h2")
-        let cancellers: [(String, UnifiedListEvent)] = [
-            ("↓", .moveDown),
-            ("↑", .moveUp),
-            ("→ or View opens the detail page", .openDetail),
-            ("the row leaves the list", .historyDelivered([UL.summary("h1")], isFiltered: true)),
-            ("the surface closed", .surfaceHidden),
-        ]
-        for (name, event) in cancellers {
-            var state = populated()
-            click(&state, key)
-            click(&state, key, count: 1)
-            XCTAssertEqual(state.pendingDeselect, PendingDeselect(id: 1, key: key), name)
-            state.handle(event)
-            XCTAssertNil(state.pendingDeselect, name)
-            let selectionBefore = state.selection
-            let pageBefore = state.page
-            XCTAssertEqual(state.handle(.deferredDeselectDue(id: 1)), [], name)
-            XCTAssertEqual(state.selection, selectionBefore, "\(name): the late timer changes nothing")
-            XCTAssertEqual(state.page, pageBefore, name)
-        }
-        // Changes that leave the selection and the page alone keep it.
-        let keepers: [(String, UnifiedListEvent)] = [
-            ("search field focus", .searchFieldFocusChanged(true)),
-            ("key status", .surfaceKeyChanged(false)),
-            ("clock", .clockTicked(now: UL.now + 1)),
-            ("a press elsewhere", .pointerDown(surfaceKey: true)),
-        ]
-        for (name, event) in keepers {
-            var state = populated()
-            click(&state, key)
-            click(&state, key, count: 1)
-            state.handle(event)
-            XCTAssertNotNil(state.pendingDeselect, name)
-            state.handle(.deferredDeselectDue(id: 1))
-            XCTAssertNil(state.selection, name)
-        }
-    }
-
-    /// An operation on the selected row that keeps it selected, within the
-    /// double-click interval after the active click, cancels the pending
-    /// deselect: the row stays selected when the interval passes.
-    func testPendingDeselectIsCancelledByAnOperationThatKeepsTheRowSelected() {
-        struct Case {
-            let name: String
-            let key: UnifiedRowKey
-            let operate: (inout UnifiedListState) -> [UnifiedListEffect]
-        }
-        let h2 = UnifiedRowKey.conversation(sessionID: "h2")
-        let t2 = UnifiedRowKey.running(target: "t2")
-        let cases: [Case] = [
-            Case(name: "Enter runs the primary button (Resume)", key: h2, operate: { $0.perform(.primary) }),
-            Case(name: "⌘Enter runs Branch", key: h2, operate: { $0.perform(.branch) }),
-            Case(name: "Enter runs Jump", key: t2, operate: { $0.perform(.primary) }),
-            Case(name: "the row's more button", key: h2, operate: { $0.handle(.moreButtonClicked(h2)) }),
-            Case(name: "the row's star", key: h2, operate: { $0.handle(.starToggled(sessionID: "h2")) }),
-        ]
-        for testCase in cases {
-            var state = populated()
-            click(&state, testCase.key)
-            click(&state, testCase.key, count: 1)
-            XCTAssertEqual(state.pendingDeselect, PendingDeselect(id: 1, key: testCase.key), testCase.name)
-            let effects = testCase.operate(&state)
-            XCTAssertFalse(effects.isEmpty, "\(testCase.name): the operation ran")
-            XCTAssertNil(state.pendingDeselect, testCase.name)
-            state.handle(.deferredDeselectDue(id: 1))
-            XCTAssertEqual(state.selection?.key, testCase.key, "\(testCase.name): stays selected")
-        }
-
-        // A disabled button runs nothing and leaves the pending deselect.
-        var disabled = populated()
-        disabled.handle(.agentsUpdated([UL.agent("t0", status: .waiting, session: "", message: "Permission")]))
-        let t0 = UnifiedRowKey.running(target: "t0")
-        click(&disabled, t0)
-        click(&disabled, t0, count: 1)
-        XCTAssertEqual(disabled.perform(.branch), [])
-        XCTAssertNotNil(disabled.pendingDeselect)
-    }
-
-    /// A newer deferred deselect replaces an older one: only the newest
-    /// timer acts.
-    func testOnlyTheNewestDeferredDeselectActs() {
-        var state = populated()
-        let key = UnifiedRowKey.conversation(sessionID: "h1")
-        click(&state, key)
-        XCTAssertEqual(click(&state, key, count: 1).first, .scheduleDeferredDeselect(id: 1, pressedAt: nil))
-        XCTAssertEqual(click(&state, key, count: 1).first, .scheduleDeferredDeselect(id: 2, pressedAt: nil))
-        state.handle(.deferredDeselectDue(id: 1))
-        XCTAssertEqual(state.selection?.key, key, "the older timer is stale")
-        state.handle(.deferredDeselectDue(id: 2))
-        XCTAssertNil(state.selection)
+        XCTAssertEqual(click(&state, key, count: 3), [.focusList], "a plain click on the selected row")
     }
 
     /// The `SurfaceKeyAtPress` decision: a key status gained at or after the
@@ -924,9 +767,9 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertEqual(state.selection?.key, .running(target: "t2"))
         XCTAssertEqual(state.page, .list)
         XCTAssertEqual(effects, [.focusList, .loadConversation(sessionID: "s2")])
-        // Re-clicking the shown conversation deselects it (nothing to load).
+        // Re-clicking the shown conversation keeps it (nothing to load).
         XCTAssertEqual(state.handle(.rowClicked(.running(target: "t2"))), [.focusList])
-        XCTAssertEqual(state.paneContent, .noSelection)
+        XCTAssertEqual(state.selection?.key, .running(target: "t2"))
     }
 
     func testRowClickOnUnknownKeyIsIgnored() {
@@ -1077,11 +920,11 @@ final class UnifiedListStateTests: XCTestCase {
         }
     }
 
-    /// §4.5 "popover" / "window", §8.73: opened by `Open in window` /
-    /// `Open in popover`, the list takes focus when a row is selected on
-    /// the list page (two columns count as the list page); with no
-    /// selection the search field does; the one-column detail page keeps
-    /// the conversation pane rule. The selection never changes.
+    /// §4.5 "popover" / "window": opened by `Open in window` / `Open in
+    /// popover`, the focus is that of an ordinary open — the search field
+    /// on the list page (two columns count as the list page), with or
+    /// without a selection, and the conversation pane on the one-column
+    /// detail page. The selection never changes.
     func testOpenedBySurfaceSwitchFocusRule() {
         struct Case {
             let name: String
@@ -1094,13 +937,13 @@ final class UnifiedListStateTests: XCTestCase {
         let row = UnifiedRowKey.conversation(sessionID: "h2")
         let cases = [
             Case(name: "one column, list page, a selection", columns: .one, preselected: row, detailPage: false,
-                 expectedPage: .list, expectedEffects: [.focusList]),
+                 expectedPage: .list, expectedEffects: [.focusSearchField]),
             Case(name: "one column, list page, no selection", columns: .one, preselected: nil, detailPage: false,
                  expectedPage: .list, expectedEffects: [.focusSearchField]),
             Case(name: "one column, detail page", columns: .one, preselected: row, detailPage: true,
                  expectedPage: .detail, expectedEffects: [.focusConversationPane]),
             Case(name: "two columns, a selection", columns: .two, preselected: row, detailPage: false,
-                 expectedPage: .list, expectedEffects: [.focusList]),
+                 expectedPage: .list, expectedEffects: [.focusSearchField]),
             Case(name: "two columns, no selection", columns: .two, preselected: nil, detailPage: false,
                  expectedPage: .list, expectedEffects: [.focusSearchField]),
         ]
@@ -1674,8 +1517,7 @@ final class UnifiedListStateTests: XCTestCase {
 
 extension UnifiedListState {
     /// Opens a row's detail page the way the user does in one column: a
-    /// click selects the row (skipped when it is already selected, where a
-    /// click would deselect it), then View / → opens the page (§4.5 "opening
+    /// click selects the row (skipped when it is already selected), then View / → opens the page (§4.5 "opening
     /// the detail page").
     @discardableResult
     mutating func openDetailPage(_ key: UnifiedRowKey) -> [UnifiedListEffect] {

@@ -311,6 +311,9 @@ struct ListBodyView: View {
     /// following the pointer redraws only them.
     @StateObject private var dragOverlay = ListDragOverlay()
     @Environment(\.surfaceScale) private var scale
+    /// The list's visible height: the content is at least this tall, so a
+    /// click below a short list lands on the list's empty space.
+    @State private var viewportHeight: CGFloat = 0
 
     var body: some View {
         let list = model.list
@@ -360,6 +363,14 @@ struct ListBodyView: View {
                 }
             }
             .padding(.bottom, scale.listBottom)
+            // §4.5 "row selection": a click on the list's empty space — the
+            // gaps between the frames and headings, the side margins, and
+            // below the last row — deselects. Rows, headings and controls
+            // take their own clicks first. At least as tall as the list, so
+            // the space below a short list is part of it.
+            .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .onTapGesture { model.listBackgroundClicked() }
             // Drawn over the rows without moving them (window-design.html
             // `.dropline`), in list-content coordinates.
             .overlay(alignment: .topLeading) { DropLineView(overlay: dragOverlay) }
@@ -372,6 +383,11 @@ struct ListBodyView: View {
                 MainActor.assumeIsolated { scroller.elementsChanged(elements) }
             }
         }
+        .background(GeometryReader { geometry in
+            Color.clear
+                .onAppear { viewportHeight = geometry.size.height }
+                .onChange(of: geometry.size.height) { _, height in viewportHeight = height }
+        })
         // Over the visible list, not in the content: it moves nothing.
         .overlay(alignment: .top) {
             // The popover always shows one column (§4.5).

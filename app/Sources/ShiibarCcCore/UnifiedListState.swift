@@ -32,8 +32,10 @@ public struct RowSelection: Equatable, Sendable {
 
 /// The mouse press that a row click belongs to (`.pointerDown`).
 public struct PointerPress: Equatable, Sendable {
-    /// The selection was active (the keys acted on the list) as the button
-    /// went down.
+    /// The selection was active (the surface was key) as the button went
+    /// down: a click on the list's empty space deselects only then (§4.5
+    /// "row selection"; the first click on a surface that is not key only
+    /// makes it key).
     public let selectionActive: Bool
     /// The system's click count of the press (`NSEvent.clickCount`): 2 for
     /// the second press of a double-click.
@@ -51,14 +53,6 @@ public struct PointerPress: Equatable, Sendable {
         self.pressedAt = pressedAt
         self.commandKey = commandKey
     }
-}
-
-/// A click on the active selected row that deselects it once it is
-/// certain no double-click follows (§4.5 "row double-click").
-public struct PendingDeselect: Equatable, Sendable {
-    /// Matches `.deferredDeselectDue(id:)` to the schedule that set it.
-    public let id: Int
-    public let key: UnifiedRowKey
 }
 
 /// The coalescing of the History refetch triggered by a status change of a
@@ -130,11 +124,9 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// it, moves focus to the list and runs the primary button (Jump /
     /// Resume) like Enter with list focus — or Branch like ⌘Enter when ⌘ is
     /// held at that second press; further clicks of the same sequence do
-    /// not run either again. Because a double-click never deselects,
-    /// the deselect of a single click on an active selected row waits until no
-    /// second click can follow (`.scheduleDeferredDeselect`). Without a
-    /// press (no `.pointerDown`) no second click can follow, so it
-    /// deselects at once.
+    /// not run either again. A click never deselects: a click on the
+    /// selected row selects it again (§4.5 "row click"; Esc and a click on
+    /// the list's empty space deselect).
     case rowClicked(UnifiedRowKey)
     /// ↑ on the list: the previous row.
     case moveUp
@@ -171,11 +163,10 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// stays and the conversation pane takes focus.
     case openedByHotKey
     /// `Open in window` opened the window or `Open in popover` opened the
-    /// popover (§4.5 "popover" / "window", §8.73): with a selection on the
-    /// list page (two columns count as the list page) the list takes focus,
-    /// so the bottom panel's buttons stay shown and Enter runs the primary
-    /// one; with no selection the search field does. On the one-column
-    /// detail page the conversation pane does. The selection never changes.
+    /// popover (§4.5 "popover" / "window"): the focus of an ordinary open —
+    /// the search field on the list page (two columns count as the list
+    /// page), the conversation pane on the one-column detail page. The
+    /// selection never changes.
     case openedBySurfaceSwitch
     /// The search field gained (true) or lost (false) keyboard focus on the
     /// visible surface.
@@ -194,12 +185,6 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// held; see `PointerPress`.
     case pointerDown(
         surfaceKey: Bool, clickCount: Int = 1, pressedAt: TimeInterval? = nil, commandKey: Bool = false)
-    /// The system double-click interval since the press of a deferred
-    /// deselect has passed (`.scheduleDeferredDeselect`): no second click
-    /// came, so the row deselects — unless the deselect was cancelled
-    /// meanwhile (a second click, another selection change or page change,
-    /// or the surface closed).
-    case deferredDeselectDue(id: Int)
     /// The visible surface closed (popover closed / window closed): a
     /// pending deselect and the click sequence are dropped, a row drag is
     /// cancelled, and the reason a row cannot be dragged goes away.
@@ -269,6 +254,13 @@ public enum UnifiedListEvent: Equatable, Sendable {
     case archiveHeadingClicked
     /// Esc while the Archive view is shown: return to the normal list.
     case leaveArchiveView
+    /// Esc with a selection (§4.5 "key operations"): deselect. On the
+    /// one-column detail page this returns to the list page.
+    case escapeDeselect
+    /// A click on the list's empty space — not on a row, a heading or a
+    /// control (§4.5 "row selection"): deselect, unless the surface was
+    /// not key at the press (that click only makes it key).
+    case listBackgroundClicked
     /// The §9 time has passed since the timer with this id started
     /// (`markReadTimerID`): the selected Running row is marked read when it
     /// is unreviewed now (`.markRead`). A timer that was cancelled or
@@ -339,11 +331,6 @@ public enum UnifiedListEffect: Equatable, Sendable {
     case makeSurfaceKey
     /// Run a row verb; feed its result to `RowInvocationOutcome.classify`.
     case invoke(RowInvocation)
-    /// Answer with `.deferredDeselectDue(id:)` once the system double-click
-    /// interval has passed since the press (`pressedAt`, system uptime;
-    /// nil = from now) — §4.5 "row double-click". A cancelled deselect
-    /// ignores the answer, so the timer itself never needs cancelling.
-    case scheduleDeferredDeselect(id: Int, pressedAt: TimeInterval?)
     /// Answer with `.dragRefusalDismissDue(id:)` after `afterSeconds` (§9:
     /// the reason a row cannot be dragged stays this long).
     case scheduleDragRefusalDismiss(id: Int, afterSeconds: Double)
@@ -611,10 +598,6 @@ public struct UnifiedListState: Equatable, Sendable {
     /// Whether the selection was shown active when the mouse button last
     /// went down on the surface; nil = no pending press.
     public var selectionActiveAtPointerDown: Bool? { pointerPress?.selectionActive }
-    /// A single click's deselect waiting for the double-click interval to
-    /// pass (§4.5 "row double-click"); nil = none.
-    public private(set) var pendingDeselect: PendingDeselect?
-    private var nextDeselectID = 0
     /// The row the current click sequence (consecutive presses counted by
     /// the system) started on, and the system click count just before it.
     /// A press counted as the second click but landing on another row
@@ -1026,8 +1009,9 @@ public struct UnifiedListState: Equatable, Sendable {
     }
 
     /// Context for `UnifiedListKeys.decide`. The focus location is the
-    /// state's `isSearchFieldFocused` (the app reports it before deciding).
-    public func keyContext(isPopover: Bool, hasMarkedText: Bool) -> ListKeyContext {
+    /// state's `isSearchFieldFocused` (the app reports it before deciding);
+    /// the search text lives in the app, which passes whether it is empty.
+    public func keyContext(isPopover: Bool, hasMarkedText: Bool, hasSearchText: Bool = false) -> ListKeyContext {
         let row = selectedRow
         return ListKeyContext(
             columns: columns,
@@ -1042,7 +1026,8 @@ public struct UnifiedListState: Equatable, Sendable {
             isPopover: isPopover,
             hasMarkedText: hasMarkedText,
             cardDragging: cardDrag != nil,
-            isArchiveView: isArchiveView
+            isArchiveView: isArchiveView,
+            hasSearchText: hasSearchText
         )
     }
 
@@ -1094,9 +1079,6 @@ public struct UnifiedListState: Equatable, Sendable {
         var effects: [UnifiedListEffect] = []
         var movedSelection = false
         var markReadTrigger = SelectionMarkRead.Trigger.other
-        /// The event operated on the selected row and kept it selected
-        /// (beyond what `markReadTrigger == .userSelection` covers).
-        var operatedOnSelectedRow = false
 
         switch event {
         case .agentsUpdated(let newAgents):
@@ -1152,9 +1134,8 @@ public struct UnifiedListState: Equatable, Sendable {
             rebuild()
 
         case .rowClicked(let key):
-            // §4.5 "row click": select; the selected row deselects only when
-            // it was active at the press — an inactive selected row keeps
-            // its selection and only gains focus. The detail page opens with
+            // §4.5 "row click": select; a click on the selected row keeps it
+            // and counts as selecting it again. The detail page opens with
             // View or → (§4.5 "opening the detail page").
             let press = pointerPress
             pointerPress = nil
@@ -1171,40 +1152,22 @@ public struct UnifiedListState: Equatable, Sendable {
                 clickSequence = nil
                 break
             }
-            let wasActive = press?.selectionActive ?? isSelectionActive
             guard let row = visibleRows.first(where: { $0.id == key }) else {
                 clickSequence = nil
                 break
             }
             switch clickOrdinal(on: key, clickCount: press?.clickCount ?? 1) {
             case 1:
-                if selection?.key == key {
-                    // §4.5: a click on the selected row that keeps it (inactive)
-                    // counts as selecting it again; the active row's click
-                    // deselects it, so the mark-read timer stops.
-                    markReadTrigger = wasActive ? .deselectClick : .userSelection
-                    if wasActive {
-                        if let press {
-                            // §4.5 "row double-click": a double-click never
-                            // deselects, so wait until none can follow.
-                            nextDeselectID += 1
-                            pendingDeselect = PendingDeselect(id: nextDeselectID, key: key)
-                            effects.append(.scheduleDeferredDeselect(id: nextDeselectID, pressedAt: press.pressedAt))
-                        } else {
-                            deselect()
-                        }
-                    }
-                } else {
+                if selection?.key != key {
                     select(row)
-                    markReadTrigger = .userSelection
                 }
+                markReadTrigger = .userSelection
                 effects.append(.focusList)
             case 2:
                 // §4.5 "row double-click": select, focus the list, then
                 // what Enter with list focus does — ⌘Enter (Branch) when ⌘
                 // is held at this second press — and nothing more when that
-                // button is disabled. The first click's deselect is off.
-                pendingDeselect = nil
+                // button is disabled.
                 if selection?.key != key {
                     select(row)
                 }
@@ -1279,11 +1242,10 @@ public struct UnifiedListState: Equatable, Sendable {
             }
 
         case .openedBySurfaceSwitch:
-            // §4.5 "popover" / "window", §8.73: the selection never changes.
+            // §4.5 "popover" / "window": the focus of an ordinary open; the
+            // selection never changes.
             if columns == .one && page == .detail {
                 effects.append(.focusConversationPane)
-            } else if selection != nil {
-                effects.append(.focusList)
             } else {
                 effects.append(.focusSearchField)
             }
@@ -1319,19 +1281,11 @@ public struct UnifiedListState: Equatable, Sendable {
             // cannot be dragged.
             dragRefusal = nil
 
-        case .deferredDeselectDue(let id):
-            guard let pending = pendingDeselect, pending.id == id else { break }
-            pendingDeselect = nil
-            if selection?.key == pending.key {
-                deselect()
-            }
-
         case .surfaceHidden:
             markReadTrigger = .surfaceClosed
             // §4.6 "Archive view": not remembered — closing the surface
             // (switching the form included) returns to the normal list.
             leaveArchiveView(effects: &effects)
-            pendingDeselect = nil
             pointerPress = nil
             clickSequence = nil
             headingClickCount = nil
@@ -1366,9 +1320,6 @@ public struct UnifiedListState: Equatable, Sendable {
             // §4.6 "stars": shown at once, without a new search; a new star
             // goes to the end of Starred. A row that moves into a closed
             // section deselects (§4.5 "row selection").
-            if !sessionID.isEmpty, selection?.sessionID == sessionID {
-                operatedOnSelectedRow = true
-            }
             effects.append(.sendMark(stars.contains(sessionID)
                 ? .unstar(sessionID: sessionID)
                 : .star(sessionID: sessionID, position: .bottom)))
@@ -1415,12 +1366,6 @@ public struct UnifiedListState: Equatable, Sendable {
 
         case .rowPressed(let key, let clickCount, let onStar, let x, let y):
             rowPress = RowPress(key: key, clickCount: clickCount, onStar: onStar, x: x, y: y)
-            // §4.5 "row double-click" / "row drag": the deselect of a
-            // Starred or Recent row never runs while the button is down.
-            if !onStar, clickCount > 1, let pending = pendingDeselect, pending.key == key,
-               visibleRows.first(where: { $0.id == key })?.section != .running {
-                pendingDeselect = nil
-            }
 
         case .rowPressDragged(let x, let y):
             guard let press = rowPress,
@@ -1432,10 +1377,8 @@ public struct UnifiedListState: Equatable, Sendable {
             if canStartCardDrag(key: press.key, clickCount: press.clickCount, onStar: press.onStar),
                let row = visibleRows.first(where: { $0.id == press.key }) {
                 pressStartedDrag = true
-                // §4.5 "row drag": no deselect from this press, and what a
-                // click does at the press: select an unselected row, focus
-                // the list.
-                pendingDeselect = nil
+                // §4.5 "row drag": what a click does at the press: select an
+                // unselected row, focus the list.
                 if selection?.key != press.key {
                     select(row)
                 }
@@ -1497,9 +1440,6 @@ public struct UnifiedListState: Equatable, Sendable {
             effects.append(.makeSurfaceKey)
             if let row = visibleRows.first(where: { $0.id == key }), !row.menuItems.isEmpty {
                 effects.append(.showRowMenu(key))
-                if selection?.key == key {
-                    operatedOnSelectedRow = true
-                }
             }
 
         case .archiveRequested(let sessionID):
@@ -1559,6 +1499,18 @@ public struct UnifiedListState: Equatable, Sendable {
         case .leaveArchiveView:
             leaveArchiveView(effects: &effects)
 
+        case .escapeDeselect:
+            deselect()
+
+        case .listBackgroundClicked:
+            let press = pointerPress
+            pointerPress = nil
+            clickSequence = nil
+            headingClickCount = nil
+            pressContinuesHeadingClick = false
+            guard press?.selectionActive ?? isSurfaceKey else { break }
+            deselect()
+
         case .markReadDue(let id):
             guard id == markReadTimerID else { break }
             markReadTimerID = nil
@@ -1590,22 +1542,6 @@ public struct UnifiedListState: Equatable, Sendable {
         updateCardDrag()
 
         let after = Observation(self)
-        // A pending deselect belongs to the selection and page the click
-        // saw: any other change of either cancels it (another row clicked,
-        // ↑ / ↓, the row left the list, the detail page opened). A `rekey`
-        // renames the pending deselect's row along with the selection.
-        if pendingDeselect != nil, markReadTrigger != .rekey,
-           after.selectionKey != before.selectionKey || after.page != before.page {
-            pendingDeselect = nil
-        }
-        // An operation on the selected row that keeps it selected cancels
-        // it too: the user acted on the row after the click, so the click's
-        // deselect would undo that (selecting it again — an inactive click,
-        // Enter showing the conversation, a notification click — its menu,
-        // its star).
-        if markReadTrigger == .userSelection || operatedOnSelectedRow {
-            pendingDeselect = nil
-        }
         switch SelectionMarkRead.decide(
             trigger: markReadTrigger, before: before.selectionKey, after: after.selectionKey) {
         case .start:
@@ -1663,6 +1599,8 @@ public struct UnifiedListState: Equatable, Sendable {
         case .previousMatch: return [.previousMatch]
         case .closePopover: return [.closePopover]
         case .leaveArchiveView: return handle(.leaveArchiveView)
+        case .deselect: return handle(.escapeDeselect)
+        case .clearSearchText: return [.clearSearchText]
         case .refresh: return [.refresh]
         case .increaseTextSize: return [.increaseTextSize]
         case .decreaseTextSize: return [.decreaseTextSize]
@@ -1672,20 +1610,17 @@ public struct UnifiedListState: Equatable, Sendable {
 
     // MARK: Internals
 
-    /// A button of the selected row run by key (Enter / ⌘Enter): it acts
-    /// on the selected row and keeps it selected, so a pending deselect of
-    /// that row is cancelled. A disabled button runs nothing and changes
-    /// nothing.
-    private mutating func runOnSelectedRow(_ invocation: RowInvocation?) -> [UnifiedListEffect] {
+    /// A button of the selected row run by key (Enter / ⌘Enter). A disabled
+    /// button runs nothing and changes nothing.
+    private func runOnSelectedRow(_ invocation: RowInvocation?) -> [UnifiedListEffect] {
         guard let invocation else { return [] }
-        pendingDeselect = nil
         return [.invoke(invocation)]
     }
 
     /// A `rekey` (§4.5 "desktop notifications" / "row selection"): the
     /// entry keeps every attribute under its new target, so the agent table
-    /// that follows has the same rows; the selection, a pending deselect
-    /// and a click sequence on the row move with it.
+    /// that follows has the same rows; the selection and a click sequence
+    /// on the row move with it.
     private mutating func applyRekey(from: String, to: String) {
         guard from != to else { return }
         agents = AgentRemovalHandling.agentsAfterRekey(agents, from: from, to: to)
@@ -1693,9 +1628,6 @@ public struct UnifiedListState: Equatable, Sendable {
         let new = UnifiedRowKey.running(target: to)
         if let current = selection, current.key == old {
             selection = RowSelection(key: new, sessionID: current.sessionID)
-        }
-        if let pending = pendingDeselect, pending.key == old {
-            pendingDeselect = PendingDeselect(id: pending.id, key: new)
         }
         if let sequence = clickSequence, sequence.row == old {
             clickSequence = ClickSequence(row: new, baseCount: sequence.baseCount)
