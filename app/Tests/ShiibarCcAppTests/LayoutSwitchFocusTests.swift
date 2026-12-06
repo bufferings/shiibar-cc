@@ -129,7 +129,7 @@ final class LayoutSwitchFocusTests: XCTestCase {
 
     /// Reports the search field's focus to the model on every first
     /// responder change, settled a tick later, as `MainSurfaceController`
-    /// does: the bottom panel's buttons follow the report (§8.55).
+    /// does (§4.5 "key operations").
     private func observeFocus(of window: NSWindow, surface: MainSurface, model: MainSurfaceModel) {
         focusObservation = window.observe(\.firstResponder) { window, _ in
             DispatchQueue.main.async {
@@ -206,7 +206,7 @@ final class LayoutSwitchFocusTests: XCTestCase {
 
     /// A drag of a row onto `hit` and its drop, with the pumps between.
     private func dragAndDrop(_ model: MainSurfaceModel, surface: MainSurface, row: String, onto hit: ListPointerHit) {
-        model.pointerDown(surface: surface, surfaceWasKey: true, searchFieldFocused: false, clickCount: 1)
+        model.pointerDown(surface: surface, surfaceWasKey: true, clickCount: 1)
         model.rowPressed(.conversation(sessionID: row), clickCount: 1, onStar: false, x: 10, y: 10)
         model.rowPressDragged(x: 10, y: 20)
         pump()
@@ -218,7 +218,7 @@ final class LayoutSwitchFocusTests: XCTestCase {
     }
 
     private func clickHeading(_ model: MainSurfaceModel, surface: MainSurface, _ heading: ListHeading) {
-        model.pointerDown(surface: surface, surfaceWasKey: true, searchFieldFocused: false, clickCount: 1)
+        model.pointerDown(surface: surface, surfaceWasKey: true, clickCount: 1)
         model.headingClicked(heading)
         pump()
     }

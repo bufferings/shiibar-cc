@@ -121,7 +121,7 @@ struct PanelStatusLinesView: View {
 /// `panel.slots` order. One view for the bottom layout's panel at the
 /// surface's bottom and the right layout's pane, so Branch and the primary
 /// button sit at the same position and size everywhere (§4.6). While the
-/// buttons are not shown (no selection, or the search field has focus) they
+/// buttons are not shown (no selection) they
 /// are replaced by invisible placeholders of the same size: the panel height
 /// and the hints' width do not change. When the width runs short the
 /// buttons keep their size and the hints take what is left (§4.5 "text

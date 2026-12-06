@@ -66,10 +66,9 @@ public struct RegularAppHold: Equatable, Sendable {
     public var allowsDeferredActivation: Bool { holder == .window }
 }
 
-/// The list focus owed to a window opened from closed by the hotkey, by
+/// The focus owed to a window opened from closed by the hotkey, by
 /// a notification click on a session the app cannot jump to, or by
-/// `Open in window` (§4.5 "global hotkey", "notification click", "window",
-/// §8.73). The focus moves once the window has
+/// `Open in window` (§4.5 "global hotkey", "notification click", "window"). The focus moves once the window has
 /// become key, so it acts on the first responder the window has after
 /// being ordered in and made key rather than on a window that is still
 /// being shown. Only the next become-key within `validSeconds` of the open

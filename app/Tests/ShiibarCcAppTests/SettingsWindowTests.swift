@@ -52,7 +52,8 @@ final class SettingsWindowTests: XCTestCase {
                 toggleLoginItem: {},
                 appearanceSetting: .system,
                 setAppearance: { _ in },
-                availableSoundNames: ["Glass"]),
+                availableSoundNames: ["Glass"],
+                keyStateLogDefaults: defaults),
             textSizeField: TextSizeFieldModel(store: TextSizeStore(defaults: defaults)),
             hotKey: hotKey,
             setupCheck: SetupCheckViewModel(performChecks: { [weak self] _ in self?.checkRuns += 1 }),
@@ -84,13 +85,26 @@ final class SettingsWindowTests: XCTestCase {
 
     // MARK: - General tab layout
 
-    /// The table in §4.5 "Settings window": two boxes, General and Sounds,
+    /// Troubleshooting > Key status log: OFF by default, saved under its
+    /// UserDefaults key (§9) the moment it flips.
+    func testKeyStateLogSwitchDefaultsOffAndPersists() {
+        let model = makeModel()
+        XCTAssertFalse(model.general.keyStateLogEnabled)
+        model.general.setKeyStateLogEnabled(true)
+        XCTAssertTrue(model.general.keyStateLogEnabled)
+        XCTAssertTrue(defaults.bool(forKey: KeyStateDebugLog.defaultsKey))
+        model.general.setKeyStateLogEnabled(false)
+        XCTAssertFalse(defaults.bool(forKey: KeyStateDebugLog.defaultsKey))
+    }
+
+    /// The table in §4.5 "Settings window": three boxes, General, Sounds and Troubleshooting,
     /// the rows in order with their labels, descriptions and controls.
     func testGeneralTabBoxesRowsAndControls() {
-        XCTAssertEqual(SettingsGeneralLayout.boxes.map(\.title), ["General", "Sounds"])
+        XCTAssertEqual(SettingsGeneralLayout.boxes.map(\.title), ["General", "Sounds", "Troubleshooting"])
         XCTAssertEqual(SettingsGeneralLayout.boxes.map(\.rows), [
             [.startAtLogin, .appearance, .textSize, .globalShortcut, .terminal],
             [.muteSound, .waitingSound, .doneSound],
+            [.keyStateLog],
         ])
         let expected: [(SettingsRow, String, String, SettingsControlKind)] = [
             (.startAtLogin, "Start at Login", "Runs in the menu bar after you log in to your Mac", .toggleSwitch),
@@ -101,6 +115,7 @@ final class SettingsWindowTests: XCTestCase {
             (.muteSound, "Mute sound", "Notifications arrive silently", .toggleSwitch),
             (.waitingSound, "Waiting sound", "Plays when a session needs your input", .popup),
             (.doneSound, "Done sound", "Plays when a session finishes responding", .popup),
+            (.keyStateLog, "Key status log", "Records why highlights turn gray to the system log", .toggleSwitch),
         ]
         XCTAssertEqual(SettingsRow.allCases, expected.map(\.0))
         for (row, label, description, control) in expected {

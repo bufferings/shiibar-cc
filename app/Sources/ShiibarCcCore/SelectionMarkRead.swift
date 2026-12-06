@@ -22,15 +22,11 @@ public enum SelectionMarkRead {
     /// How one event touched the selection, as far as the timer cares.
     public enum Trigger: Equatable, Sendable {
         /// An operation §4.5 counts as the user selecting the row: a row
-        /// click (an inactive selected row's click and a double-click included),
+        /// click (a click on the selected row and a double-click included),
         /// ↑ / ↓, Enter selecting the first row, Enter showing the
         /// conversation of a row that cannot be jumped to, and a
         /// notification click that selects the row.
         case userSelection
-        /// A click on the active selected row: it deselects the
-        /// row (once no double-click can follow), so the timer stops at
-        /// the click.
-        case deselectClick
         /// The popover or the window closed.
         case surfaceClosed
         /// The selected entry moved to a new target (`rekey`): the
@@ -56,7 +52,7 @@ public enum SelectionMarkRead {
     ///
     /// - A user selection starts the timer only on a Running row; on any
     ///   other row there is nothing to lower, so a running timer stops.
-    /// - Closing the surface and a deselecting click stop it.
+    /// - Closing the surface stops it.
     /// - A `rekey` keeps it (the selection moved with the entry).
     /// - Otherwise the timer keeps running while the selection stays on the
     ///   same row, and stops when the selection moved or was cleared. A
@@ -66,7 +62,7 @@ public enum SelectionMarkRead {
         case .userSelection:
             if case .running = after { return .start }
             return .cancel
-        case .deselectClick, .surfaceClosed:
+        case .surfaceClosed:
             return .cancel
         case .rekey:
             return .keep

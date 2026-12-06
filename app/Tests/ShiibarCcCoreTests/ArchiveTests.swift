@@ -180,7 +180,7 @@ final class ArchiveStateTests: XCTestCase {
 
     func testAMoreButtonClickOpensTheMenuWithoutSelecting() {
         var s = state()
-        s.handle(.pointerDown(surfaceKey: false, searchFieldFocused: false))
+        s.handle(.pointerDown(surfaceKey: false))
         let effects = s.handle(.moreButtonClicked(key("b")))
         XCTAssertEqual(effects, [.makeSurfaceKey, .showRowMenu(key("b"))])
         XCTAssertNil(s.selection)
@@ -192,9 +192,9 @@ final class ArchiveStateTests: XCTestCase {
     /// a heading does nothing on the more button either.
     func testAMoreButtonClickContinuingAHeadingClickDoesNothing() {
         var s = state(stars: ["a"])
-        s.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
+        s.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         s.handle(.headingClicked(.starred))
-        s.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2))
+        s.handle(.pointerDown(surfaceKey: true, clickCount: 2))
         XCTAssertEqual(s.handle(.moreButtonClicked(key("b"))), [])
     }
 
@@ -317,7 +317,7 @@ final class ArchiveStateTests: XCTestCase {
     func testWaysBackToTheNormalList() {
         // The band click.
         var band = archiveView()
-        band.handle(.pointerDown(surfaceKey: true, searchFieldFocused: true))
+        band.handle(.pointerDown(surfaceKey: true))
         let effects = band.handle(.archiveHeadingClicked)
         XCTAssertFalse(band.isArchiveView)
         XCTAssertEqual(effects, [.makeSurfaceKey, .restoreListScroll], "the keyboard focus stays")
@@ -341,9 +341,9 @@ final class ArchiveStateTests: XCTestCase {
     func testADoubleClickOnTheBandTogglesNothing() {
         var s = archiveView(results: browse + [UL.summary("s1")])
         s.handle(.agentsUpdated([UL.agent("t1", session: "x")]))
-        s.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
+        s.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         s.handle(.archiveHeadingClicked)
-        s.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2))
+        s.handle(.pointerDown(surfaceKey: true, clickCount: 2))
         s.handle(.headingClicked(.running))
         XCTAssertEqual(s.collapsedSections, [])
     }
@@ -352,10 +352,10 @@ final class ArchiveStateTests: XCTestCase {
     /// the normal list, does nothing either.
     func testASecondClickAfterTheBandClickDoesNothingOnARow() {
         var s = archiveView(columns: .right)
-        s.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
+        s.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         s.handle(.archiveHeadingClicked)
         XCTAssertFalse(s.isArchiveView)
-        s.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2))
+        s.handle(.pointerDown(surfaceKey: true, clickCount: 2))
         XCTAssertEqual(s.handle(.rowClicked(key("b"))), [])
         XCTAssertNil(s.selection)
     }
@@ -374,7 +374,7 @@ final class ArchiveStateTests: XCTestCase {
         var s = archiveView()
         XCTAssertFalse(s.canStartCardDrag(key: key("a"), clickCount: 1, onStar: false))
         XCTAssertNil(s.dragRefusal(key: key("a"), onStar: false))
-        s.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false))
+        s.handle(.pointerDown(surfaceKey: true))
         s.handle(.rowPressed(key("a"), clickCount: 1, onStar: false, x: 0, y: 0))
         let effects = s.handle(.rowPressDragged(x: 0, y: 40))
         XCTAssertNil(s.cardDrag)

@@ -69,7 +69,7 @@ enum SurfaceColors {
     /// The user's accent color (DESIGN.md §4.5 "list surface colors").
     static let accentNSColor = NSColor.controlAccentColor
     /// The selected row's ground while the list has the keys (the surface
-    /// is key and the search field does not have the focus): the accent
+    /// is key, with either focus): the accent
     /// color at `selectionOpacity` (window-design.html `.sel`; DESIGN.md
     /// §4.5 "row selection"). The drop-target heading's ground is the same
     /// color (`.sec.over`).

@@ -235,6 +235,25 @@ shiibar-cc focus w9t9p9:garbage ; echo $?    # 該当なしで exit 2
 
   category は `webpane`(会話ペインの配信異常)/ `daemon-request`(daemon への要求の失敗)ほか
   ソース内の `Logger(subsystem:category:)` を参照
+- **選択中の行・ピン・主ボタンが、フォーカスがあるのに灰色のままになるときの調査**: Settings > Troubleshooting >
+  Key status log を ON にして(DESIGN.md §4.5「Settings ウィンドウ」)、症状を再現させてから:
+
+  ```sh
+  log show --last 30m --style compact --predicate 'subsystem == "cc.shiibar.menubar" AND category == "keystate"'
+  # 再現しながら見る場合
+  log stream --style compact --predicate 'subsystem == "cc.shiibar.menubar" AND category == "keystate"'
+  ```
+
+  `check [...]` の行が、表示中の画面のウィンドウが実際に key かどうか(`windowKey`)と、色が従う状態(`isSurfaceKey`)の比較で、
+  一致しない場合は行が `MISMATCH` で始まる。灰色のまま操作できている時点の行で、原因を次のように切り分ける:
+  - `MISMATCH` で `windowKey=true isSurfaceKey=false`: ウィンドウは key なのに、状態が更新されていない。それより前の行で:
+    - `popover observer didBecomeKey` の行が無い: key になった通知を受け取っていない
+      (`window didBecomeKey` の行のウィンドウと、`popover key observers installed on` の行のウィンドウのアドレスが異なれば、別のウィンドウを監視している)
+    - `model surfaceKeyChanged(...) ignored` の行: 表示中の画面(`visibleSurface`)が違うため、状態の変更を無視した
+    - `popoverDidClose: popoverShown=true` の行: 閉じた報告が、次の表示の後に届いた(監視の解除(`popover key observers removed [popoverDidClose]`)と
+      非表示の扱いが、表示中のポップオーバーに適用される)
+  - `ok` で `windowKey=false`: ウィンドウが実際に key になっていない。`appActive=false` なら、アプリのアクティブ化が完了していない
+    (`app didBecomeActive` の行が来ない)
 - **README のスクリーンショット**(`docs/assets/`)は、`scripts/dev-demo.sh` が用意する撮影用の環境で撮影する。
   撮影用の環境は、サンプルの会話だけを表示し、実際の会話、セッション、アプリの設定を使用しない(`python3` が必要)
   - `start`: 一時フォルダ(`/tmp/shiibar-cc-demo.XXXXXX`。場所は `~/Library/Caches/cc.shiibar.menubar.demo.current` に記録する)に、

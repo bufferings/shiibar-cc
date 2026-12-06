@@ -46,7 +46,7 @@ a glance:
   shown in orange until it stops waiting
 - **working** — an agent is actively running a tool or generating a response
 - **idle** — an agent has nothing pending (just started, or finished its work)
-- **unreviewed** — a dot in your accent color that stays lit until you've
+- **unreviewed** — a blue dot that stays lit until you've
   looked at a session that finished or started waiting: keeping its row
   selected for a second after you select it, jumping to it, or choosing
   **Mark all as read** from the ⌄ menu clears the dot
@@ -60,7 +60,7 @@ newest first). Click a section heading (Running, History, Starred or
 Recent) to collapse or expand it. Type to
 filter the whole list at once (the × at the right end of the search field clears
 it); while you search, History is one list with the starred conversations
-first. Click a row to select it (click it again to clear the selection);
+first. Click a row to select it (press Esc, or click an empty part of the list, to clear the selection);
 the buttons at the bottom act on the selected row, and
 double-clicking a row runs its main button directly (⌘-double-click runs
 Branch instead). On a running
@@ -84,17 +84,17 @@ finished, and what its agent last said:
      alt="A macOS notification: 'Done — projects/recipe-app', with the
           agent's final message about the finished release notes">
 
-The keyboard works too. The search field only edits your query; Return
-there moves you into the list (selecting the first row if none is
-selected), so typing a query and pressing Return twice jumps to or resumes the top
-match. Once the list has focus, ↑ / ↓ select a row, Return jumps or
-resumes (or selects the first row if none is selected), ⌘Return branches, and ⌘↓ / ⌘↑ shrink or grow the
-conversation pane at the bottom one step at a time (Space, ⇧Space and
-Page Up / Page Down scroll the conversation). ⌘F (or a click) takes you
-back to the search field, and Esc closes the popover. The hint at the
-bottom left shows the keys that work right now. The buttons at the
-bottom, with their keys (↩ for Jump / Resume, ⌘↩ for Branch),
-show while the list has focus and hide while you type in the search field. ⌘R (or the **Refresh** button next to the search field)
+The keyboard works too, from the search field as well as the list:
+↑ / ↓ select a row while you type a query, Return jumps or resumes
+(or selects the first row if none is selected), and ⌘Return branches,
+so typing a query and pressing Return twice jumps to or resumes the top
+match. With the list focused, ⌘↓ / ⌘↑ shrink or grow the conversation
+pane at the bottom one step at a time (Space, ⇧Space and Page Up /
+Page Down scroll the conversation). ⌘F (or a click) takes you back to
+the search field. Esc clears the query first, then the selection, and
+then closes the popover. The hint at the bottom left shows the keys that
+move the selection, and the buttons at the bottom show their keys
+(↩ for Jump / Resume, ⌘↩ for Branch) while a row is selected. ⌘R (or the **Refresh** button next to the search field)
 refreshes the whole list: the running sessions and the
 past conversations. While the conversation of a running session is open,
 it reloads when the session's status changes (you send a prompt, Claude
@@ -127,7 +127,7 @@ front. No shortcut is set until you record one: in Settings… → General →
 (for example ⌃⌥Space). The combination is taken from every app, so pick
 one you don't use elsewhere. It needs ⌃, ⌥ or ⌘ unless the key is a
 function key (F1–F20). Esc cancels recording, and × removes the shortcut.
-Pressing the shortcut opens the popover with the list focused, so ↑ / ↓ and Return work right away;
+Pressing the shortcut opens the popover with the list focused;
 pressing it again closes the popover. After **Open in window**, the
 shortcut does what a click on the tray icon does — it opens the window,
 brings it to the front, or closes it when it is already in front — and,

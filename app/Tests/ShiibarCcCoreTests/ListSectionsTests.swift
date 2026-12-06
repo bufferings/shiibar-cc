@@ -29,7 +29,7 @@ final class ListSectionsTests: XCTestCase {
     @discardableResult
     private func clickHeading(_ state: inout UnifiedListState, _ heading: ListHeading,
                               clickCount: Int = 1, surfaceKey: Bool = true) -> [UnifiedListEffect] {
-        state.handle(.pointerDown(surfaceKey: surfaceKey, searchFieldFocused: false, clickCount: clickCount))
+        state.handle(.pointerDown(surfaceKey: surfaceKey, clickCount: clickCount))
         return state.handle(.headingClicked(heading))
     }
 
@@ -296,7 +296,7 @@ final class ListSectionsTests: XCTestCase {
         XCTAssertEqual(clickHeading(&state, .recent, clickCount: 2), [.makeSurfaceKey], "another heading")
         XCTAssertEqual(state.collapsedSections, [.starred])
 
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 3))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 3))
         state.handle(.rowPressed(key("h1"), clickCount: 3, onStar: false, x: 0, y: 0))
         XCTAssertEqual(state.handle(.rowPressDragged(x: 0, y: 10)), [], "no drag and no reason")
         XCTAssertNil(state.cardDrag)
@@ -304,7 +304,7 @@ final class ListSectionsTests: XCTestCase {
         XCTAssertNil(state.selection)
 
         // A press counted as a repeat after a row click is a row click.
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         state.handle(.rowClicked(key("h1")))
         clickHeading(&state, .running, clickCount: 2)
         XCTAssertEqual(state.collapsedSections, [.starred, .running], "the sequence began on a row")
@@ -315,15 +315,15 @@ final class ListSectionsTests: XCTestCase {
     func testAStarClickContinuingAHeadingClickDoesNothing() {
         var state = populated()
         clickHeading(&state, .running, clickCount: 1)
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 2))
         XCTAssertEqual(state.handle(.starToggled(sessionID: "c")), [], "no change, nothing persisted")
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 3))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 3))
         XCTAssertEqual(state.handle(.starToggled(sessionID: "h1")), [], "the third click of the sequence")
         XCTAssertEqual(state.stars, ["c", "a", "b"])
         XCTAssertNil(state.selection)
 
         // A fresh single press after the heading click toggles as usual.
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 1))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 1))
         XCTAssertEqual(state.handle(.starToggled(sessionID: "h1")), [.sendMark(.star(sessionID: "h1", position: .bottom))])
     }
 
@@ -333,7 +333,7 @@ final class ListSectionsTests: XCTestCase {
     func testAStarToggleWithoutAPressAfterASuppressedClickToggles() {
         var state = populated()
         clickHeading(&state, .running, clickCount: 1)
-        state.handle(.pointerDown(surfaceKey: true, searchFieldFocused: false, clickCount: 2))
+        state.handle(.pointerDown(surfaceKey: true, clickCount: 2))
         XCTAssertEqual(state.handle(.starToggled(sessionID: "c")), [])
         XCTAssertEqual(state.handle(.starToggled(sessionID: "h1")), [.sendMark(.star(sessionID: "h1", position: .bottom))])
     }
@@ -365,7 +365,8 @@ final class ListSectionsTests: XCTestCase {
         XCTAssertEqual(state.selection?.key, .running(target: "t1"))
 
         var first = populated(collapsed: [.running])
-        first.handle(.enterFromSearchField)
+        first.handle(.searchFieldFocusChanged(true))
+        first.handle(.selectFirstRow)
         XCTAssertEqual(first.selection?.key, key("c"), "the list's first row is the first row shown")
         var listEnter = populated(collapsed: [.running, .starred])
         listEnter.handle(.selectFirstRow)
@@ -384,7 +385,7 @@ final class ListSectionsTests: XCTestCase {
         XCTAssertFalse(context.hasRows)
         XCTAssertEqual(UnifiedListKeys.decide(key: .returnKey, modifiers: [], context: context), .ignore,
                        "Enter in the search field does nothing")
-        XCTAssertEqual(state.handle(.enterFromSearchField), [])
+        XCTAssertEqual(state.handle(.selectFirstRow), [])
         XCTAssertNil(state.selection)
         XCTAssertEqual(state.handle(.openedByHotKey), [.focusSearchField], "the hotkey focuses the search field")
         XCTAssertNil(state.selection)
