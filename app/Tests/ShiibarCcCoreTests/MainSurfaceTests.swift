@@ -198,6 +198,32 @@ final class MainSurfaceTests: XCTestCase {
         XCTAssertEqual(BottomPane.release(height: 10, area: 0, minimumHeight: 50).size, .normal, "no area")
     }
 
+    func testBottomPaneStepAnimationDuration() {
+        XCTAssertEqual(BottomPane.stepAnimationDuration, 0.18)
+    }
+
+    /// The operations that change the step or the remembered height move
+    /// the split gradually; a drag in progress, a layout switch, a change
+    /// without a cause (a window resize, a text size change, the first
+    /// appearance) and "Reduce motion" move it at once.
+    func testBottomPaneStepAnimationPerCause() {
+        let cases: [(String, PaneChangeCause?, Double?)] = [
+            ("step buttons", .stepButton, 0.18),
+            ("step keys", .stepKey, 0.18),
+            ("click on the minimized band", .bandClick, 0.18),
+            ("band double click", .bandDoubleClick, 0.18),
+            ("title row double click", .titleDoubleClick, 0.18),
+            ("band release", .bandRelease, 0.18),
+            ("band drag in progress", .bandDrag, nil),
+            ("layout switch", .layoutSwitch, nil),
+            ("no cause", nil, nil),
+        ]
+        for (name, cause, expected) in cases {
+            XCTAssertEqual(BottomPane.stepAnimationDuration(for: cause, reduceMotion: false), expected, name)
+            XCTAssertNil(BottomPane.stepAnimationDuration(for: cause, reduceMotion: true), "\(name), reduce motion")
+        }
+    }
+
     // MARK: - Popover height
 
     func testHeightToOpen() {

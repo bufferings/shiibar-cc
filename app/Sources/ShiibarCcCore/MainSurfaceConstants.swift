@@ -203,6 +203,49 @@ public enum BottomPane {
         if height > area - snapDistance { return (.maximized, nil) }
         return (.normal, height / area)
     }
+
+    /// The bottom pane's step and height changes move the split in this
+    /// many seconds with an ease-out curve (`stepAnimationDuration(for:
+    /// reduceMotion:)`).
+    public static let stepAnimationDuration: Double = 0.18
+
+    /// How long the split takes to reach the height a change leaves: the
+    /// operations that change the step or the remembered height move it in
+    /// `stepAnimationDuration`; a drag in progress, a layout switch, and
+    /// any other change (a window resize, a text size change, the first
+    /// appearance: no cause) move it at once (nil). With the system's
+    /// "Reduce motion" setting on, nothing moves gradually.
+    public static func stepAnimationDuration(for cause: PaneChangeCause?, reduceMotion: Bool) -> Double? {
+        guard !reduceMotion, let cause else { return nil }
+        switch cause {
+        case .stepButton, .stepKey, .bandClick, .bandDoubleClick, .titleDoubleClick, .bandRelease:
+            return stepAnimationDuration
+        case .bandDrag, .layoutSwitch:
+            return nil
+        }
+    }
+}
+
+/// The operation that changed the split between the list and the bottom
+/// pane (`BottomPane.stepAnimationDuration(for:reduceMotion:)`).
+public enum PaneChangeCause: Equatable, Sendable {
+    /// The title row's ⌄ / ⌃.
+    case stepButton
+    /// ⌘↓ / ⌘↑.
+    case stepKey
+    /// A click on the minimized band.
+    case bandClick
+    /// A double click on the band.
+    case bandDoubleClick
+    /// A double click on the title row.
+    case titleDoubleClick
+    /// The end of a band drag: the pane stays where it was released or
+    /// snaps to an end.
+    case bandRelease
+    /// A band drag in progress: the pane follows the pointer.
+    case bandDrag
+    /// The window's layout icons (the right / bottom layout).
+    case layoutSwitch
 }
 
 /// Window and layout sizes (§9).
