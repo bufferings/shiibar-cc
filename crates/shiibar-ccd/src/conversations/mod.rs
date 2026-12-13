@@ -11,6 +11,7 @@
 //! `show` only reads the DB (whatever the list showed is indexed).
 
 pub mod db;
+pub mod excerpt;
 pub mod live;
 pub mod lock;
 pub mod service;
@@ -23,8 +24,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// Everything the environment injects (M34 brief): the transcript root,
-/// the pid-file registry, the DB path, and the process liveness check.
-/// Tests substitute all four; the daemon's `main.rs` wires the real ones.
+/// the pid-file registry, the DB path, the process liveness check, and the
+/// home directory of the folder labels. Tests substitute all of them; the
+/// daemon's `main.rs` wires the real ones.
 pub struct Deps {
     /// Default `~/.claude/projects`.
     pub projects_dir: PathBuf,
@@ -33,6 +35,9 @@ pub struct Deps {
     /// Default `resolve_state_dir()/conversations-index.db` (§9).
     pub db_path: PathBuf,
     pub probe: Box<dyn live::LivenessProbe>,
+    /// `$HOME`, for the folder label the search matches (§4.5 "display
+    /// label", §4.6 "search"); None = no home-relative labels.
+    pub home_dir: Option<String>,
 }
 
 /// Progress stream for `index` (§4.4: start / progress / done; the error
@@ -162,19 +167,33 @@ pub fn run_search_with_sessions(
         return Ok((db.all_conversations()?, sessions));
     }
     // One independent query per term, intersected in code — no branching
-    // on term-length combinations, and serial is enough (§4.6).
+    // on term-length combinations, and serial is enough (§4.6). The
+    // messages that hold a term are kept for the excerpts.
     let mut ids: Option<HashSet<String>> = None;
+    let mut candidates: HashMap<String, Vec<excerpt::Candidate>> = HashMap::new();
     for term in &terms {
-        let matched = db.sessions_matching_term(term)?;
+        let matched = db.term_matches(term)?;
+        for (session_id, message) in matched.messages {
+            let list = candidates.entry(session_id).or_default();
+            if !list.iter().any(|m| m.seq == message.seq) {
+                list.push(message);
+            }
+        }
         ids = Some(match ids {
-            None => matched,
-            Some(acc) => acc.intersection(&matched).cloned().collect(),
+            None => matched.sessions,
+            Some(acc) => acc.intersection(&matched.sessions).cloned().collect(),
         });
         if ids.as_ref().is_some_and(HashSet::is_empty) {
             return Ok((Vec::new(), sessions));
         }
     }
-    Ok((db.conversations_by_ids(&ids.unwrap_or_default())?, sessions))
+    let mut rows = db.conversations_by_ids(&ids.unwrap_or_default())?;
+    for row in &mut rows {
+        if let Some(messages) = candidates.get(&row.session_id) {
+            row.excerpt = excerpt::excerpt(messages, &terms);
+        }
+    }
+    Ok((rows, sessions))
 }
 
 /// `conversations show`: DB read only, no catch-up (§4.6). `Ok(None)` =
@@ -359,6 +378,9 @@ fn catch_up(
             let extracted = transcript::extract(&content);
             let path = file.path.to_string_lossy();
             if extracted.is_conversation() {
+                let folder_label = extracted.cwd.as_deref().map(|cwd| {
+                    shiibar_cc_proto::label::format_cwd_label_with_home(cwd, deps.home_dir.as_deref())
+                });
                 db.replace_conversation(
                     &file.session_id,
                     &path,
@@ -366,6 +388,7 @@ fn catch_up(
                     file.size,
                     file.updated_at,
                     &extracted,
+                    folder_label.as_deref(),
                     done + 1,
                     total,
                 )?;

@@ -25,7 +25,7 @@ use shiibar_cc_proto::{
 use std::io::Write;
 use std::path::Path;
 
-/// §4.4: `{"conversations":[{"session_id","cwd","title","updated_at","live","last_prompt"}]}`.
+/// §4.4: `{"conversations":[{"session_id","cwd","title","updated_at","live","last_prompt","excerpt"?}]}`.
 #[derive(Serialize)]
 struct SearchJson<'a> {
     conversations: &'a [ConversationSummary],
@@ -378,6 +378,7 @@ mod tests {
             updated_at: 0,
             live: false,
             last_prompt: None,
+            excerpt: None,
         };
         let rows = [row("a"), row("b"), row("c")];
         let picked = select_in_order(&rows, &args(&["c", "gone", "a"]));

@@ -6,7 +6,9 @@
 //! Spec: docs/DESIGN.md §4.2, §4.3.
 
 pub mod connection;
-pub mod label;
+/// The cwd label rule lives in shiibar-cc-proto (the daemon indexes the
+/// same label — DESIGN.md §4.6); re-exported for the CLI.
+pub use shiibar_cc_proto::label;
 pub mod selector;
 
 pub use connection::{

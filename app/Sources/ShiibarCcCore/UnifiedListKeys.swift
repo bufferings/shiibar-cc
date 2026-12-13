@@ -35,6 +35,8 @@ public enum ListKey: Equatable, Sendable {
     case escape
     /// Delete (backspace) and forward delete.
     case delete
+    /// Tab (with Shift, Shift-Tab).
+    case tab
     /// Any other key, with AppKit's `charactersIgnoringModifiers`.
     case other(charactersIgnoringModifiers: String?)
 }
@@ -163,6 +165,9 @@ public enum ListKeyCommand: Equatable, Sendable {
     case previousMatch
     /// ⌘F with list focus: focus the search field.
     case focusSearch
+    /// Tab in the search field: focus the list, with or without a
+    /// selection; the selection does not change (§4.5 "key operations").
+    case focusList
     /// ⌘R: Refresh (§4.6), with either focus.
     case refresh
     /// Esc in the popover with no selection.
@@ -227,6 +232,10 @@ public enum UnifiedListKeys {
     ///   otherwise close the popover, consumed with no effect in the window;
     /// - ⌘G / ⇧⌘G: only while the conversation pane is visible (consumed
     ///   otherwise);
+    /// - Tab without modifiers in the search field: focus the list (the
+    ///   window's key view loop has no other stop while no conversation is
+    ///   shown, so the standard traversal would leave focus in the field);
+    ///   with list focus, and Shift-Tab, the standard focus traversal;
     /// - ⌘F: with list focus only (consumed with no effect in the search
     ///   field); ⌘R / ⌘+ / ⌘− / ⌘0: always;
     /// - any other key or modifier combination passes through;
@@ -277,6 +286,8 @@ public enum UnifiedListKeys {
             return .ignore
         case .delete:
             return .passThrough
+        case .tab:
+            return (inSearchField && modifiers.isEmpty) ? .perform(.focusList) : .passThrough
         case .escape:
             guard modifiers.isEmpty else { return .passThrough }
             if inSearchField && (context.hasSearchText || context.isSearchActive) {
@@ -342,6 +353,8 @@ public enum UnifiedListKeys {
             return modifiers.isEmpty || modifiers == [.command]
         case .delete:
             return true
+        case .tab:
+            return modifiers.isEmpty
         case .other(let characters):
             if isConversationScrollKey(characters: characters, modifiers: modifiers) { return true }
             return ConversationsKeyCommands.command(
@@ -399,6 +412,8 @@ public struct KeyHint: Equatable, Sendable {
     public static let search = KeyHint(key: "\u{21A9}", label: "Search")
     /// ↑ / ↓ in the search field browse the search history.
     public static let history = KeyHint(key: "\u{2191}\u{2193}", label: "History")
+    /// Tab in the search field moves the focus to the list.
+    public static let list = KeyHint(key: "\u{21E5}", label: "List")
 }
 
 public enum KeyHints {
@@ -406,9 +421,9 @@ public enum KeyHints {
     /// bottom layout's bottom panel, and the list column's footer in the
     /// right layout. With list focus: `↑↓ Move`.
     public static let footer: [KeyHint] = [.move]
-    /// The same places while the search field has focus: `↩ Search` and
-    /// `↑↓ History`.
-    public static let searchField: [KeyHint] = [.search, .history]
+    /// The same places while the search field has focus: `↩ Search`,
+    /// `↑↓ History` and `⇥ List`.
+    public static let searchField: [KeyHint] = [.search, .history, .list]
 
     /// The hints for the focus location.
     public static func hints(searchFieldFocused: Bool) -> [KeyHint] {

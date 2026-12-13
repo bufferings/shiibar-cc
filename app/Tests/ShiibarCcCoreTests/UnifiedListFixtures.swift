@@ -40,7 +40,8 @@ enum UL {
         title: String? = "Title",
         updatedAt: Int64 = 9_000,
         live: Bool = false,
-        lastPrompt: String? = nil
+        lastPrompt: String? = nil,
+        excerpt: String? = nil
     ) -> ConversationSummary {
         ConversationSummary(
             sessionID: sessionID,
@@ -48,7 +49,8 @@ enum UL {
             title: title,
             updatedAt: updatedAt,
             live: live,
-            lastPrompt: lastPrompt
+            lastPrompt: lastPrompt,
+            excerpt: excerpt
         )
     }
 }

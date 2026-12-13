@@ -83,6 +83,12 @@ final class MainSurfaceModel: ObservableObject {
         SearchSubmission.showsUnsearchedMark(fieldText: query, searchedQuery: searchedQuery)
     }
 
+    /// The terms the list rows highlight (§4.6 "search scope"): the
+    /// searched query's terms; none while no search is active.
+    var highlightTerms: [String] {
+        ConversationsQuery.validTerms(searchedQuery ?? "")
+    }
+
     /// The line above the list while a search is active; nil hides it.
     var searchResultsLine: SearchResultsLine? {
         SearchResultsLine(searchedQuery: searchedQuery, count: list.visibleRows.count)
@@ -169,11 +175,30 @@ final class MainSurfaceModel: ObservableObject {
     @Published private(set) var hits: [ConversationHit] = []
     @Published private(set) var currentHitIndex: Int?
 
-    /// The find bar's counter (§4.6 "hit navigation"): `N of M`, N counted
-    /// from the oldest hit as 1; nil while there is no hit.
-    var hitCounterText: String? {
-        guard !hits.isEmpty else { return nil }
-        return "\((currentHitIndex ?? 0) + 1) of \(hits.count)"
+    /// The conversation pane's match row (§4.6 "hit navigation"): nil
+    /// while no search is active; while one is, `Match N of M` (N counted
+    /// from the oldest hit as 1), `No matches in the messages`, or empty
+    /// while there are no messages to count in.
+    var matchRow: ConversationMatchRow? {
+        let pane: ConversationMatchRow.Pane
+        switch list.paneContent {
+        case .hidden:
+            return nil
+        case .noSelection:
+            pane = .noSelection
+        case .conversation(let shown):
+            if !shown.showsMessages || paneShowsNoConversation {
+                pane = .noConversationToShow
+            } else if paneLoadError != nil {
+                pane = .loadError
+            } else if detail == nil {
+                pane = .loading
+            } else {
+                pane = .messages
+            }
+        }
+        return ConversationMatchRow.state(
+            isSearching: searchedQuery != nil, pane: pane, hitCount: hits.count, currentHitIndex: currentHitIndex)
     }
 
     // MARK: - Requests to the views (tokens: a change = act once)
@@ -296,7 +321,9 @@ final class MainSurfaceModel: ObservableObject {
 
     // MARK: - Private pipeline state
 
-    private var detail: ConversationDetail?
+    /// The shown conversation; nil while it loads (and with no pane).
+    /// Published: the match row tells loading from loaded by it.
+    @Published private var detail: ConversationDetail?
     private var renderedMessages: [RenderedMessage] = []
     /// Per-conversation scroll memory (message granularity, §4.6), kept
     /// until the app quits (§4.5).

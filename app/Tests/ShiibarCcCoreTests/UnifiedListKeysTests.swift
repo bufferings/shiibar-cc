@@ -16,7 +16,7 @@ final class UnifiedListKeysTests: XCTestCase {
 
     /// One entry per table row (↑ / ↓, ⌘↑ / ⌘↓, → / ←, ⌘G / ⇧⌘G split;
     /// Space, ⇧Space, Page Up and Page Down; typing as a letter, a shifted
-    /// letter, an option character and Delete), plus ⇧⌘Enter and ⌥↑ (not
+    /// letter, an option character and Delete; Tab and ⇧Tab), plus ⇧⌘Enter and ⌥↑ (not
     /// assigned) and the text-size grammar.
     private let tableKeys: [KeyCase] = [
         KeyCase(name: "↑", key: .upArrow, modifiers: []),
@@ -42,6 +42,8 @@ final class UnifiedListKeysTests: XCTestCase {
         KeyCase(name: "⌘F", key: .other(charactersIgnoringModifiers: "f"), modifiers: [.command]),
         KeyCase(name: "⌘R", key: .other(charactersIgnoringModifiers: "r"), modifiers: [.command]),
         KeyCase(name: "Esc", key: .escape, modifiers: []),
+        KeyCase(name: "Tab", key: .tab, modifiers: []),
+        KeyCase(name: "⇧Tab", key: .tab, modifiers: [.shift]),
         KeyCase(name: "⌘+", key: .other(charactersIgnoringModifiers: "+"), modifiers: [.command, .shift]),
         KeyCase(name: "⌘=", key: .other(charactersIgnoringModifiers: "="), modifiers: [.command]),
         KeyCase(name: "⌘−", key: .other(charactersIgnoringModifiers: "-"), modifiers: [.command]),
@@ -104,6 +106,11 @@ final class UnifiedListKeysTests: XCTestCase {
         case "⌘G": return c.conversationPaneVisible ? .perform(.nextMatch) : .ignore
         case "⇧⌘G": return c.conversationPaneVisible ? .perform(.previousMatch) : .ignore
         case "⌘F": return field ? .ignore : .perform(.focusSearch)
+        // Search field: focus the list, with or without a selection (with
+        // no conversation shown the standard traversal has no other stop).
+        // List: the standard focus traversal. ⇧Tab: standard in both.
+        case "Tab": return field ? .perform(.focusList) : .passThrough
+        case "⇧Tab": return .passThrough
         // Refresh with either focus (§4.6).
         case "⌘R": return .perform(.refresh)
         // The first that applies: in the search field, with text or while a
@@ -399,13 +406,13 @@ final class UnifiedListKeysTests: XCTestCase {
 
     // MARK: - Key hints (§4.5 "key hints", §4.6 "bottom panel")
 
-    /// §4.5 "key hints": `↑↓ Move` with list focus; `↩ Search` and `↑↓
-    /// History` while the search field has focus, in both layouts, with or
+    /// §4.5 "key hints": `↑↓ Move` with list focus; `↩ Search`, `↑↓
+    /// History` and `⇥ List` while the search field has focus, in both layouts, with or
     /// without a selection (the state tests cover those combinations).
     func testFooterHints() {
         XCTAssertEqual(KeyHints.footer, [.move])
         XCTAssertEqual(KeyHints.hints(searchFieldFocused: false), [.move])
-        XCTAssertEqual(KeyHints.hints(searchFieldFocused: true), [.search, .history])
+        XCTAssertEqual(KeyHints.hints(searchFieldFocused: true), [.search, .history, .list])
     }
 
     /// §4.6 "bottom panel": Branch, then the primary button.
@@ -417,6 +424,7 @@ final class UnifiedListKeysTests: XCTestCase {
         XCTAssertEqual(KeyHint.move, KeyHint(key: "↑↓", label: "Move"))
         XCTAssertEqual(KeyHint.search, KeyHint(key: "↩", label: "Search"))
         XCTAssertEqual(KeyHint.history, KeyHint(key: "↑↓", label: "History"))
+        XCTAssertEqual(KeyHint.list, KeyHint(key: "⇥", label: "List"))
     }
 
     /// §4.6 "bottom panel": the shortcut inside each button.

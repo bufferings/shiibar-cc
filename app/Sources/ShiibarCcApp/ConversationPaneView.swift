@@ -22,20 +22,28 @@ struct ConversationPaneView: View {
     @Environment(\.surfaceScale) private var scale
 
     var body: some View {
-        VStack(spacing: 0) {
-            switch layout {
-            case .right:
-                header
-                // §4.6: the hairline under the header shows always.
-                Rectangle().fill(SurfaceColors.line).frame(height: 1)
-            case .bottom:
-                BottomPaneTitleRow(model: model, title: .conversation(
-                    labelAndElapsed: pane.labelAndElapsed, title: pane.title))
+        // The pane's own height decides whether the bottom pane has room
+        // for the match row (§4.5 "bottom pane").
+        GeometryReader { proxy in
+            VStack(spacing: 0) {
+                switch layout {
+                case .right:
+                    header
+                    // §4.6: the hairline under the header shows always.
+                    Rectangle().fill(SurfaceColors.line).frame(height: 1)
+                case .bottom:
+                    BottomPaneTitleRow(model: model, title: .conversation(
+                        labelAndElapsed: pane.labelAndElapsed, title: pane.title))
+                }
+                if layout == .right || scale.bottomPaneFitsMatchRow(paneHeight: proxy.size.height) {
+                    PaneMatchRowView(model: model, layout: layout)
+                }
+                messageSurface
+                if layout == .right {
+                    BottomPanelView(model: model, panel: pane.bottomPanel)
+                }
             }
-            messageSurface
-            if layout == .right {
-                BottomPanelView(model: model, panel: pane.bottomPanel)
-            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
     }
 
@@ -99,6 +107,54 @@ struct ConversationPaneView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+}
+
+// MARK: - Match row (§4.6 "hit navigation")
+
+/// The conversation pane's match row (window-design.html `.mrow`): under
+/// the header (the right layout) or the title row (the bottom layout) the
+/// whole time a search is active — `Match N of M` with ‹ ›, `No matches in
+/// the messages`, or nothing while there are no messages to count in — and
+/// absent otherwise. Its height is the same in every state, so the
+/// messages below it do not move. A bottom pane lower than the title row
+/// and this row leaves it out (`SurfaceScale.bottomPaneFitsMatchRow`).
+struct PaneMatchRowView: View {
+    @ObservedObject var model: MainSurfaceModel
+    let layout: PaneLayout
+    @Environment(\.surfaceScale) private var scale
+
+    var body: some View {
+        if let row = model.matchRow {
+            VStack(spacing: 0) {
+                HStack(spacing: SurfaceMetrics.headerSpacing) {
+                    if let text = row.text {
+                        Text(text)
+                            .font(.system(size: scale.findBarFont))
+                            .foregroundStyle(SurfaceColors.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    if row.showsNavigation {
+                        FindNavigationControl(
+                            onPrevious: { model.navigateToOlderHit() },
+                            onNext: { model.navigateToNewerHit() }
+                        )
+                        .fixedSize()
+                        .layoutPriority(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(height: scale.paneMatchRowContentHeight)
+                // The same left edge as the text of the header or title row
+                // above it.
+                .padding(.leading, layout == .right ? 16 : 14)
+                .padding(.trailing, layout == .right ? 10 : 8)
+                .padding(.vertical, scale.paneMatchRowVertical)
+                Rectangle().fill(SurfaceColors.line).frame(height: 1)
+            }
+            .background(SurfaceColors.paneBackground)
+        }
+    }
 }
 
 // MARK: - Bottom panel (§4.6)
@@ -203,7 +259,7 @@ struct BottomPanelView: View {
         branch: RowButton(kind: .branch, invocation: nil, tooltip: ""))
 }
 
-/// The hit navigation's ‹ › control (the header row): the native momentary segmented control from the
+/// The hit navigation's ‹ › control (the pane's match row): the native momentary segmented control from the
 /// kit (content-sized, per-segment tooltips — §4.6 / §8.38(8)).
 struct FindNavigationControl: NSViewRepresentable {
     let onPrevious: () -> Void

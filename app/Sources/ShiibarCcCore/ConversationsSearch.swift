@@ -198,3 +198,93 @@ public enum ConversationTicks {
         }
     }
 }
+
+/// The search highlights of a list row's lines (§4.6 "search scope"): the
+/// folder label, the title and the bottom line mark every occurrence of
+/// every term of the searched query, with the conversation pane's matching
+/// (`ConversationHits`: case-insensitive, accents distinct, canonical
+/// equivalents equal) and its highlight color.
+public enum SearchHighlights {
+    /// The highlighted character ranges of `text`, ascending, with
+    /// overlapping and touching occurrences merged into one range. Empty
+    /// without terms.
+    public static func spans(in text: String, terms: [String]) -> [Range<Int>] {
+        let hits = ConversationHits.locations(messageTexts: [text], terms: terms)
+        var merged: [Range<Int>] = []
+        for hit in hits.sorted(by: { $0.start < $1.start }) {
+            let range = hit.start..<(hit.start + hit.length)
+            if let last = merged.last, range.lowerBound <= last.upperBound {
+                merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
+    }
+}
+
+/// What the conversation pane's match row shows (§4.6 "hit navigation"):
+/// the row sits under the pane's header (the right layout) or title row
+/// (the bottom layout) the whole time a search is active, and is absent
+/// otherwise.
+public enum ConversationMatchRow: Equatable, Sendable {
+    /// The row is there with nothing in it: the conversation is loading,
+    /// failed to load, nothing is selected, or the row has no conversation
+    /// to show. The row keeps its height, so the pane does not jump and
+    /// `No matches` never shows before the messages have loaded.
+    case empty
+    /// `Match N of M` and the ‹ › control. `current` counts from the oldest
+    /// hit as 1.
+    case matches(current: Int, total: Int)
+    /// The messages are shown and no term occurs in them.
+    case noMatches
+
+    public static let noMatchesText = "No matches in the messages"
+
+    /// What the pane shows below its header.
+    public enum Pane: Equatable, Sendable {
+        case noSelection
+        /// `No conversation to show`: a row without a session_id, or a
+        /// Running row's conversation that is not in the index.
+        case noConversationToShow
+        case loading
+        case loadError
+        /// The messages are shown.
+        case messages
+    }
+
+    /// nil while no search is active (the row is not shown).
+    public static func state(isSearching: Bool, pane: Pane, hitCount: Int, currentHitIndex: Int?) -> ConversationMatchRow? {
+        guard isSearching else { return nil }
+        guard pane == .messages else { return .empty }
+        guard hitCount > 0 else { return .noMatches }
+        let index = min(max(currentHitIndex ?? hitCount - 1, 0), hitCount - 1)
+        return .matches(current: index + 1, total: hitCount)
+    }
+
+    /// The row's text; nil for `.empty`.
+    public var text: String? {
+        switch self {
+        case .empty: return nil
+        case .matches(let current, let total): return "Match \(current) of \(total)"
+        case .noMatches: return Self.noMatchesText
+        }
+    }
+
+    /// Whether the ‹ › control shows.
+    public var showsNavigation: Bool {
+        if case .matches = self { return true }
+        return false
+    }
+}
+
+extension ConversationMatchRow {
+    /// Whether the bottom pane shows its match row (§4.5 "bottom pane"):
+    /// only while the pane is at least as tall as the title row and the
+    /// match row together. A lower pane leaves the row out entirely (no
+    /// clipped row, and the pane's height does not change for it); ⌘G /
+    /// ⇧⌘G keep working. The right layout's column is always tall enough.
+    public static func fitsBottomPane(paneHeight: Double, titleRowHeight: Double, matchRowHeight: Double) -> Bool {
+        paneHeight >= titleRowHeight + matchRowHeight
+    }
+}

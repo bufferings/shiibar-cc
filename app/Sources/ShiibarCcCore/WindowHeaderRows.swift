@@ -40,8 +40,7 @@ public enum WindowHeaderRows {
         return squares + layout + Double(squareButtonCount) * spacing
     }
 
-    /// Everything in one row but the search field and the hit counter: the
-    /// side paddings, the traffic lights (not in full screen), the gap
+    /// Everything in one row but the search field: the side paddings, the traffic lights (not in full screen), the gap
     /// between the field and Refresh, and the buttons.
     public static func oneRowWidthWithoutField(ratio: Double, isFullScreen: Bool) -> Double {
         2 * side + (isFullScreen ? 0 : trafficLightsWidth) + spacing + buttonsWidth(ratio: ratio)
@@ -60,9 +59,6 @@ public enum WindowHeaderRows {
     }
 
     /// The narrowest window content width that keeps the header in one row.
-    /// The hit counter does not count: the row must not wrap or unwrap when
-    /// the counter comes or goes; while it shows in one row, the field
-    /// gets shorter by it.
     public static func oneRowMinimumWidth(textSize: TextSize, isFullScreen: Bool) -> Double {
         oneRowWidthWithoutField(ratio: textSize.ratio, isFullScreen: isFullScreen) + searchFieldMinimum(textSize: textSize)
     }

@@ -1078,6 +1078,7 @@ final class MainSurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate
         case 36, 76: return .returnKey
         case 53: return .escape
         case 51, 117: return .delete
+        case 48: return .tab
         default: return .other(charactersIgnoringModifiers: event.charactersIgnoringModifiers)
         }
     }

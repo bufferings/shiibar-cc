@@ -445,10 +445,10 @@ final class LayoutSwitchFocusTests: XCTestCase {
         XCTAssertEqual(searches.count, searchesBefore, "no search is sent")
     }
 
-    /// Two rows with the hit counter: the counter and ‹ › at the second
-    /// row's trailing edge, the field one gap left of the counter, both
-    /// below the buttons.
-    func testTwoRowsWithTheHitCounter() throws {
+    /// Two rows while a search has matches: the search field spans the
+    /// whole second row (the header row has no hit counter), and the ‹ ›
+    /// control is in the conversation pane's match row, below the header.
+    func testTwoRowsWhileMatchesShowKeepTheFieldAcrossTheSecondRow() throws {
         let width = CGFloat(MainWindowMetrics.minimumWidth)
         let (model, window) = try openWindow(width: width, layout: .bottom, paneSize: .normal)
         setTextSize(model, 18)
@@ -462,24 +462,19 @@ final class LayoutSwitchFocusTests: XCTestCase {
         try XCTUnwrap(shows.last).reply(StubReply.show(
             #"{"session_id":"s1","cwd":"/Users/example/demo","title":"t","messages":[{"seq":0,"role":"user","text":"a needle here"}]}"#))
         pump(until: { !model.hits.isEmpty })
-        XCTAssertNotNil(model.hitCounterText, "the counter is shown")
+        XCTAssertEqual(model.matchRow, .matches(current: 1, total: 1))
 
         let contentView = try XCTUnwrap(window.contentView)
         let host = try XCTUnwrap(try searchField(in: window).superview)
         let segmented = try XCTUnwrap(Self.find(NSSegmentedControl.self, in: contentView))
         let controlRect = { segmented.convert(segmented.alignmentRect(forFrame: segmented.bounds), to: nil) }
-        let font = NSFont.systemFont(ofSize: SurfaceScale(ratio: 18.0 / 13.0).findBarFont)
-        let text = (try XCTUnwrap(model.hitCounterText) as NSString).size(withAttributes: [.font: font]).width
-        pump(until: { abs(controlRect().maxX - (width - SurfaceMetrics.headerSide)) <= 0.5 })
-        let control = controlRect()
-        XCTAssertEqual(control.maxX, width - SurfaceMetrics.headerSide, accuracy: 0.5, "the counter ends at the padding")
-        XCTAssertEqual(control.midY, frameInWindow(host).midY, accuracy: 0.5, "the counter is on the field's row")
+        pump(until: { abs(self.frameInWindow(host).maxX - (width - SurfaceMetrics.headerSide)) <= 0.5 })
+        XCTAssertEqual(frameInWindow(host).minX, SurfaceMetrics.headerSide, accuracy: 0.5)
+        XCTAssertEqual(frameInWindow(host).maxX, width - SurfaceMetrics.headerSide, accuracy: 0.5,
+                       "the field spans the second row")
         XCTAssertGreaterThan(try refreshButtonFrame(in: window).minY, frameInWindow(host).maxY,
                              "the buttons are above the field")
-        XCTAssertEqual(frameInWindow(host).minX, SurfaceMetrics.headerSide, accuracy: 0.5)
-        XCTAssertEqual(frameInWindow(host).maxX,
-                       control.minX - SurfaceMetrics.headerSpacing - text - SurfaceMetrics.headerSpacing,
-                       accuracy: 1, "one gap before the counter")
+        XCTAssertLessThan(controlRect().maxY, frameInWindow(host).minY, "‹ › is below the header, in the pane")
     }
 
     /// Widening the window at text size 18 joins the two rows at the
@@ -512,11 +507,44 @@ final class LayoutSwitchFocusTests: XCTestCase {
         XCTAssertEqual(model.textSize.size.points, points)
     }
 
-    /// The right layout with the hit counter shown: the field ends one gap
-    /// left of the counter, the counter ends one gap left of Refresh, and
-    /// the ⌄ button stays inside the window, at 520 and 1200pt and at text
-    /// sizes 9, 13 and 18.
-    func testFieldFillsUpToTheHitCounter() throws {
+    /// §4.5 "bottom pane": a bottom pane lower than the title row and the
+    /// match row leaves the match row out entirely (no ‹ ›, no clipped
+    /// row); ⌘G still moves through the hits. A taller pane shows it.
+    func testALowBottomPaneLeavesTheMatchRowOut() throws {
+        for (fraction, showsRow) in [(0.01, false), (0.6, true)] {
+            defaults.set(fraction, forKey: MainSurfaceDefaultsKeys.bottomPaneFraction)
+            let (model, window) = try openWindow(width: 600, layout: .bottom, paneSize: .normal)
+            let searchesBefore = searches.count
+            model.searchFor("needle")
+            pump(until: { self.searches.count > searchesBefore })
+            try XCTUnwrap(searches.last).reply(
+                #"{"ok":true,"conversations":[{"session_id":"s1","cwd":"/Users/example/demo","title":"t","updated_at":100,"live":false,"last_prompt":null}]}"#)
+            model.rowClicked(.conversation(sessionID: "s1"))
+            pump(until: { !self.shows.isEmpty })
+            try XCTUnwrap(shows.last).reply(StubReply.show(
+                #"{"session_id":"s1","cwd":"/Users/example/demo","title":"t","messages":[{"seq":0,"role":"user","text":"needle one"},{"seq":1,"role":"assistant","text":"needle two"}]}"#))
+            pump(until: { model.hits.count == 2 })
+            XCTAssertEqual(model.matchRow, .matches(current: 2, total: 2), "the state is the model's either way")
+            let contentView = try XCTUnwrap(window.contentView)
+            if showsRow {
+                pump(until: { Self.find(NSSegmentedControl.self, in: contentView) != nil })
+                XCTAssertNotNil(Self.find(NSSegmentedControl.self, in: contentView), "a tall pane shows the row")
+            } else {
+                pump()
+                XCTAssertNil(Self.find(NSSegmentedControl.self, in: contentView), "a low pane leaves the row out")
+                model.navigateToOlderHit()
+                XCTAssertEqual(model.matchRow?.text, "Match 1 of 2", "‹ / ⇧⌘G still move")
+            }
+            window.orderOut(nil)
+        }
+    }
+
+    /// The right layout while a search has matches: the field still ends
+    /// one gap left of Refresh (the header row has no hit counter), the ⌄
+    /// button stays inside the window, and the ‹ › control is in the
+    /// conversation pane's match row below the header, at 520 and 1200pt
+    /// and at text sizes 9, 13 and 18.
+    func testFieldFillsUpToTheButtonsWhileMatchesShow() throws {
         for width in [CGFloat(MainWindowMetrics.rightLayoutMinimumWidth), 1200] {
             let (model, window) = try openWindow(width: width, layout: .right)
             XCTAssertEqual(model.list.layout, .right)
@@ -530,7 +558,7 @@ final class LayoutSwitchFocusTests: XCTestCase {
             try XCTUnwrap(shows.last).reply(StubReply.show(
                 #"{"session_id":"s1","cwd":"/Users/example/demo","title":"t","messages":[{"seq":0,"role":"user","text":"a needle here"},{"seq":1,"role":"assistant","text":"needle and needle"}]}"#))
             pump(until: { !model.hits.isEmpty })
-            XCTAssertNotNil(model.hitCounterText, "the counter is shown")
+            XCTAssertEqual(model.matchRow?.text, "Match 3 of 3")
 
             let contentView = try XCTUnwrap(window.contentView)
             let host = try XCTUnwrap(try searchField(in: window).superview)
@@ -538,30 +566,21 @@ final class LayoutSwitchFocusTests: XCTestCase {
             for points in [9, 13, 18] {
                 setTextSize(model, points)
                 XCTAssertEqual(model.list.layout, .right, "\(points)")
-                // The counter is its text, a gap, then the ‹ › control (the
-                // only segmented control in the window).
-                // Layout places the control by its alignment rect; its frame
-                // extends past that rect by an amount that differs between
-                // macOS versions.
-                let segmented = try XCTUnwrap(Self.find(NSSegmentedControl.self, in: contentView))
-                let font = NSFont.systemFont(ofSize: SurfaceScale(ratio: CGFloat(points) / 13).findBarFont)
-                let text = (try XCTUnwrap(model.hitCounterText) as NSString).size(withAttributes: [.font: font]).width
-                let controlRect = { segmented.convert(segmented.alignmentRect(forFrame: segmented.bounds), to: nil) }
-                let counterLeftNow = { controlRect().minX - SurfaceMetrics.headerSpacing - text }
                 // A text size change re-lays out the header over several
-                // run loop turns, and the field's host settles after the
-                // counter does; wait for the row to settle before measuring.
+                // run loop turns; wait for the row to settle.
                 pump(until: {
-                    abs(self.frameInWindow(host).maxX - (counterLeftNow() - SurfaceMetrics.headerSpacing)) <= 1
+                    guard let refresh = try? self.refreshButtonFrame(in: window) else { return false }
+                    return abs(self.frameInWindow(host).maxX - (refresh.minX - SurfaceMetrics.headerSpacing)) <= 0.5
                 })
-                let control = controlRect()
-                let counterLeft = counterLeftNow()
-                XCTAssertEqual(frameInWindow(host).maxX, counterLeft - SurfaceMetrics.headerSpacing, accuracy: 1,
-                               "\(width) at \(points): one gap before the counter")
-                XCTAssertEqual(control.maxX, try refreshButtonFrame(in: window).minX - SurfaceMetrics.headerSpacing,
-                               accuracy: 0.5, "\(width) at \(points): the counter, a gap, then Refresh")
+                let segmented = try XCTUnwrap(Self.find(NSSegmentedControl.self, in: contentView))
+                let control = segmented.convert(segmented.alignmentRect(forFrame: segmented.bounds), to: nil)
+                XCTAssertEqual(frameInWindow(host).maxX,
+                               try refreshButtonFrame(in: window).minX - SurfaceMetrics.headerSpacing, accuracy: 0.5,
+                               "\(width) at \(points): one gap before Refresh")
                 XCTAssertLessThanOrEqual(frameInWindow(anchor).maxX, width - SurfaceMetrics.headerSide + 0.5,
                                          "\(width) at \(points): ⌄ inside the window")
+                XCTAssertLessThan(control.maxY, frameInWindow(host).minY,
+                                  "\(width) at \(points): ‹ › is below the header, in the pane")
                 XCTAssertGreaterThan(host.frame.width, 0, "\(width) at \(points)")
             }
             window.orderOut(nil)

@@ -974,7 +974,7 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(model.hits.count, 3)
         XCTAssertEqual(model.hits.map(\.messageIndex), [0, 2, 2], "document order")
         XCTAssertEqual(model.currentHitIndex, 2, "the initial position is the latest hit")
-        XCTAssertEqual(model.hitCounterText, "3 of 3", "N counts from the oldest hit as 1")
+        XCTAssertEqual(model.matchRow?.text, "Match 3 of 3", "N counts from the oldest hit as 1")
     }
 
     func testCommandGMovesThroughTheHits() {
@@ -984,13 +984,71 @@ final class MainSurfaceModelTests: XCTestCase {
         let shiftG = ListKey.other(charactersIgnoringModifiers: "G") // shift-g arrives as "G"
         XCTAssertEqual(key(model, shiftG, [.command, .shift]), .consumed)
         XCTAssertEqual(model.currentHitIndex, 1, "⇧⌘G: toward older")
-        XCTAssertEqual(model.hitCounterText, "2 of 3")
+        XCTAssertEqual(model.matchRow?.text, "Match 2 of 3")
         XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: "g"), [.command]), .consumed)
         XCTAssertEqual(model.currentHitIndex, 2, "⌘G: toward newer")
         XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: "g"), [.command], searchFieldFocused: true),
                        .consumed, "⌘G works in both focus states")
         XCTAssertEqual(model.currentHitIndex, 0, "⌘G past the newest wraps to the oldest")
-        XCTAssertEqual(model.hitCounterText, "1 of 3")
+        XCTAssertEqual(model.matchRow?.text, "Match 1 of 3")
+    }
+
+    // MARK: - Match row (§4.6 "hit navigation")
+
+    /// The match row is there the whole time a search is active: empty
+    /// with no selection and while the conversation loads, then `Match N
+    /// of M`; absent while no search is active.
+    func testTheMatchRowWhileSearching() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a"])
+        model.paneBandClicked()
+        XCTAssertNil(model.matchRow, "not searching")
+        model.searchFor("needle")
+        spy.searches.last?.completion(ok(resultJSON(["a"])))
+        XCTAssertEqual(model.matchRow, .empty, "no selection")
+        model.rowClicked(.conversation(sessionID: "a"))
+        XCTAssertEqual(model.matchRow, .empty, "loading")
+        spy.shows.last?.completion(showOK(showJSON("a", texts: ["a needle", "none", "needle again"])))
+        XCTAssertEqual(model.matchRow, .matches(current: 2, total: 2))
+        XCTAssertEqual(model.matchRow?.text, "Match 2 of 2")
+        model.navigateToOlderHit()
+        XCTAssertEqual(model.matchRow?.text, "Match 1 of 2", "‹ moves the counter")
+        model.query = ""
+        model.submitSearch()
+        XCTAssertNil(model.matchRow, "the search ended")
+    }
+
+    func testTheMatchRowSaysSoWhenTheMessagesHaveNoMatch() {
+        let model = makeModel()
+        openPane(model, query: "needle", texts: ["nothing", "here"])
+        XCTAssertEqual(model.matchRow, .noMatches)
+        XCTAssertEqual(model.matchRow?.text, "No matches in the messages")
+    }
+
+    func testTheMatchRowIsEmptyOnALoadError() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a"])
+        model.searchFor("needle")
+        spy.searches.last?.completion(ok(resultJSON(["a"])))
+        model.showPane(.conversation(sessionID: "a"))
+        spy.shows.last?.completion(failed)
+        XCTAssertNotNil(model.paneLoadError)
+        XCTAssertEqual(model.matchRow, .empty)
+    }
+
+    /// A Running row's conversation the index does not have yet shows `No
+    /// conversation to show`: the match row stays empty.
+    func testTheMatchRowIsEmptyForARowWithNoConversationToShow() {
+        let model = makeModel()
+        openPopover(model, delivering: ["r"])
+        model.agentsUpdated([agent("iterm2:A", session: "r")])
+        model.searchFor("needle")
+        spy.searches.last?.completion(ok(resultJSON(["r"])))
+        model.showPane(.running(target: "iterm2:A"))
+        spy.paneIndexes.last?.finish(succeeded: true)
+        spy.shows.last?.completion(.reply(StubReply.notInIndex))
+        XCTAssertTrue(model.paneShowsNoConversation)
+        XCTAssertEqual(model.matchRow, .empty)
     }
 
     /// The hits, the counter and ⌘G follow the searched query, not the
@@ -999,16 +1057,16 @@ final class MainSurfaceModelTests: XCTestCase {
         let model = makeModel()
         openPane(model, texts: ["alpha beta", "beta"])
         XCTAssertTrue(model.hits.isEmpty, "no search: no hits")
-        XCTAssertNil(model.hitCounterText)
+        XCTAssertNil(model.matchRow, "no search: no match row")
         model.query = "beta"
         XCTAssertTrue(model.hits.isEmpty, "typing does not move the hits")
         model.submitSearch()
         XCTAssertEqual(model.hits.count, 2, "hits follow the search at once (no search round-trip)")
-        XCTAssertEqual(model.hitCounterText, "2 of 2")
+        XCTAssertEqual(model.matchRow?.text, "Match 2 of 2")
         model.query = "alpha"
         XCTAssertEqual(model.hits.count, 2, "the field's text does not count")
         XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: "g"), [.command]), .consumed)
-        XCTAssertEqual(model.hitCounterText, "1 of 2", "⌘G moves through the searched query's hits")
+        XCTAssertEqual(model.matchRow?.text, "Match 1 of 2", "⌘G moves through the searched query's hits")
         model.query = ""
         XCTAssertEqual(model.hits.count, 2)
         model.submitSearch()
@@ -1024,14 +1082,14 @@ final class MainSurfaceModelTests: XCTestCase {
             ConversationHit(messageIndex: 2, start: 0, length: 1),
             ConversationHit(messageIndex: 2, start: 1, length: 1),
         ])
-        XCTAssertEqual(model.hitCounterText, "3 of 3")
+        XCTAssertEqual(model.matchRow?.text, "Match 3 of 3")
     }
 
     func testDecomposedImeQueryFindsComposedTextInTheBody() {
         let model = makeModel()
         openPane(model, query: navNFD, texts: ["see \(navNFC) here"])
         XCTAssertEqual(model.hits, [ConversationHit(messageIndex: 0, start: 4, length: 5)])
-        XCTAssertEqual(model.hitCounterText, "1 of 1")
+        XCTAssertEqual(model.matchRow?.text, "Match 1 of 1")
     }
 
     // MARK: - Row verbs (§4.5 "action buttons" / §4.6 "bottom panel")
@@ -1588,8 +1646,8 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertTrue(model.list.isSelectionActive)
         model.searchFieldFocusChanged(surface: .popover, focused: true)
         XCTAssertTrue(model.list.isSearchFieldFocused)
-        XCTAssertEqual(model.list.footerHints, [.search, .history])
-        XCTAssertEqual(model.list.listBottomPanel?.hints, [.search, .history])
+        XCTAssertEqual(model.list.footerHints, [.search, .history, .list])
+        XCTAssertEqual(model.list.listBottomPanel?.hints, [.search, .history, .list])
         XCTAssertNil(model.list.listBottomPanel?.buttons, "the buttons hide while the search field has focus")
         XCTAssertFalse(model.list.isSelectionActive, "the selection takes the unemphasized color")
         XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"), "the selection stays")

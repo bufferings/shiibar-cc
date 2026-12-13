@@ -1524,6 +1524,7 @@ public struct UnifiedListState: Equatable, Sendable {
         case .cancelCardDrag: return handle(.cardDragCancelled)
         case .selectFirstRow: return handle(.selectFirstRow)
         case .focusSearch: return handle(.focusSearch)
+        case .focusList: return [.focusList]
         case .showConversation: return handle(.showConversation)
         case .primary:
             return runOnSelectedRow(selectedRow?.primaryButton.invocation)

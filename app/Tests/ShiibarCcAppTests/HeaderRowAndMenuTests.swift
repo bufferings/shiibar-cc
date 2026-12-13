@@ -88,23 +88,15 @@ final class HeaderRowAndMenuTests: XCTestCase {
     // MARK: - Header row layout
 
     /// The popover's row and the window's row; the window adds the
-    /// layout icons between Refresh and `Open in popover`. The counter
-    /// shows on both surfaces while it is available.
+    /// layout icons between Refresh and `Open in popover`. The hit counter
+    /// is in the conversation pane's match row, never in the header row.
     func testHeaderRowLayouts() {
-        let popover = HeaderRowLayout(surface: .popover, hitCounterAvailable: false)
+        let popover = HeaderRowLayout(surface: .popover)
         XCTAssertEqual(popover.elements, [.searchField, .button(.refresh), .button(.openInWindow), .button(.menu)])
-        let popoverWithHits = HeaderRowLayout(surface: .popover, hitCounterAvailable: true)
-        XCTAssertEqual(popoverWithHits.elements,
-                       [.searchField, .hitCounter, .button(.refresh), .button(.openInWindow), .button(.menu)])
 
-        let window = HeaderRowLayout(surface: .window, hitCounterAvailable: false)
+        let window = HeaderRowLayout(surface: .window)
         XCTAssertEqual(window.elements, [
             .trafficLightSpace, .searchField,
-            .button(.refresh), .button(.layout), .button(.openInPopover), .button(.pin), .button(.menu),
-        ])
-        let withHits = HeaderRowLayout(surface: .window, hitCounterAvailable: true)
-        XCTAssertEqual(withHits.elements, [
-            .trafficLightSpace, .searchField, .hitCounter,
             .button(.refresh), .button(.layout), .button(.openInPopover), .button(.pin), .button(.menu),
         ])
     }
@@ -141,33 +133,24 @@ final class HeaderRowAndMenuTests: XCTestCase {
     /// the search field starts at the normal padding, and every other
     /// element stays as in a normal window.
     func testFullScreenWindowHasNoTrafficLightSpace() {
-        for hits in [false, true] {
-            let normal = HeaderRowLayout(surface: .window, hitCounterAvailable: hits, fullScreen: false)
-            XCTAssertEqual(normal.elements.first, .trafficLightSpace, "outside full screen the space stays")
-            let full = HeaderRowLayout(surface: .window, hitCounterAvailable: hits, fullScreen: true)
-            XCTAssertEqual(full.elements, Array(normal.elements.dropFirst()), "only the space goes")
-        }
+        let normal = HeaderRowLayout(surface: .window, fullScreen: false)
+        XCTAssertEqual(normal.elements.first, .trafficLightSpace, "outside full screen the space stays")
+        let full = HeaderRowLayout(surface: .window, fullScreen: true)
+        XCTAssertEqual(full.elements, Array(normal.elements.dropFirst()), "only the space goes")
     }
 
     /// The window takes two rows when narrow for the text size
     /// (`WindowHeaderRows`); the popover never does, and a window without a
-    /// known width stays in one row. The hit counter does not change it.
+    /// known width stays in one row.
     func testTwoRows() {
         let large = TextSize(clamping: 18)
-        for hits in [false, true] {
-            XCTAssertTrue(HeaderRowLayout(surface: .window, hitCounterAvailable: hits, windowWidth: 360, textSize: large)
-                .isTwoRows, "\(hits)")
-            XCTAssertFalse(HeaderRowLayout(surface: .window, hitCounterAvailable: hits, windowWidth: 445, textSize: large)
-                .isTwoRows, "\(hits)")
-            XCTAssertFalse(HeaderRowLayout(surface: .window, hitCounterAvailable: hits, windowWidth: 360).isTwoRows,
-                           "\(hits): 13")
-            XCTAssertFalse(HeaderRowLayout(surface: .window, hitCounterAvailable: hits, textSize: large).isTwoRows,
-                           "\(hits): no width")
-            XCTAssertFalse(HeaderRowLayout(surface: .popover, hitCounterAvailable: hits, windowWidth: 200, textSize: large)
-                .isTwoRows, "\(hits): the popover")
-            XCTAssertFalse(HeaderRowLayout(surface: .window, hitCounterAvailable: hits, fullScreen: true,
-                                           windowWidth: 400, textSize: large).isTwoRows, "\(hits): full screen")
-        }
+        XCTAssertTrue(HeaderRowLayout(surface: .window, windowWidth: 360, textSize: large).isTwoRows)
+        XCTAssertFalse(HeaderRowLayout(surface: .window, windowWidth: 445, textSize: large).isTwoRows)
+        XCTAssertFalse(HeaderRowLayout(surface: .window, windowWidth: 360).isTwoRows, "13")
+        XCTAssertFalse(HeaderRowLayout(surface: .window, textSize: large).isTwoRows, "no width")
+        XCTAssertFalse(HeaderRowLayout(surface: .popover, windowWidth: 200, textSize: large).isTwoRows, "the popover")
+        XCTAssertFalse(HeaderRowLayout(surface: .window, fullScreen: true, windowWidth: 400, textSize: large).isTwoRows,
+                       "full screen")
     }
 
     /// The two-row decision and the drawn row read the same numbers: the
@@ -205,18 +188,6 @@ final class HeaderRowAndMenuTests: XCTestCase {
                        "never negative")
         XCTAssertEqual(WindowFullScreenInset.topInset(fullScreen: false, contentHeight: 600, contentLayoutHeight: 548), 0,
                        "the windowed layout draws under the title bar")
-    }
-
-    func testHitCounterAvailability() {
-        XCTAssertTrue(HeaderRowLayout.hitCounterAvailable(conversationShowsMessages: true, hitCount: 3, hasLoadError: false))
-        XCTAssertFalse(HeaderRowLayout.hitCounterAvailable(conversationShowsMessages: nil, hitCount: 3, hasLoadError: false),
-                       "no conversation")
-        XCTAssertFalse(HeaderRowLayout.hitCounterAvailable(conversationShowsMessages: false, hitCount: 3, hasLoadError: false),
-                       "a row without messages")
-        XCTAssertFalse(HeaderRowLayout.hitCounterAvailable(conversationShowsMessages: true, hitCount: 0, hasLoadError: false),
-                       "no hits")
-        XCTAssertFalse(HeaderRowLayout.hitCounterAvailable(conversationShowsMessages: true, hitCount: 3, hasLoadError: true),
-                       "load error")
     }
 
     // MARK: - ⌄ menu entries

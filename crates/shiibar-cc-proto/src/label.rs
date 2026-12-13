@@ -2,15 +2,14 @@
 //! two path components (or fewer, if the path is shorter), computed on the
 //! home-relative path when `cwd` is under the home directory (no `~/`
 //! prefix — it carried no information since everything lives under home;
-//! `cwd` == home itself still shows as `~`). This lives
-//! in shiibar-cc-client (rather than duplicated in `shiibar-cc` and the menu
-//! bar app) because both consumers need the exact same rule (§4.5:
-//! "this formatting will later be used by both the app and the CLI, so it
-//! belongs in shiibar-cc-client").
+//! `cwd` == home itself still shows as `~`). This lives in shiibar-cc-proto
+//! because the daemon and the CLI need the exact same rule: the CLI shows
+//! it, and the daemon indexes it as the searchable folder of a conversation
+//! (§4.6 "search"). `shiibar-cc-client` re-exports it.
 //!
 //! DESIGN.md only spells out the home-relative case; for a `cwd` outside
 //! the home directory this always falls back to "last two path components,
-//! no prefix" (see the M2 completion report for this decision).
+//! no prefix".
 
 /// Format `cwd` for display, using `$HOME` to detect the home-relative case.
 pub fn format_cwd_label(cwd: &str) -> String {
