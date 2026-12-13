@@ -524,7 +524,7 @@ extension EnvironmentValues {
 // MARK: - Line-art icons (window-design.html `<symbol>`s, 16-unit box)
 
 enum SurfaceIcon {
-    case search, refresh, pin, chevronDown, chevronUp, chevronRight, back, window, popover, star, more
+    case search, refresh, pin, chevronDown, chevronRight, back, window, popover, star, more
 
     /// The icon's outline on a 16-unit box, y down.
     func path(in rect: CGRect) -> Path {
@@ -572,8 +572,6 @@ enum SurfaceIcon {
             ], close: true)
         case .chevronDown:
             polyline(&path, [(4, 6), (8, 10), (12, 6)])
-        case .chevronUp:
-            polyline(&path, [(4, 10), (8, 6), (12, 10)])
         case .chevronRight:
             polyline(&path, [(6, 4), (10, 8), (6, 12)])
         case .back:
