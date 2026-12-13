@@ -139,6 +139,11 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// that set a step directly: the bottom pane's new step (§4.5 "bottom
     /// pane").
     case paneSizeChanged(PaneSize)
+    /// The bottom pane's band was pressed (true) or the press ended or was
+    /// cancelled (false). While the band is pressed, a minimized pane shows
+    /// its content, so a drag that opens it shows the title row and the
+    /// conversation as it grows (§4.5 "bottom pane").
+    case paneBandPressChanged(Bool)
     /// Enter with no selection, in the search field or with list focus
     /// (§4.5 "key operations"): the first row is selected and focus stays
     /// where it is (no rows: nothing).
@@ -542,6 +547,8 @@ public struct UnifiedListState: Equatable, Sendable {
     /// and the window and persisted (`.persistPaneSize`). Kept in the right
     /// layout too, where it does nothing.
     public private(set) var paneSize: PaneSize
+    /// The bottom pane's band is pressed (`paneBandPressChanged`).
+    public private(set) var isPaneBandPressed = false
     /// nil after launch until the user selects a row (§4.5).
     public private(set) var selection: RowSelection?
     /// The running mark-read timer (§4.5 "operations that lower the
@@ -888,10 +895,16 @@ public struct UnifiedListState: Equatable, Sendable {
     /// bottom pane.
     public var isListVisible: Bool { !isBottomPane(.maximized) }
 
+    /// Whether the bottom pane's content is hidden: the pane is minimized
+    /// and its band is not pressed (a press may start a drag that opens it).
+    private var isPaneContentHidden: Bool {
+        isBottomPane(.minimized) && !isPaneBandPressed
+    }
+
     /// Whether the conversation pane shows a conversation: a row is
-    /// selected and the bottom pane is not minimized.
+    /// selected and the bottom pane's content is not hidden.
     public var isConversationPaneVisible: Bool {
-        selection != nil && !isBottomPane(.minimized)
+        selection != nil && !isPaneContentHidden
     }
 
     /// The empty-state line (§4.6): only when every section is empty (a
@@ -961,7 +974,7 @@ public struct UnifiedListState: Equatable, Sendable {
 
     /// The pane area's content for the current layout / step / selection.
     public var paneContent: ConversationPaneContent {
-        if isBottomPane(.minimized) { return .hidden }
+        if isPaneContentHidden { return .hidden }
         guard let row = selectedRow else { return .noSelection }
         return .conversation(ConversationPaneModel(
             row: row,
@@ -1170,6 +1183,9 @@ public struct UnifiedListState: Equatable, Sendable {
 
         case .paneSizeChanged(let size):
             setPaneSize(size, effects: &effects)
+
+        case .paneBandPressChanged(let pressed):
+            isPaneBandPressed = pressed
 
         case .selectFirstRow:
             guard selection == nil, let first = visibleRows.first else { break }

@@ -112,7 +112,10 @@ struct PaneSplitView<ListPart: View, PanePart: View>: View {
             // to the default height.
             DividerBandDragArea(
                 layout: .bottom,
-                onBegin: { dragStartHeight = stepHeight(area: area) },
+                onBegin: {
+                    dragStartHeight = stepHeight(area: area)
+                    model.paneBandPressChanged(true)
+                },
                 onDrag: { delta in
                     var transaction = Transaction()
                     transaction.disablesAnimations = true
@@ -138,11 +141,13 @@ struct PaneSplitView<ListPart: View, PanePart: View>: View {
                         }
                         dragHeight = nil
                         dragPointerHeight = nil
+                        model.paneBandPressChanged(false)
                     }
                 },
                 onCancel: {
                     dragHeight = nil
                     dragPointerHeight = nil
+                    model.paneBandPressChanged(false)
                 },
                 onDoubleClick: { model.paneBandDoubleClicked() }
             )

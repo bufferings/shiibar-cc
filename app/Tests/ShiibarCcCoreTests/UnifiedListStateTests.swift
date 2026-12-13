@@ -942,6 +942,38 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertEqual(pane.primaryButton.isEnabled, true)
     }
 
+    /// §4.5 "bottom pane": while the band of a minimized pane is pressed,
+    /// the pane shows its content (and loads the conversation), so a drag
+    /// that opens it shows the title row and the messages as it grows.
+    func testAPressedMinimizedBandShowsThePaneContent() {
+        var state = populated()
+        state.showPane(.conversation(sessionID: "h2"))
+        state.handle(.paneSizeChanged(.minimized))
+        XCTAssertEqual(state.paneContent, .hidden)
+        XCTAssertFalse(state.isConversationPaneVisible)
+
+        let effects = state.handle(.paneBandPressChanged(true))
+        XCTAssertEqual(effects, [.loadConversation(sessionID: "h2")])
+        XCTAssertTrue(state.isConversationPaneVisible)
+        guard case .conversation = state.paneContent else { return XCTFail("expected the pane's content") }
+        XCTAssertEqual(state.paneSize, .minimized, "the press alone changes no step")
+
+        XCTAssertEqual(state.handle(.paneBandPressChanged(false)), [], "released at the minimized step")
+        XCTAssertEqual(state.paneContent, .hidden)
+    }
+
+    /// A drag released in the normal step keeps the content without
+    /// loading the conversation again.
+    func testABandDragThatOpensThePaneLoadsOnce() {
+        var state = populated()
+        state.showPane(.conversation(sessionID: "h2"))
+        state.handle(.paneSizeChanged(.minimized))
+        state.handle(.paneBandPressChanged(true))
+        let release = state.handle(.paneSizeChanged(.normal)) + state.handle(.paneBandPressChanged(false))
+        XCTAssertEqual(release, [.persistPaneSize(.normal)])
+        guard case .conversation = state.paneContent else { return XCTFail("expected the pane's content") }
+    }
+
     // MARK: - Search changes
 
     func testSearchKeepsTheSelectionWhileItIsInTheResults() {
