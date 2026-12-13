@@ -128,12 +128,17 @@ final class HeaderRowAndMenuTests: XCTestCase {
         let filled = PaneStepControl.order.map {
             PaneStepIconShape(size: $0, part: .fill).path(in: rect).boundingRect
         }
+        // Path coordinates may be stored in single precision (2.6 reads
+        // back as 2.5999999), so compare within a small fraction of a point.
+        let accuracy: CGFloat = 1e-4
         for box in filled {
-            XCTAssertEqual(box.minX, 2.6, accuracy: 1e-9)
-            XCTAssertEqual(box.maxX, 13.4, accuracy: 1e-9)
-            XCTAssertEqual(box.maxY, 13.5, accuracy: 1e-9, "the fill ends at the frame's bottom edge")
+            XCTAssertEqual(box.minX, 2.6, accuracy: accuracy)
+            XCTAssertEqual(box.maxX, 13.4, accuracy: accuracy)
+            XCTAssertEqual(box.maxY, 13.5, accuracy: accuracy, "the fill ends at the frame's bottom edge")
         }
-        XCTAssertEqual(filled.map(\.minY), [11.4, 8.4, 4.6].map { CGFloat($0) })
+        for (box, top) in zip(filled, [11.4, 8.4, 4.6] as [CGFloat]) {
+            XCTAssertEqual(box.minY, top, accuracy: accuracy)
+        }
     }
 
     /// §9 "window size": the window's minimum content size follows the
