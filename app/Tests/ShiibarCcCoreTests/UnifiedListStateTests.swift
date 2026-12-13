@@ -77,7 +77,7 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertEqual(state.selection?.key, .conversation(sessionID: "h2"))
     }
 
-    /// ⌘↑ / ⌘↓ and the title row's ⌃ / ⌄ step the bottom pane one step
+    /// ⌘↑ / ⌘↓ step the bottom pane one step
     /// (§4.5 "bottom pane"): minimized ↔ normal ↔ maximized, nothing past
     /// the ends. Opening the pane loads the selected conversation;
     /// minimizing moves the focus to the list; leaving maximized brings the
@@ -98,6 +98,24 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertEqual(state.handle(.paneStepDown), [.persistPaneSize(.minimized), .focusList])
         XCTAssertFalse(state.isConversationPaneVisible)
         XCTAssertEqual(state.paneContent, .hidden)
+    }
+
+    /// The title row's step control sets a step directly, skipping the
+    /// normal step (§4.5 "bottom pane"): minimized -> maximized loads the
+    /// selected conversation and covers the list; maximized -> minimized
+    /// moves the focus to the list and brings the selection back into view.
+    func testPaneStepSetDirectly() {
+        var state = populated()
+        state.handle(.rowClicked(.conversation(sessionID: "h1")))
+        XCTAssertEqual(state.paneSize, .minimized)
+        XCTAssertEqual(state.handle(.paneSizeChanged(.maximized)),
+                       [.persistPaneSize(.maximized), .loadConversation(sessionID: "h1")])
+        XCTAssertFalse(state.isListVisible)
+        XCTAssertEqual(state.handle(.paneSizeChanged(.maximized)), [], "the current step: nothing")
+        XCTAssertEqual(state.handle(.paneSizeChanged(.minimized)),
+                       [.persistPaneSize(.minimized), .focusList, .scrollSelectionIntoView])
+        XCTAssertTrue(state.isListVisible)
+        XCTAssertFalse(state.isConversationPaneVisible)
     }
 
     /// Minimizing while the search field has focus keeps the focus there.

@@ -473,17 +473,17 @@ struct SurfaceScale: Equatable {
     /// The title block (the label line + the title) is about 32pt tall at 13.
     var paneTitleBlockHeight: CGFloat { scaled(32) }
     /// The bottom pane's title row (`.dbar`): 7 above, 8 below, its content
-    /// as tall as the title block or the ⌄ / ⌃ buttons.
+    /// as tall as the title block or the step control.
     var bottomPaneTitleTop: CGFloat { scaled(7) }
     var bottomPaneTitleBottom: CGFloat { scaled(8) }
-    var bottomPaneTitleContentHeight: CGFloat { max(paneTitleBlockHeight, headerButton) }
+    var bottomPaneTitleContentHeight: CGFloat { max(paneTitleBlockHeight, layoutSegmentHeight) }
     /// The whole title row, its 1pt line under it included: with the band,
     /// the least the normal step shows (`BottomPane.height`).
     var bottomPaneTitleRowHeight: CGFloat {
         bottomPaneTitleTop + bottomPaneTitleContentHeight + bottomPaneTitleBottom + 1
     }
-    /// The window header row's layout control (`.lay`): 26×22 segments with
-    /// 13pt icons.
+    /// The window header row's layout control (`.lay`) and the bottom pane's
+    /// step control (`.steps`): 26×22 segments with 13pt icons.
     var layoutSegmentWidth: CGFloat { scaled(CGFloat(WindowHeaderRows.layoutSegmentWidthAtBase)) }
     var layoutSegmentHeight: CGFloat { scaled(22) }
     var layoutIcon: CGFloat { scaled(13) }
@@ -524,7 +524,7 @@ extension EnvironmentValues {
 // MARK: - Line-art icons (window-design.html `<symbol>`s, 16-unit box)
 
 enum SurfaceIcon {
-    case search, refresh, pin, chevronDown, chevronUp, chevronRight, back, window, popover, star, more
+    case search, refresh, pin, chevronDown, chevronRight, back, window, popover, star, more
 
     /// The icon's outline on a 16-unit box, y down.
     func path(in rect: CGRect) -> Path {
@@ -572,8 +572,6 @@ enum SurfaceIcon {
             ], close: true)
         case .chevronDown:
             polyline(&path, [(4, 6), (8, 10), (12, 6)])
-        case .chevronUp:
-            polyline(&path, [(4, 10), (8, 6), (12, 10)])
         case .chevronRight:
             polyline(&path, [(6, 4), (10, 8), (6, 12)])
         case .back:

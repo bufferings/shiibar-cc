@@ -130,14 +130,14 @@ public enum UnifiedListEvent: Equatable, Sendable {
     case moveUp
     /// ↓ on the list: the next row.
     case moveDown
-    /// ⌘↑ and the bottom pane's ⌃ (§4.5 "bottom pane"): one step up, in the
-    /// bottom layout only.
+    /// ⌘↑ (§4.5 "bottom pane"): one step up, in the bottom layout only.
     case paneStepUp
-    /// ⌘↓ and the bottom pane's ⌄: one step down, in the bottom layout
-    /// only.
+    /// ⌘↓: one step down, in the bottom layout only.
     case paneStepDown
-    /// A divider drag was released, or a click on the minimized band: the
-    /// bottom pane's new step (§4.5 "bottom pane").
+    /// A segment of the title row's step control, a divider drag was
+    /// released, a click on the minimized band, and the other operations
+    /// that set a step directly: the bottom pane's new step (§4.5 "bottom
+    /// pane").
     case paneSizeChanged(PaneSize)
     /// Enter with no selection, in the search field or with list focus
     /// (§4.5 "key operations"): the first row is selected and focus stays

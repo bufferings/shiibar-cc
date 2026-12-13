@@ -594,11 +594,13 @@ final class MainSurfaceModel: ObservableObject {
 
     // MARK: - Bottom pane (§4.5 "bottom pane")
 
-    /// The title row's ⌃: one step up.
-    func paneStepUpClicked() { withPaneChange(.stepButton) { send(.paneStepUp) } }
-
-    /// The title row's ⌄: one step down.
-    func paneStepDownClicked() { withPaneChange(.stepButton) { send(.paneStepDown) } }
+    /// A segment of the title row's step control: that step (the normal
+    /// step at the remembered height). The current step's segment does
+    /// nothing.
+    func paneStepClicked(_ size: PaneSize) {
+        guard size != list.paneSize else { return }
+        withPaneChange(.stepButton) { send(.paneSizeChanged(size)) }
+    }
 
     /// A double click on the title row: maximized <-> the normal step.
     func paneTitleDoubleClicked() {

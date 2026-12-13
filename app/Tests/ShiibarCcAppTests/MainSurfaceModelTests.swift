@@ -1545,9 +1545,9 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(model.list.paneSize, size)
     }
 
-    /// The title row's ⌃ / ⌄, a double click on it, and the band's click,
-    /// double click and drag (§4.5 "bottom pane"). The step and the height
-    /// are saved.
+    /// The title row's step control, a double click on the title row, and
+    /// the band's click, double click and drag (§4.5 "bottom pane"). The
+    /// step and the height are saved.
     func testBottomPaneMouseOperations() {
         let model = makeModel()
         openPopover(model, delivering: ["a"])
@@ -1556,15 +1556,15 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(model.list.paneSize, .normal, "a band click opens the minimized pane")
         model.paneBandClicked()
         XCTAssertEqual(model.list.paneSize, .normal, "a band click on an open pane does nothing")
-        model.paneStepUpClicked()
+        model.paneStepClicked(.maximized)
         XCTAssertEqual(model.list.paneSize, .maximized)
-        model.paneStepDownClicked()
+        model.paneStepClicked(.normal)
         XCTAssertEqual(model.list.paneSize, .normal)
         model.paneTitleDoubleClicked()
         XCTAssertEqual(model.list.paneSize, .maximized, "double click on the title row: maximize")
         model.paneTitleDoubleClicked()
         XCTAssertEqual(model.list.paneSize, .normal, "and restore")
-        model.paneStepDownClicked()
+        model.paneStepClicked(.minimized)
         XCTAssertEqual(model.list.paneSize, .minimized)
 
         XCTAssertEqual(model.bottomPaneFraction, BottomPane.defaultFraction)
@@ -1582,6 +1582,35 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(model.bottomPaneFraction, BottomPane.defaultFraction, "double click: the default height")
         XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.bottomPaneFraction) as? Double,
                        BottomPane.defaultFraction)
+    }
+
+    /// The title row's step control (§4.5 "bottom pane"): a segment sets
+    /// its step directly from any step, Normal at the remembered height;
+    /// the current step's segment does nothing.
+    func testPaneStepControlSetsTheStepDirectly() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a"])
+        model.rowClicked(.conversation(sessionID: "a"))
+        model.paneBandReleased(height: 200, area: 500, minimumHeight: 50)
+        XCTAssertEqual(model.bottomPaneFraction, 0.4)
+        let steps: [PaneSize] = [.minimized, .normal, .maximized]
+        for from in steps {
+            for to in steps {
+                model.paneStepClicked(from)
+                XCTAssertEqual(model.list.paneSize, from)
+                defaults.removeObject(forKey: MainSurfaceDefaultsKeys.bottomPaneSize)
+                model.paneStepClicked(to)
+                XCTAssertEqual(model.list.paneSize, to, "\(from) -> \(to)")
+                if from == to {
+                    XCTAssertNil(defaults.object(forKey: MainSurfaceDefaultsKeys.bottomPaneSize),
+                                 "\(from): the current step's segment does nothing")
+                } else {
+                    XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.bottomPaneSize) as? String,
+                                   to.rawValue, "\(from) -> \(to)")
+                }
+                XCTAssertEqual(model.bottomPaneFraction, 0.4, "the remembered height stays")
+            }
+        }
     }
 
     /// The layout choice, the step and the height are read back at launch.

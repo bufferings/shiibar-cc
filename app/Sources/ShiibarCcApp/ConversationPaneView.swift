@@ -1,9 +1,9 @@
 // The conversation pane (DESIGN.md §4.6 "conversation pane", §4.5 "pane
 // layout" / "bottom pane"; visual spec: docs/window-design.html "right
 // layout", "bottom layout", "bottom panel states"): the header (the right
-// layout) or the title row with ⌄ / ⌃ (the bottom layout), the message
-// surface (the shared WKWebView page), and — in the right layout — the
-// bottom panel. The bottom panel view is shared with the bottom layout's
+// layout) or the title row with its step control (the bottom layout), the
+// message surface (the shared WKWebView page), and — in the right layout —
+// the bottom panel. The bottom panel view is shared with the bottom layout's
 // panel at the surface's bottom (§4.6 "bottom panel"). Everything shown
 // comes from `ConversationPaneModel` / `BottomPanelModel` (Core) and the
 // model's hits; this file only lays it out.
