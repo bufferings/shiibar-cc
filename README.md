@@ -75,8 +75,9 @@ new conversation from a copy of either kind.
 <img src="docs/assets/menubar-dropdown.png" width="450"
      alt="The Shiibar CC popover under the tray icon: a search field, the
           Running section with each session's status symbol, the History
-          section of past conversations, and the Branch ⌘↩ and
-          Jump ↩ buttons at the bottom for the selected row">
+          section of past conversations, the selected session's
+          conversation in the pane below the list, and the Branch ⌘↩ and
+          Jump ↩ buttons at the bottom">
 
 Notifications carry the outcome, not just an alert — which session
 finished, and what its agent last said:
