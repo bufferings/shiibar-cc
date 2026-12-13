@@ -512,9 +512,10 @@ impl Db {
     }
 
     /// Session ids whose indexed text contains `term` (case-insensitive
-    /// substring). Terms of 2 characters go through LIKE (the only LIKE
-    /// path); 3+ characters use FTS MATCH with the term quoted as a phrase
-    /// string so FTS5's query language cannot be injected (§4.6).
+    /// substring). Terms of 1 or 2 characters go through LIKE (the only
+    /// LIKE path; a trigram index cannot match them); 3+ characters use FTS
+    /// MATCH with the term quoted as a phrase string so FTS5's query
+    /// language cannot be injected (§4.6).
     pub fn sessions_matching_term(&self, term: &str) -> rusqlite::Result<HashSet<String>> {
         let (sql, param) = if term.chars().count() >= 3 {
             (

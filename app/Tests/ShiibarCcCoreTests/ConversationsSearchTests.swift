@@ -4,15 +4,16 @@ import XCTest
 final class ConversationsSearchTests: XCTestCase {
     // MARK: - Query term rules (§4.6)
 
-    func testValidTermsKeepsTwoPlusCharacterWords() {
+    func testValidTermsKeepsEveryWord() {
         XCTAssertEqual(ConversationsQuery.validTerms("worktree"), ["worktree"])
         XCTAssertEqual(ConversationsQuery.validTerms("keep on top"), ["keep", "on", "top"])
     }
 
-    func testValidTermsDropsSingleCharacterWords() {
-        // §4.6: 1-character words are ignored.
-        XCTAssertEqual(ConversationsQuery.validTerms("a worktree"), ["worktree"])
-        XCTAssertEqual(ConversationsQuery.validTerms("x y z"), [])
+    func testValidTermsKeepsSingleCharacterWords() {
+        XCTAssertEqual(ConversationsQuery.validTerms("a worktree"), ["a", "worktree"])
+        XCTAssertEqual(ConversationsQuery.validTerms("x y z"), ["x", "y", "z"])
+        XCTAssertEqual(ConversationsQuery.validTerms(""), [])
+        XCTAssertEqual(ConversationsQuery.validTerms(" \u{3000} "), [])
     }
 
     func testValidTermsTrimsAsciiAndFullWidthWhitespace() {
@@ -23,19 +24,17 @@ final class ConversationsSearchTests: XCTestCase {
         XCTAssertEqual(ConversationsQuery.validTerms("\u{3000}hello\u{3000}world\u{3000}"), ["hello", "world"])
     }
 
-    func testTwoCharacterMultibyteWordIsValid() {
-        // The 2+ character rule (§4.6) counts CHARACTERS, not bytes/scalars,
-        // so a two-character multibyte word qualifies and a one-character one
-        // does not. Code points written as escapes to keep the source ASCII:
+    func testMultibyteWordsAreTerms() {
+        // Code points written as escapes to keep the source ASCII:
         // U+4F1A U+8A71 (two characters), U+3042 (one character).
         XCTAssertEqual(ConversationsQuery.validTerms("\u{4f1a}\u{8a71}"), ["\u{4f1a}\u{8a71}"])
-        XCTAssertEqual(ConversationsQuery.validTerms("\u{3042}"), [])
+        XCTAssertEqual(ConversationsQuery.validTerms("\u{3042}"), ["\u{3042}"])
     }
 
     func testShouldIssueSearchMatchesValidTerms() {
         XCTAssertFalse(ConversationsQuery.shouldIssueSearch(""))
         XCTAssertFalse(ConversationsQuery.shouldIssueSearch("   "))
-        XCTAssertFalse(ConversationsQuery.shouldIssueSearch("a"))
+        XCTAssertTrue(ConversationsQuery.shouldIssueSearch("a"))
         XCTAssertTrue(ConversationsQuery.shouldIssueSearch("ab"))
         XCTAssertTrue(ConversationsQuery.shouldIssueSearch("a worktree"))
     }
@@ -63,6 +62,15 @@ final class ConversationsSearchTests: XCTestCase {
         // highlights every term's occurrences.
         let hits = ConversationHits.locations(messageTexts: ["keep on top of the worktree"], terms: ["keep", "worktree"])
         XCTAssertEqual(hits.map(\.start), [0, 19])
+    }
+
+    func testHitLocationsOfASingleCharacterTerm() {
+        let hits = ConversationHits.locations(messageTexts: ["banana", "xyz"], terms: ["A"])
+        XCTAssertEqual(hits, [
+            ConversationHit(messageIndex: 0, start: 1, length: 1),
+            ConversationHit(messageIndex: 0, start: 3, length: 1),
+            ConversationHit(messageIndex: 0, start: 5, length: 1),
+        ])
     }
 
     func testHitLocationsDedupeIdenticalSpans() {

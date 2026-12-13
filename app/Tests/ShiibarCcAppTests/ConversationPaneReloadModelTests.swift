@@ -358,11 +358,11 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         showRunningRow(model)
         model.refresh()
         let refreshSearch = spy.searches.count
-        // A one-character query browses, so the Running row stays listed.
-        model.query = "n"
-        pump { spy.searches.count > refreshSearch }
-        XCTAssertEqual(spy.searches.count, refreshSearch + 1, "typing replaced Refresh's search")
-        spy.searches.last?.completion(ok(resultJSON(["a"])))
+        // The search's result holds the Running row's conversation, so the
+        // row stays listed.
+        model.searchFor("needle")
+        XCTAssertEqual(spy.searches.count, refreshSearch + 1, "Enter replaced Refresh's search")
+        spy.searches.last?.completion(ok(resultJSON(["s1"])))
         XCTAssertEqual(spy.shows.count, 2, "show follows the first result received")
     }
 
@@ -490,7 +490,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
     func testAReloadKeepsTheContentAndHitsUntilItsResult() {
         let model = makeModel()
         showRunningRow(model, texts: ["a needle", "reply"])
-        model.query = "needle"
+        model.searchFor("needle")
         XCTAssertEqual(model.hits.count, 1)
         model.agentsUpdated([agent(.working)])
         spy.paneIndexes[1].finish(succeeded: true)
@@ -504,7 +504,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         for failure in failures {
             let model = makeModel()
             showRunningRow(model, texts: ["a needle", "reply"])
-            model.query = "needle"
+            model.searchFor("needle")
             model.agentsUpdated([agent(.working)])
             spy.paneIndexes[1].finish(succeeded: true)
             spy.shows[1].completion(failure)
@@ -566,7 +566,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
     func testAppendingKeepsTheCurrentHitAndAddsToTheCount() {
         let model = makeModel()
         showRunningRow(model, texts: ["needle one", "x", "needle two"])
-        model.query = "needle"
+        model.searchFor("needle")
         XCTAssertEqual(model.hitCounterText, "2 of 2")
         model.navigateToOlderHit()
         XCTAssertEqual(model.hitCounterText, "1 of 2")
@@ -579,7 +579,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
     func testRenderingAgainOrHavingNoHitBeforeMovesToTheLatestHit() {
         let model = makeModel()
         showRunningRow(model, texts: ["needle one", "x", "needle two"])
-        model.query = "needle"
+        model.searchFor("needle")
         model.navigateToOlderHit()
         XCTAssertEqual(model.hitCounterText, "1 of 2")
         reload(model, texts: ["needle one", "changed", "needle two"], status: .working)
@@ -587,7 +587,7 @@ final class ConversationPaneReloadModelTests: XCTestCase {
 
         let fresh = makeModel()
         showRunningRow(fresh, texts: ["hello", "hi"])
-        fresh.query = "needle"
+        fresh.searchFor("needle")
         XCTAssertNil(fresh.hitCounterText)
         reload(fresh, texts: ["hello", "hi", "needle a", "needle b"], status: .working)
         XCTAssertEqual(fresh.hitCounterText, "2 of 2", "no hit before: the latest occurrence")

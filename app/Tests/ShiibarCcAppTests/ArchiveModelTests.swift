@@ -119,7 +119,7 @@ final class ArchiveModelTests: XCTestCase {
         model.marksDelivered(MarkLists(archived: ["b"]))
         openPopover(model, delivering: ["a", "b"])
         model.query = "x"
-        XCTAssertEqual(model.list.searchPlaceholder, "Search (2+ characters)")
+        XCTAssertEqual(model.list.searchPlaceholder, "Search")
         model.archivedMenuItemChosen()
         XCTAssertTrue(model.list.isArchiveView)
         XCTAssertEqual(model.query, "x", "switching keeps the search text")
@@ -225,9 +225,9 @@ final class ArchiveModelTests: XCTestCase {
     // MARK: - The search field's placeholder
 
     func testSearchFieldPlaceholder() {
-        XCTAssertEqual(ConversationsSearchField.placeholder, "Search (2+ characters)")
+        XCTAssertEqual(ConversationsSearchField.placeholder, "Search")
         let view = SearchFieldView()
-        XCTAssertEqual(view.textField.placeholderString, "Search (2+ characters)")
+        XCTAssertEqual(view.textField.placeholderString, "Search")
         view.placeholder = "Search archived"
         XCTAssertEqual(view.textField.placeholderString, "Search archived")
         XCTAssertEqual(view.placeholder, "Search archived")

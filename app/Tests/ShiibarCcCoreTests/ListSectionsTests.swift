@@ -154,21 +154,18 @@ final class ListSectionsTests: XCTestCase {
 
     // MARK: - Searching (§4.6 "search scope")
 
-    func testSearchingShowsOneHistoryFrameWithStarredRowsFirst() {
-        // Every heading is remembered closed: searching shows them all open,
-        // Starred's and Recent's rows included.
+    func testSearchingShowsEveryRowInOneFrameWithoutHeadings() {
+        // Every heading is remembered closed: searching shows every
+        // section's rows, in one frame, without any heading.
         var state = populated(collapsed: [.running, .history, .starred, .recent])
         state.handle(.queryValidityChanged(true))
         state.handle(.historyDelivered(
             [UL.summary("s1"), UL.summary("h2"), UL.summary("b"), UL.summary("c"), UL.summary("h1")],
             isFiltered: true))
-        XCTAssertEqual(state.blocks.map(\.id), [.heading(.running), .frame(.running), .heading(.history), .frame(.history)])
-        XCTAssertEqual(state.headings.map(\.style), [.band, .band], "the bands keep their shape (§4.5)")
-        XCTAssertEqual(state.headings.map(\.isCollapsible), [false, false], "no chevron")
-        XCTAssertEqual(state.headings.map(\.showsAttentionMark), [false, false], "no Running mark")
-        XCTAssertEqual(state.headings.map(\.isOpen), [true, true])
-        XCTAssertEqual(state.headings.map(\.countText), ["1", "4"], "History counts the Starred and Recent rows")
-        XCTAssertEqual(frames(state)[.history], ["c", "b", "h2", "h1"], "Starred rows first, in the stars' order")
+        XCTAssertEqual(state.blocks.map(\.id), [.frame(.searchResults)])
+        XCTAssertEqual(state.headings, [], "no heading while searching")
+        XCTAssertEqual(frames(state)[.searchResults], ["t1", "c", "b", "h2", "h1"],
+                       "Running, then Starred in the stars' order, then Recent newest first")
         XCTAssertEqual(state.visibleRows.map(\.sessionID), ["s1", "c", "b", "h2", "h1"])
         for section in UnifiedListSection.normalList {
             XCTAssertTrue(state.isSectionShown(section), "\(section)")
@@ -177,26 +174,49 @@ final class ListSectionsTests: XCTestCase {
 
         // A star change moves the row inside the same frame.
         state.handle(.starToggled(sessionID: "h1"))
-        XCTAssertEqual(frames(state)[.history], ["c", "b", "h1", "h2"])
+        XCTAssertEqual(frames(state)[.searchResults], ["t1", "c", "b", "h1", "h2"])
         state.handle(.starToggled(sessionID: "c"))
-        XCTAssertEqual(frames(state)[.history], ["b", "h1", "h2", "c"])
+        XCTAssertEqual(frames(state)[.searchResults], ["t1", "b", "h1", "h2", "c"])
         XCTAssertEqual(state.collapsedSections, [.running, .history, .starred, .recent])
+
+        // Ending the search brings back the headings as remembered (a
+        // closed History shows its heading alone).
+        state.handle(.queryValidityChanged(false))
+        XCTAssertEqual(state.headings.map(\.heading), [.running, .history])
+        XCTAssertEqual(state.headings.map(\.isOpen), [false, false])
+    }
+
+    /// Only the sections with matching rows contribute: Running alone, or
+    /// History alone, still shows one frame without a heading.
+    func testSearchingWithOnlyRunningOrOnlyHistoryRowsShowsOneFrame() {
+        var state = populated()
+        state.handle(.queryValidityChanged(true))
+        state.handle(.historyDelivered([UL.summary("s1")], isFiltered: true))
+        XCTAssertEqual(state.blocks.map(\.id), [.frame(.searchResults)])
+        XCTAssertEqual(frames(state)[.searchResults], ["t1"])
+
+        state.handle(.historyDelivered([UL.summary("h1"), UL.summary("a")], isFiltered: true))
+        XCTAssertEqual(state.blocks.map(\.id), [.frame(.searchResults)])
+        XCTAssertEqual(frames(state)[.searchResults], ["a", "h1"])
+
+        state.handle(.historyDelivered([], isFiltered: true))
+        XCTAssertEqual(state.blocks, [], "no frame and no heading without a match")
+        XCTAssertEqual(state.emptyStateText, "No matching conversations")
     }
 
     /// §4.5 "collapsing sections": a closed Running with a waiting row
-    /// shows the Running mark on its band; while searching the band keeps
-    /// its shape without the mark and the chevron.
-    func testSearchingBandsShowNoRunningMarkAndNoChevron() {
+    /// shows the Running mark on its band; while searching no band is
+    /// shown, and the waiting row shows in the frame.
+    func testSearchingShowsNoBandForAClosedRunning() {
         var state = UnifiedListState(home: UL.home, now: UL.now, collapsedSections: [.running])
         state.handle(.agentsUpdated([UL.agent("t1", status: .waiting, session: "s1")]))
         state.handle(.historyDelivered([UL.summary("s1")], isFiltered: false))
         XCTAssertEqual(heading(state, .running)?.style, .band)
         XCTAssertEqual(heading(state, .running)?.showsAttentionMark, true)
-        XCTAssertEqual(heading(state, .running)?.isCollapsible, true)
         state.handle(.queryValidityChanged(true))
-        XCTAssertEqual(heading(state, .running)?.style, .band)
-        XCTAssertEqual(heading(state, .running)?.showsAttentionMark, false)
-        XCTAssertEqual(heading(state, .running)?.isCollapsible, false)
+        XCTAssertNil(heading(state, .running))
+        XCTAssertNil(state.runningAttentionMark)
+        XCTAssertEqual(frames(state)[.searchResults], ["t1"])
     }
 
     func testSearchingCountsFirstWhileTheCapLeavesRecentRowsOut() {
@@ -204,8 +224,10 @@ final class ListSectionsTests: XCTestCase {
         state.handle(.queryValidityChanged(true))
         let results = (0..<152).map { UL.summary("c\($0)", updatedAt: Int64(9_000 - $0)) }
         state.handle(.historyDelivered(results, isFiltered: true))
-        XCTAssertEqual(state.headings.map(\.countText), ["first 102"])
-        XCTAssertEqual(state.blocks.map(\.id), [.heading(.history), .frame(.history), .moreLine])
+        XCTAssertEqual(state.headings, [])
+        XCTAssertEqual(state.blocks.map(\.id), [.frame(.searchResults), .moreLine], "`N more` below the frame")
+        XCTAssertEqual(frames(state)[.searchResults]?.prefix(2), ["c150", "c151"], "Starred rows first")
+        XCTAssertEqual(frames(state)[.searchResults]?.count, 102)
         XCTAssertEqual(state.hiddenRecentText, "50 more \u{2014} refine your search")
     }
 
@@ -380,16 +402,14 @@ final class ListSectionsTests: XCTestCase {
     func testWithEveryRowClosedTheKeysActAsWithNoRows() {
         var state = populated(collapsed: [.running, .history])
         XCTAssertNil(state.emptyStateText)
-        state.handle(.searchFieldFocusChanged(true))
         let context = state.keyContext(isPopover: true, hasMarkedText: false)
         XCTAssertFalse(context.hasRows)
         XCTAssertEqual(UnifiedListKeys.decide(key: .returnKey, modifiers: [], context: context), .ignore,
-                       "Enter in the search field does nothing")
+                       "Enter with list focus does nothing")
         XCTAssertEqual(state.handle(.selectFirstRow), [])
         XCTAssertNil(state.selection)
         XCTAssertEqual(state.handle(.openedByHotKey), [.focusSearchField], "the hotkey focuses the search field")
         XCTAssertNil(state.selection)
-        state.handle(.searchFieldFocusChanged(false))
         XCTAssertEqual(state.handle(.moveDown), [])
     }
 
@@ -446,13 +466,15 @@ final class ListSectionsTests: XCTestCase {
         XCTAssertFalse(state.isAwaitingRefetch)
     }
 
-    func testSearchingShowsRunningAndHistoryOpenAndHeadingsDoNothing() {
+    func testSearchingShowsEveryRowAndHeadingsDoNothing() {
         var state = populated(collapsed: [.running, .history])
         state.handle(.queryValidityChanged(true))
         state.handle(.historyDelivered(browse, isFiltered: true))
         XCTAssertTrue(state.isSearching)
-        XCTAssertEqual(state.headings.map(\.heading), [.running, .history])
-        XCTAssertEqual(state.headings.map(\.isOpen), [true, true])
+        XCTAssertEqual(state.headings, [], "no heading while searching")
+        XCTAssertEqual(state.visibleRows.map(\.sessionID), ["s1", "c", "a", "b", "h1", "h2"])
+        // A click on a heading drawn before the search started: no toggle;
+        // a non-key window becomes key.
         XCTAssertEqual(clickHeading(&state, .history), [.makeSurfaceKey], "no toggle; a non-key window becomes key")
         XCTAssertEqual(clickHeading(&state, .running), [.makeSurfaceKey])
         XCTAssertEqual(state.collapsedSections, [.running, .history], "the remembered state stays")
@@ -478,7 +500,7 @@ final class ListSectionsTests: XCTestCase {
         var state = populated(collapsed: [.history])
         state.handle(.queryValidityChanged(true))
         XCTAssertTrue(state.isSearching, "before any result")
-        XCTAssertEqual(state.headings.map(\.isOpen), [true, true])
+        XCTAssertEqual(state.headings, [], "no heading while searching")
         XCTAssertEqual(clickHeading(&state, .history, surfaceKey: false), [.makeSurfaceKey])
         XCTAssertFalse(state.canStartCardDrag(key: key("a"), clickCount: 1, onStar: false))
         state.handle(.historyFetchFailed)
@@ -488,7 +510,7 @@ final class ListSectionsTests: XCTestCase {
         state.handle(.historyDelivered(browse, isFiltered: true))
         state.handle(.queryValidityChanged(false))
         XCTAssertFalse(state.isSearching, "the filtered result is still shown, but searching ended")
-        XCTAssertEqual(state.headings.map(\.isCollapsible), [true, true])
+        XCTAssertEqual(state.headings.map(\.heading), [.running, .history])
         clickHeading(&state, .history)
         XCTAssertTrue(state.canStartCardDrag(key: key("a"), clickCount: 1, onStar: false))
     }
@@ -553,7 +575,8 @@ final class ListSectionsTests: XCTestCase {
             state.handle(.queryValidityChanged(c.searching))
             state.handle(.historyDelivered([UL.summary("s1"), UL.summary("s2"), UL.summary("h")], isFiltered: c.searching))
             XCTAssertEqual(state.showsRunningAttentionMark, c.expected, c.name)
-            XCTAssertEqual(heading(state, .running)?.showsAttentionMark, c.expected, c.name)
+            // While searching no heading is shown (§4.6 "search scope").
+            XCTAssertEqual(heading(state, .running)?.showsAttentionMark, c.searching ? nil : c.expected, c.name)
             XCTAssertFalse(state.headings.contains { $0.heading != .running && $0.showsAttentionMark }, c.name)
         }
     }

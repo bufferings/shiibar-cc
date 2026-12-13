@@ -33,6 +33,9 @@ public enum MainSurfaceDefaultsKeys {
     /// area between the header row and the bottom panel, Double (§4.5
     /// "bottom pane").
     public static let bottomPaneFraction = "cc.shiibar.bottomPaneFraction"
+    /// The queries searched with Enter, newest first, [String] (§4.6
+    /// "search field": `SearchHistory`).
+    public static let searchHistory = "cc.shiibar.searchHistory"
     /// `NSWindow.setFrameAutosaveName` for the single window.
     public static let mainWindowFrameAutosaveName = "cc.shiibar.mainWindow"
 }

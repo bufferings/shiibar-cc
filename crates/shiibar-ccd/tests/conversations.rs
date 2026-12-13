@@ -10,7 +10,7 @@
 //! real state dir.
 
 use shiibar_ccd::conversations::{
-    Deps, ProgressEvent, SearchError, db, live::LivenessProbe, lock, run_index, run_search,
+    Deps, ProgressEvent, db, live::LivenessProbe, lock, run_index, run_search,
     run_show,
 };
 use std::fs;
@@ -754,7 +754,7 @@ fn multibyte_terms_search_by_character_count() {
 }
 
 #[test]
-fn query_trim_split_and_short_term_rules() {
+fn query_trim_split_and_blank_rules() {
     let fx = Fixture::new();
     fx.write_transcript(
         "slug",
@@ -762,21 +762,47 @@ fn query_trim_split_and_short_term_rules() {
         &simple_conversation("alpha beta", "ok"),
         1_000,
     );
+    fx.write_transcript("slug", "s2", &simple_conversation("gamma", "ok"), 2_000);
     let deps = fx.deps();
     // Surrounding ASCII + ideographic whitespace is trimmed; terms split.
     assert_eq!(
         search_ids(&deps, Some(" \u{3000}alpha\u{3000}beta ")),
         vec!["s1"]
     );
-    // 1-char terms are ignored (query is effectively "alpha").
-    assert_eq!(search_ids(&deps, Some("a alpha")), vec!["s1"]);
-    // Blank query = browse.
-    assert_eq!(search_ids(&deps, Some(" \u{3000} ")), vec!["s1"]);
-    // No valid term at all = QueryTooShort, not a silent empty result.
-    match run_search(&deps, Some("a b"), &mut || {}) {
-        Err(SearchError::QueryTooShort) => {}
-        other => panic!("expected QueryTooShort, got {other:?}"),
-    }
+    // Blank query = browse (every conversation, newest first).
+    assert_eq!(search_ids(&deps, Some(" \u{3000} ")), vec!["s2", "s1"]);
+    assert_eq!(search_ids(&deps, Some("")), vec!["s2", "s1"]);
+}
+
+#[test]
+fn one_character_terms_search_through_like() {
+    // The letters searched below occur neither in "ok" nor in the indexed
+    // cwd ("/Users/example/project").
+    let fx = Fixture::new();
+    fx.write_transcript("slug", "s1", &simple_conversation("fizz bin", "ok"), 1_000);
+    fx.write_transcript("slug", "s2", &simple_conversation("why", "ok"), 2_000);
+    // "%" / "_" are literals, not LIKE wildcards.
+    fx.write_transcript("slug", "s3", &simple_conversation("100% done_", "ok"), 3_000);
+    let deps = fx.deps();
+    // Case-insensitive on the LIKE path.
+    assert_eq!(search_ids(&deps, Some("h")), vec!["s2"]);
+    assert_eq!(search_ids(&deps, Some("H")), vec!["s2"]);
+    assert_eq!(search_ids(&deps, Some("b")), vec!["s1"]);
+    assert!(search_ids(&deps, Some("q")).is_empty());
+    assert_eq!(search_ids(&deps, Some("%")), vec!["s3"]);
+    assert_eq!(search_ids(&deps, Some("_")), vec!["s3"]);
+    // Terms of mixed lengths (1 and 2 = LIKE, 3+ = MATCH) are AND-ed.
+    assert_eq!(search_ids(&deps, Some("f zz bin")), vec!["s1"]);
+    assert_eq!(search_ids(&deps, Some("w hy")), vec!["s2"]);
+    assert!(search_ids(&deps, Some("h bin")).is_empty());
+    // One multi-byte character is a 1-character term.
+    fx.write_transcript(
+        "slug",
+        "jp",
+        &simple_conversation("prefix \u{691c}\u{7d22} suffix", "ok"),
+        4_000,
+    );
+    assert_eq!(search_ids(&deps, Some("\u{7d22}")), vec!["jp"]);
 }
 
 #[test]

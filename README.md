@@ -57,10 +57,11 @@ symbol) and your past Claude Code conversations (**History**). Once you
 star a conversation, History has two parts: the conversations you starred
 (**Starred**, in the order you arrange them) and the rest (**Recent**,
 newest first). Click a section heading (Running, History, Starred or
-Recent) to collapse or expand it. Type to
-filter the whole list at once (the × at the right end of the search field clears
-it); while you search, History is one list with the starred conversations
-first. Click a row to select it (press Esc, or click an empty part of the list, to clear the selection);
+Recent) to collapse or expand it. Type in the search field and press
+Return to filter the whole list at once (the × at the right end of the
+search field ends the search); while you search, the matches show as one
+list without section headings: running conversations first, then starred
+ones, then the rest. Click a row to select it (press Esc, or click an empty part of the list, to clear the selection);
 the buttons at the bottom act on the selected row, and
 double-clicking a row runs its main button directly (⌘-double-click runs
 Branch instead). On a running
@@ -84,17 +85,19 @@ finished, and what its agent last said:
      alt="A macOS notification: 'Done — projects/recipe-app', with the
           agent's final message about the finished release notes">
 
-The keyboard works too, from the search field as well as the list:
-↑ / ↓ select a row while you type a query, Return jumps or resumes
-(or selects the first row if none is selected), and ⌘Return branches,
-so typing a query and pressing Return twice jumps to or resumes the top
-match. With the list focused, ⌘↓ / ⌘↑ shrink or grow the conversation
-pane at the bottom one step at a time (Space, ⇧Space and Page Up /
-Page Down scroll the conversation). ⌘F (or a click) takes you back to
-the search field. Esc clears the query first, then the selection, and
-then closes the popover. The hint at the bottom left shows the keys that
-move the selection, and the buttons at the bottom show their keys
-(↩ for Jump / Resume, ⌘↩ for Branch) while a row is selected. ⌘R (or the **Refresh** button next to the search field)
+The keyboard works too. In the search field, Return searches (on an
+empty field it ends the search), ↑ / ↓ recall earlier searches, and Tab
+moves to the list. With the list focused, ↑ / ↓ select a row, Return
+jumps or resumes (or selects the first row if none is selected), ⌘Return
+branches, and ⌘↓ / ⌘↑ shrink or grow the conversation pane at the bottom
+one step at a time (Space, ⇧Space and Page Up / Page Down scroll the
+conversation). ⌘F (or a click) takes you back to the search field. Esc
+in the search field first clears the query and ends the search (also
+when you have already deleted the text), then clears the selection, and
+then closes the popover. The hint at the bottom
+left shows the keys for where the focus is, and the buttons at the bottom
+show their keys (↩ for Jump / Resume, ⌘↩ for Branch) while a row is
+selected and the list is focused. ⌘R (or the **Refresh** button next to the search field)
 refreshes the whole list: the running sessions and the
 past conversations. While the conversation of a running session is open,
 it reloads when the session's status changes (you send a prompt, Claude
@@ -143,10 +146,10 @@ separates the two: drag it to change the height (release it near either end
 to hide the conversation or give it the whole space), click it to bring a
 hidden conversation back, and double-click it for the default height. The
 ⌄ / ⌃ buttons on the conversation's title row do the same one step at a
-time, and double-clicking the title row maximizes it or restores it. Search is incremental; each word of
-two or more characters matches as a case-insensitive substring ("auth" finds
-"authentication"), multiple words are AND-ed, and the matches are
-highlighted in the conversation (⌘G / ⇧⌘G step through them). Star a
+time, and double-clicking the title row maximizes it or restores it. Each
+word of a search matches as a case-insensitive substring ("auth" finds
+"authentication"), multiple words are AND-ed, and the matches are highlighted in the
+conversation (⌘G / ⇧⌘G step through them). Star a
 past conversation (hover its row and click the star) to move it to Starred.
 Drag the rows in Starred to reorder them; dragging a row from Recent
 into Starred stars it where you drop it, and dragging one back to Recent

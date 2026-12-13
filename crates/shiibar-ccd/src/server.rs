@@ -9,7 +9,7 @@
 //! `subscribe`; only what they change in the state (the `seen` after a
 //! successful `focus`) goes back through the lock.
 
-use crate::conversations::service::{ConversationsService, QUERY_TOO_SHORT_MESSAGE};
+use crate::conversations::service::ConversationsService;
 use crate::core::{BroadcastEvent, Core, SWEEP_INTERVAL_SECS, is_excluded};
 use crate::doctor::DoctorEnv;
 use crate::logging::Logger;
@@ -322,13 +322,7 @@ async fn handle_connection(
                 respond(&mut write_half, &ConversationsSearchResponse { ok: true, conversations }).await
             }
             Err(error) => {
-                // A query without a valid term is the user's input, not a
-                // failure of the daemon.
-                if error == QUERY_TOO_SHORT_MESSAGE {
-                    log_info!(services.logger, "conversations search rejected: {error}");
-                } else {
-                    log_error!(services.logger, "conversations search failed: {error}");
-                }
+                log_error!(services.logger, "conversations search failed: {error}");
                 respond(&mut write_half, &ErrorResponse::new(error)).await;
             }
         },

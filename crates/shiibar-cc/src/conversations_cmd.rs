@@ -19,7 +19,7 @@ use serde::Serialize;
 use shiibar_cc_client::ClientError;
 use shiibar_cc_proto::{
     AckResponse, ConversationDetail, ConversationSummary, ConversationsSearchResponse, ConversationsShowResponse,
-    IndexEvent, MARK_ARCHIVED, MARK_LIVE, MARK_NOT_FOUND, MarksResponse, QUERY_TOO_SHORT_ERROR, Request, StarEdge,
+    IndexEvent, MARK_ARCHIVED, MARK_LIVE, MARK_NOT_FOUND, MarksResponse, Request, StarEdge,
     StarPosition,
 };
 use std::io::Write;
@@ -103,11 +103,6 @@ pub fn run_search(
     };
     let rows = match shiibar_cc_client::connection::request::<ConversationsSearchResponse>(socket_path, &req) {
         Ok(resp) => resp.conversations,
-        // The user's input, printed as it is (§4.4).
-        Err(ClientError::Daemon(message)) if message == QUERY_TOO_SHORT_ERROR => {
-            let _ = writeln!(err, "{message}");
-            return exitcode::ERROR;
-        }
         Err(e) => return print_failure(err, daemon::failure("shiibar-cc conversations search", e)),
     };
     if json {

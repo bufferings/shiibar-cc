@@ -295,17 +295,22 @@ fn binary_search_and_show_leave_out_a_transcript_driven_only_by_sdk_cli() {
 }
 
 #[test]
-fn binary_search_too_short_query_exits_1_with_the_message() {
+fn binary_search_one_character_query_exits_0() {
+    // "z" occurs in neither the texts nor the indexed cwd.
     let home = tempfile::tempdir().unwrap();
     start_daemon(home.path());
-    let out = run_binary(home.path(), &["search", "x"]);
-    assert_eq!(out.code, 1);
-    assert!(
-        out.stderr
-            .contains("query too short (minimum 2 characters)"),
-        "stderr: {}",
-        out.stderr
-    );
+    write_home_transcript(home.path(), "has-z", &simple_conversation("fizz buzz", "ok"));
+    write_home_transcript(home.path(), "no-z", &simple_conversation("a real prompt", "ok"));
+    let out = run_binary(home.path(), &["search", "z", "--json"]);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    let v: serde_json::Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    let ids: Vec<&str> = v["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["session_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["has-z"]);
 }
 
 #[test]

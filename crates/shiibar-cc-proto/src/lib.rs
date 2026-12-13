@@ -521,11 +521,6 @@ pub struct ConversationSummary {
     pub last_prompt: Option<String>,
 }
 
-/// The `error` of a `conversations_search` whose non-blank query has no
-/// valid term (§4.4: never a silent empty result). A fixed text, so a client
-/// can tell the user's input apart from a failed search.
-pub const QUERY_TOO_SHORT_ERROR: &str = "query too short (minimum 2 characters)";
-
 /// Response to `conversations_search` (§4.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConversationsSearchResponse {

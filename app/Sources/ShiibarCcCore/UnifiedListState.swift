@@ -103,7 +103,7 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// agent_removed already applied by the app — pass the whole table).
     case agentsUpdated([Agent])
     /// A `conversations search` finished. `isFiltered` = the query had a
-    /// valid (2+ character) term; false for the browse (empty-query) list.
+    /// term (non-blank text); false for the browse (empty-query) list.
     case historyDelivered([ConversationSummary], isFiltered: Bool)
     /// A History fetch (search, or the index run before it) ended in error.
     /// The previous result stays (§4.6).
@@ -218,10 +218,10 @@ public enum UnifiedListEvent: Equatable, Sendable {
     /// The drag ends with nothing changed (Esc, or another cancel trigger
     /// the app sees — §4.5 "row drag": cancel).
     case cardDragCancelled
-    /// The search text became valid (true: a 2+ character term) or stopped
-    /// being valid (false). "Searching" (§4.5 "collapsing sections" / "row
-    /// drag") follows this at once — before the search result arrives, and
-    /// also when the search fails.
+    /// A search started (true: Enter in the search field with non-blank
+    /// text) or ended (false). "Searching" (§4.5 "collapsing
+    /// sections" / "row drag") follows this at once — before the search
+    /// result arrives, and also when the search fails.
     case queryValidityChanged(Bool)
     /// A click on a row's more button (§4.6 "Archive"): opens the row's
     /// menu (`.showRowMenu`) — never selects, never counts toward a
@@ -329,9 +329,16 @@ public enum UnifiedListEffect: Equatable, Sendable {
     /// the §9 time and the row is unreviewed (§4.5 "operations that lower
     /// the unreviewed flag").
     case markRead(target: String)
-    /// Empty the search field (a notification click — §4.5 "notification
-    /// click"). The state already counts the search as ended.
+    /// Empty the search field and end the search (Esc in the search field,
+    /// a notification click — §4.5 "notification click"). After a
+    /// notification click the state already counts the search as ended.
     case clearSearchText
+    /// Enter in the search field: search with the field's text, or end the
+    /// search when it is empty (`SearchSubmission.decide`).
+    case submitSearch
+    /// ↑ (`older`) / ↓ in the search field: replace the field's text with a
+    /// search history entry (`SearchHistoryBrowser`).
+    case browseSearchHistory(older: Bool)
     /// Run Refresh (§4.6: the search and the daemon's reconcile), the same
     /// as the header row's Refresh button.
     case refresh
@@ -393,12 +400,13 @@ public struct BottomPanelModel: Equatable, Sendable {
     public static let slots: [BottomPanelSlot] = [.branch, .primary]
 
     /// Whether the panel shows the selected row's buttons (§4.6 "bottom
-    /// panel"): while a row is selected, with either focus — Enter and
-    /// ⌘Enter run them from the search field too, so while the surface is
-    /// key every button on screen is one the keys run. The key status does
-    /// not hide them (click-through, §4.5). The same rule in both layouts.
-    public static func showsButtons(hasSelection: Bool) -> Bool {
-        hasSelection
+    /// panel"): while a row is selected and the search field does not have
+    /// focus — in the search field Enter and ⌘Enter do not run them, so
+    /// they are hidden as with no selection (the panel keeps its height).
+    /// The key status does not hide them (click-through, §4.5). The same
+    /// rule in both layouts.
+    public static func showsButtons(hasSelection: Bool, searchFieldFocused: Bool) -> Bool {
+        hasSelection && !searchFieldFocused
     }
 }
 
@@ -643,11 +651,12 @@ public struct UnifiedListState: Equatable, Sendable {
 
     // MARK: Derived properties
 
-    /// Searching (§4.5 "collapsing sections", §4.6 "search scope"): the
-    /// search text is valid. Running and History show open whatever is
-    /// remembered, the headings do not toggle, and no row can be dragged.
+    /// Searching (§4.5 "collapsing sections", §4.6 "search scope"): a
+    /// search is active (run with Enter and not ended). Every section shows
+    /// open whatever is remembered, in one frame without headings, and no
+    /// row can be dragged.
     public var isSearching: Bool { isQueryValid }
-    /// The search text is valid (`.queryValidityChanged`).
+    /// A search is active (`.queryValidityChanged`).
     public private(set) var isQueryValid = false
 
     /// The Archive view is shown (§4.6 "Archive view").
@@ -656,7 +665,7 @@ public struct UnifiedListState: Equatable, Sendable {
     /// The search field's placeholder (§4.6 "search field" / "Archive
     /// view").
     public var searchPlaceholder: String {
-        isArchiveView ? "Search archived" : "Search (2+ characters)"
+        isArchiveView ? "Search archived" : "Search"
     }
 
     /// Every row of a section, shown or not.
@@ -704,9 +713,9 @@ public struct UnifiedListState: Equatable, Sendable {
 
     /// Whether a heading is drawn open (§4.5 "collapsing sections"). While
     /// the History heading stands for the Recent heading, it is open only
-    /// while both History and Recent are. Every heading while searching.
+    /// while both History and Recent are. No heading is shown while
+    /// searching (`blocks`).
     public func isHeadingOpen(_ heading: ListHeading) -> Bool {
-        if isSearching { return true }
         if heading == .history, historyHeadingIsRecentHeading {
             return !collapsedSections.contains(.history) && !collapsedSections.contains(.recent)
         }
@@ -744,28 +753,18 @@ public struct UnifiedListState: Equatable, Sendable {
     /// "collapsing sections" / "row drag", §4.6 "search scope"): the
     /// headings shown, the frames of rows, and the `N more` line. A section
     /// without rows is not shown, heading included; a closed heading shows
-    /// alone.
+    /// alone. While searching there is no heading: one frame holds every
+    /// row.
     public var blocks: [ListBlock] {
         if isArchiveView { return archiveBlocks }
         var blocks: [ListBlock] = []
         let drag = cardDrag
         if isSearching {
-            // §4.5 "collapsing sections": the bands keep their shape while
-            // searching, without the chevron and the Running mark.
-            if !runningRows.isEmpty {
-                blocks.append(.heading(ListHeadingModel(
-                    heading: .running, style: .band, countText: "\(runningRows.count)", isCollapsible: false)))
-                blocks.append(.frame(ListFrameModel(id: .running, rows: runningRows)))
-            }
-            let history = starredRows + recentRows
-            if !history.isEmpty {
-                // §4.6 "search scope": one frame, Starred rows first; the
-                // count is both sections' rows, `first` while the cap
-                // leaves Recent rows out.
-                let count = hiddenRecentCount > 0 ? "first \(history.count)" : "\(history.count)"
-                blocks.append(.heading(ListHeadingModel(
-                    heading: .history, style: .band, countText: count, isCollapsible: false)))
-                blocks.append(.frame(ListFrameModel(id: .history, rows: history)))
+            // §4.6 "search scope": no heading; every row in one frame —
+            // Running, then Starred (the stars' order), then Recent.
+            let results = runningRows + starredRows + recentRows
+            if !results.isEmpty {
+                blocks.append(.frame(ListFrameModel(id: .searchResults, rows: results)))
                 if let more = hiddenRecentText { blocks.append(.moreLine(more)) }
             }
             return blocks
@@ -933,16 +932,16 @@ public struct UnifiedListState: Equatable, Sendable {
     }
 
     /// Whether the selection is active (§4.5 "row selection"): the keys act
-    /// on the list — the surface is key. The search field having focus does
-    /// not make it inactive: ↑ / ↓, Enter and ⌘Enter act on the list there
-    /// too. The selected row's ground is the accent tint while active and
-    /// the unemphasized selection color while not.
-    public var isSelectionActive: Bool { isSurfaceKey }
+    /// on the list — the surface is key and the search field does not have
+    /// focus (in the search field ↑ / ↓ and Enter work on the search). The
+    /// selected row's ground is the accent tint while active and the
+    /// unemphasized selection color while not.
+    public var isSelectionActive: Bool { isSurfaceKey && !isSearchFieldFocused }
 
     /// The list's key hints (§4.5 "key hints"): the right layout's list
     /// column footer, and the left side of the bottom layout's bottom panel.
-    /// The same with either focus.
-    public var footerHints: [KeyHint] { KeyHints.footer }
+    /// They follow the focus location (`KeyHints.hints`).
+    public var footerHints: [KeyHint] { KeyHints.hints(searchFieldFocused: isSearchFieldFocused) }
 
     /// The bottom panel at the bottom of the surface in the bottom layout
     /// (§4.6 "bottom panel"): the list's key hints on the left, the selected
@@ -954,7 +953,7 @@ public struct UnifiedListState: Equatable, Sendable {
     public var listBottomPanel: BottomPanelModel? {
         guard layout == .bottom else { return nil }
         let row = selectedRow
-        let shows = BottomPanelModel.showsButtons(hasSelection: row != nil)
+        let shows = BottomPanelModel.showsButtons(hasSelection: row != nil, searchFieldFocused: isSearchFieldFocused)
         return BottomPanelModel(
             hints: footerHints,
             buttons: shows ? row.map(BottomPanelButtons.init(row:)) : nil)
@@ -969,13 +968,14 @@ public struct UnifiedListState: Equatable, Sendable {
             showsMessages: !row.sessionID.isEmpty,
             primaryButton: row.primaryButton,
             branchButton: row.branchButton,
-            showsButtons: BottomPanelModel.showsButtons(hasSelection: true)
+            showsButtons: BottomPanelModel.showsButtons(hasSelection: true, searchFieldFocused: isSearchFieldFocused)
         ))
     }
 
     /// Context for `UnifiedListKeys.decide`. The focus location is the
     /// state's `isSearchFieldFocused` (the app reports it before deciding);
     /// the search text lives in the app, which passes whether it is empty.
+    /// An active search is the state's own (`isSearching`).
     public func keyContext(isPopover: Bool, hasMarkedText: Bool, hasSearchText: Bool = false) -> ListKeyContext {
         let row = selectedRow
         return ListKeyContext(
@@ -991,7 +991,8 @@ public struct UnifiedListState: Equatable, Sendable {
             hasMarkedText: hasMarkedText,
             cardDragging: cardDrag != nil,
             isArchiveView: isArchiveView,
-            hasSearchText: hasSearchText
+            hasSearchText: hasSearchText,
+            isSearchActive: isSearching
         )
     }
 
@@ -1286,8 +1287,9 @@ public struct UnifiedListState: Equatable, Sendable {
             pressContinuesHeadingClick = false
             headingClickCount = press?.clickCount ?? 1
             // Only the first click of consecutive clicks toggles, and
-            // nothing toggles while searching (Running and History show
-            // open). The Archive view has no heading that toggles.
+            // nothing toggles while searching (no heading is shown, so a
+            // click can only come from a heading drawn before the search
+            // started). The Archive view has no heading that toggles.
             guard !continues, !isSearching, !isArchiveView else { break }
             if heading == .history, historyHeadingIsRecentHeading {
                 // The History heading stands for the Recent heading: open
@@ -1533,6 +1535,9 @@ public struct UnifiedListState: Equatable, Sendable {
         case .leaveArchiveView: return handle(.leaveArchiveView)
         case .deselect: return handle(.escapeDeselect)
         case .clearSearchText: return [.clearSearchText]
+        case .submitSearch: return [.submitSearch]
+        case .olderSearchHistory: return [.browseSearchHistory(older: true)]
+        case .newerSearchHistory: return [.browseSearchHistory(older: false)]
         case .refresh: return [.refresh]
         case .increaseTextSize: return [.increaseTextSize]
         case .decreaseTextSize: return [.decreaseTextSize]

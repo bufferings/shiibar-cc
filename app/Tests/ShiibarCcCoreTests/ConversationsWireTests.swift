@@ -85,7 +85,7 @@ final class ConversationsWireTests: XCTestCase {
     }
 
     func testDecodeSearchErrorResponseReturnsNil() {
-        XCTAssertNil(ConversationSearchResult.decode(#"{"ok":false,"error":"query too short (minimum 2 characters)"}"#))
+        XCTAssertNil(ConversationSearchResult.decode(#"{"ok":false,"error":"index unavailable"}"#))
     }
 
     func testDecodeShowResponse() {

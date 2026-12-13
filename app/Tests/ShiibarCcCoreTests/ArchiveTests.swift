@@ -91,8 +91,8 @@ final class ArchiveStateTests: XCTestCase {
         var s = state(stars: ["b"], archived: ["c"])
         s.handle(.queryValidityChanged(true))
         s.handle(.historyDelivered([UL.summary("c"), UL.summary("b"), UL.summary("a")], isFiltered: true))
-        XCTAssertEqual(frameRows(s, .history), ["b", "a"])
-        XCTAssertEqual(s.headings.map(\.countText), ["2"])
+        XCTAssertEqual(frameRows(s, .searchResults), ["b", "a"])
+        XCTAssertEqual(s.headings, [], "no heading while searching")
     }
 
     /// §9: the Recent cap applies after the archived conversations are
@@ -333,7 +333,7 @@ final class ArchiveStateTests: XCTestCase {
         var closed = archiveView()
         XCTAssertTrue(closed.handle(.surfaceHidden).contains(.restoreListScroll))
         XCTAssertFalse(closed.isArchiveView)
-        XCTAssertEqual(closed.searchPlaceholder, "Search (2+ characters)")
+        XCTAssertEqual(closed.searchPlaceholder, "Search")
     }
 
     /// The band's second click of a double-click does nothing — the first
