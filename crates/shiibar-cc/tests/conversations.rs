@@ -101,6 +101,7 @@ fn start_daemon(home: &Path) {
                         sessions_dir: claude.join("sessions"),
                         db_path: state_dir.conversations_db(),
                         probe: Box::new(NoLiveness),
+                        home_dir: Some("/Users/example".to_string()),
                     },
                     Logger::new(Level::Error),
                 ),
@@ -224,6 +225,14 @@ fn binary_search_json_has_the_contract_fields() {
     assert_eq!(conv["live"], false);
     // §4.4: head (first line) of the LAST human utterance.
     assert_eq!(conv["last_prompt"], "the last prompt");
+    // §4.4: the latest occurrence of a term in the messages.
+    assert_eq!(conv["excerpt"], "find this marker");
+
+    // Browse has no excerpt: the key is left out.
+    let out = run_binary(home.path(), &["search", "--json"]);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    let v: serde_json::Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert!(v["conversations"][0].get("excerpt").is_none());
 }
 
 #[test]

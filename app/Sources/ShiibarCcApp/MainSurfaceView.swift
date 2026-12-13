@@ -60,6 +60,14 @@ struct MainSurfaceView: View {
             if layout == .right {
                 Rectangle().fill(SurfaceColors.line).frame(height: 1)
             }
+            if layout == .bottom, let line = model.searchResultsLine {
+                // §4.6 "search field": above the list and the bottom pane,
+                // so it shows in every step of the pane (a maximized pane's
+                // band sits under it).
+                SearchResultsLineView(line: line)
+                    .frame(width: width)
+                    .background(listBackground)
+            }
             PaneSplitView(
                 model: model,
                 columnWidth: model.listColumnWidth,
@@ -97,17 +105,28 @@ struct MainSurfaceView: View {
         case .noSelection:
             if layout == .bottom {
                 // §4.5: the title row says so, with its ⌄ / ⌃.
-                VStack(spacing: 0) {
-                    BottomPaneTitleRow(model: model, title: .noSelection)
-                    Spacer(minLength: 0)
+                GeometryReader { proxy in
+                    VStack(spacing: 0) {
+                        BottomPaneTitleRow(model: model, title: .noSelection)
+                        // §4.5 "bottom pane": only while the pane has room.
+                        if scale.bottomPaneFitsMatchRow(paneHeight: proxy.size.height) {
+                            PaneMatchRowView(model: model, layout: layout)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(width: proxy.size.width, height: proxy.size.height)
                 }
             } else {
                 // §4.5: the right layout without a selection — only the
-                // centered line.
-                Text(ConversationPaneContent.noSelectionText)
-                    .font(.system(size: scale.centeredLineFont))
-                    .foregroundStyle(SurfaceColors.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // centered line, under the empty match row while a search
+                // is active (§4.6 "hit navigation").
+                VStack(spacing: 0) {
+                    PaneMatchRowView(model: model, layout: layout)
+                    Text(ConversationPaneContent.noSelectionText)
+                        .font(.system(size: scale.centeredLineFont))
+                        .foregroundStyle(SurfaceColors.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         case .hidden:
             // The bottom pane is minimized: only the band shows.

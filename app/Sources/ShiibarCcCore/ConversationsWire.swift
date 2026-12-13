@@ -8,10 +8,12 @@
 import Foundation
 
 /// One row of a `conversations_search` response
-/// (`{"session_id","cwd","title","updated_at","live","last_prompt"}`, §4.2).
+/// (`{"session_id","cwd","title","updated_at","live","last_prompt","excerpt"?}`, §4.2).
 /// `title` is nullable — the folder-label fallback is the display side's job
 /// (§4.6). `last_prompt` is the first line (80 chars) of the last human
 /// message, null when there is none; a missing key also decodes to nil.
+/// `excerpt` is present only in a search with a query whose terms occur in
+/// the messages (§4.6 "search").
 public struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
     public let sessionID: String
     public let cwd: String?
@@ -20,6 +22,9 @@ public struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
     public let live: Bool
     /// Line 3 of a History row (§4.6): the last prompt the user sent.
     public let lastPrompt: String?
+    /// Line 3 of the row while searching, when present (§4.6 "search
+    /// scope"): the messages' text around the latest occurrence of a term.
+    public let excerpt: String?
 
     public var id: String { sessionID }
 
@@ -30,6 +35,7 @@ public struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
         case updatedAt = "updated_at"
         case live
         case lastPrompt = "last_prompt"
+        case excerpt
     }
 
     public init(
@@ -38,7 +44,8 @@ public struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
         title: String?,
         updatedAt: Int64,
         live: Bool,
-        lastPrompt: String? = nil
+        lastPrompt: String? = nil,
+        excerpt: String? = nil
     ) {
         self.sessionID = sessionID
         self.cwd = cwd
@@ -46,6 +53,7 @@ public struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
         self.updatedAt = updatedAt
         self.live = live
         self.lastPrompt = lastPrompt
+        self.excerpt = excerpt
     }
 }
 

@@ -310,9 +310,16 @@ public struct UnifiedListRow: Equatable, Identifiable, Sendable {
     /// Whether `labelLine` ends with the faint `running` mark (§4.6) — lets
     /// the view style that trailing word; it is already part of `labelLine`.
     public let showsRunningMark: Bool
-    /// The row's bottom line: the last prompt, newlines already replaced by
-    /// spaces. nil = draw an empty line so row heights stay equal.
+    /// The last prompt, newlines already replaced by spaces (a Running
+    /// row's `task`). nil = none.
     public let lastPrompt: String?
+    /// The search result's excerpt of the messages (§4.6 "search scope"),
+    /// one line; nil when the shown result has none.
+    public let excerpt: String?
+    /// The row's bottom line: the excerpt while the shown search result
+    /// has one, else the last prompt. nil = draw an empty line so row
+    /// heights stay equal.
+    public var bottomLine: String? { excerpt ?? lastPrompt }
     public let symbol: RowColumnSymbol
     /// The more button's menu (§4.6 "Archive"); empty on a Running row,
     /// which has no more button.
@@ -348,7 +355,8 @@ public struct UnifiedListRow: Equatable, Identifiable, Sendable {
         branchButton: RowButton,
         headerTitle: String,
         headerLabelAndElapsed: String,
-        menuItems: [RowMenuItem] = []
+        menuItems: [RowMenuItem] = [],
+        excerpt: String? = nil
     ) {
         self.id = id
         self.section = section
@@ -361,6 +369,7 @@ public struct UnifiedListRow: Equatable, Identifiable, Sendable {
         self.labelLine = labelLine
         self.showsRunningMark = showsRunningMark
         self.lastPrompt = lastPrompt
+        self.excerpt = excerpt
         self.symbol = symbol
         self.menuItems = menuItems
         self.primaryButton = primaryButton
@@ -378,7 +387,7 @@ public struct UnifiedListRow: Equatable, Identifiable, Sendable {
             showsRunningMark: showsRunningMark, lastPrompt: lastPrompt, symbol: symbol,
             primaryButton: primaryButton.disabled(), branchButton: branchButton.disabled(),
             headerTitle: headerTitle, headerLabelAndElapsed: headerLabelAndElapsed,
-            menuItems: menuItems
+            menuItems: menuItems, excerpt: excerpt
         )
     }
 
@@ -394,7 +403,7 @@ public struct UnifiedListRow: Equatable, Identifiable, Sendable {
             primaryButton: primaryButton.applying(availability),
             branchButton: branchButton.applying(availability),
             headerTitle: headerTitle, headerLabelAndElapsed: headerLabelAndElapsed,
-            menuItems: menuItems
+            menuItems: menuItems, excerpt: excerpt
         )
     }
 }
@@ -756,8 +765,11 @@ public enum UnifiedListBuilder {
     /// title, if any; `star` is the row's star (§4.6 "stars", decided by
     /// `runningRows`). Returns nil for an `.unknown` status (clients ignore
     /// unknown statuses — §4.2).
+    /// `excerpt`: the matched search result's excerpt (§4.6 "search
+    /// scope"), shown in place of `task` while present.
     public static func runningRow(
-        agent: Agent, title: String?, star: RunningRowStar = .unavailable, now: Int64, home: String?
+        agent: Agent, title: String?, star: RunningRowStar = .unavailable, now: Int64, home: String?,
+        excerpt: String? = nil
     ) -> UnifiedListRow? {
         guard let symbol = RowSymbol.kind(for: agent.status) else { return nil }
         let label = CwdLabel.format(cwd: agent.cwd, home: home)
@@ -784,7 +796,8 @@ public enum UnifiedListBuilder {
             primaryButton: primary,
             branchButton: branch,
             headerTitle: agent.sessionId.isEmpty ? rowTitle : runningTitle(agent: agent, title: title, label: label),
-            headerLabelAndElapsed: headerLabelAndElapsed(label: label, elapsedSeconds: elapsed)
+            headerLabelAndElapsed: headerLabelAndElapsed(label: label, elapsedSeconds: elapsed),
+            excerpt: excerpt.flatMap { $0.isEmpty ? nil : singleLine($0) }
         )
     }
 
@@ -856,7 +869,8 @@ public enum UnifiedListBuilder {
             branchButton: branch,
             headerTitle: title,
             headerLabelAndElapsed: headerLabelAndElapsed(label: label, elapsedSeconds: elapsed),
-            menuItems: menu
+            menuItems: menu,
+            excerpt: summary.excerpt.flatMap { $0.isEmpty ? nil : singleLine($0) }
         )
     }
 
@@ -887,6 +901,12 @@ public enum UnifiedListBuilder {
             uniquingKeysWith: { first, _ in first }
         )
         let resultIDs = Set((results ?? []).map(\.sessionID))
+        // Excerpts come only with a query (§4.6 "search scope"); a Running
+        // row shows its result's excerpt in place of `task`.
+        let excerpts = Dictionary(
+            (isFiltered ? results ?? [] : []).compactMap { summary in summary.excerpt.map { (summary.sessionID, $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
         return agents
             .enumerated()
             .sorted { lhs, rhs in
@@ -902,7 +922,8 @@ public enum UnifiedListBuilder {
             .compactMap { agent in
                 let star = RunningRowStar.of(
                     sessionID: agent.sessionId, stars: stars, isIndexed: resultIDs.contains(agent.sessionId))
-                return runningRow(agent: agent, title: titles[agent.sessionId] ?? nil, star: star, now: now, home: home)
+                return runningRow(agent: agent, title: titles[agent.sessionId] ?? nil, star: star, now: now, home: home,
+                                  excerpt: excerpts[agent.sessionId])
             }
     }
 

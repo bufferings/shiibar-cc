@@ -89,6 +89,7 @@ final class SurfaceScaleTests: XCTestCase {
         ("layoutIcon", \.layoutIcon, 13),
         ("layoutIconLine", \.layoutIconLine, 1.5),
         ("findBarFont", \.findBarFont, 11),
+        ("paneMatchRowVertical", \.paneMatchRowVertical, 4),
         ("centeredLineFont", \.centeredLineFont, 12),
     ]
 
@@ -104,6 +105,30 @@ final class SurfaceScaleTests: XCTestCase {
             for (name, path, value) in Self.valuesAtBase {
                 XCTAssertEqual(scale[keyPath: path], value * ratio, accuracy: 1e-9, "\(name) at \(ratio * 13)")
             }
+        }
+    }
+
+    /// §9 "match row": the content is 20 at 13 and follows the text size,
+    /// but never gets lower than the OS-drawn ‹ › control (20, fixed), so
+    /// the row's height is the same with and without the control.
+    func testTheMatchRowContentHeight() {
+        XCTAssertEqual(SurfaceScale.base.paneMatchRowContentHeight, 20)
+        XCTAssertEqual(SurfaceScale(ratio: 18.0 / 13.0).paneMatchRowContentHeight, 20 * 18 / 13, accuracy: 1e-9)
+        XCTAssertEqual(SurfaceScale(ratio: 9.0 / 13.0).paneMatchRowContentHeight, 20, "never below the control")
+    }
+
+    /// §4.5 "bottom pane": the match row shows from the height of the
+    /// title row plus the match row (29 at 13) up, at every text size; the
+    /// lowest normal step (the title row alone) leaves it out.
+    func testTheBottomPaneMatchRowThreshold() {
+        XCTAssertEqual(SurfaceScale.base.paneMatchRowHeight, 29)
+        for points in Self.textSizes {
+            let scale = SurfaceScale(ratio: points / 13)
+            let threshold = scale.bottomPaneTitleRowHeight + scale.paneMatchRowHeight
+            XCTAssertTrue(scale.bottomPaneFitsMatchRow(paneHeight: threshold), "\(points)")
+            XCTAssertTrue(scale.bottomPaneFitsMatchRow(paneHeight: threshold + 100), "\(points)")
+            XCTAssertFalse(scale.bottomPaneFitsMatchRow(paneHeight: threshold - 0.5), "\(points)")
+            XCTAssertFalse(scale.bottomPaneFitsMatchRow(paneHeight: scale.bottomPaneTitleRowHeight), "\(points)")
         }
     }
 

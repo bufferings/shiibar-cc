@@ -165,6 +165,14 @@ enum SurfaceColors {
     }
     /// A hovered row's ground (window-design.html `.row.hov`: gray at 9%).
     static let rowHover = Color.gray.opacity(0.09)
+    /// The search highlight of the list rows (§4.6 "search scope"): the
+    /// conversation pane's match highlight (`--hl` of the page:
+    /// rgba(255,213,0,.45) in light, .28 in dark).
+    static let searchHighlightNSColor = NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return NSColor(srgbRed: 1, green: 213 / 255, blue: 0, alpha: dark ? 0.28 : 0.45)
+    }
+    static let searchHighlight = Color(nsColor: searchHighlightNSColor)
     /// The reason a row cannot be dragged (`.tip`): a dark ground with light
     /// text on light, a light ground with dark text on dark.
     static let refusalTipGround = Color(nsColor: .labelColor)
@@ -481,6 +489,21 @@ struct SurfaceScale: Equatable {
     var layoutIcon: CGFloat { scaled(13) }
     var layoutIconLine: CGFloat { scaled(1.5) }
     var findBarFont: CGFloat { scaled(11) }
+    /// The conversation pane's match row (`.mrow`, §4.6 "hit navigation"):
+    /// 4 above and below its content, and the content as tall as 20 at 13
+    /// but never lower than the OS-drawn ‹ › control (20, fixed), so the
+    /// row keeps one height with and without the control.
+    var paneMatchRowVertical: CGFloat { scaled(4) }
+    var paneMatchRowContentHeight: CGFloat { max(scaled(20), 20) }
+    /// The whole match row, its 1pt line under it included.
+    var paneMatchRowHeight: CGFloat { paneMatchRowVertical * 2 + paneMatchRowContentHeight + 1 }
+    /// Whether a bottom pane `paneHeight` tall (below the band) shows the
+    /// match row (`ConversationMatchRow.fitsBottomPane`).
+    func bottomPaneFitsMatchRow(paneHeight: CGFloat) -> Bool {
+        ConversationMatchRow.fitsBottomPane(
+            paneHeight: Double(paneHeight), titleRowHeight: Double(bottomPaneTitleRowHeight),
+            matchRowHeight: Double(paneMatchRowHeight))
+    }
     /// A centered line in place of the messages (no selection, no messages,
     /// a load error).
     var centeredLineFont: CGFloat { scaled(12) }

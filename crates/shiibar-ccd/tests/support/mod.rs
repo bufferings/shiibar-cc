@@ -248,6 +248,7 @@ impl TestDaemon {
                 sessions_dir: claude_dir.join("sessions"),
                 db_path: state_dir.conversations_db(),
                 probe: Box::new(SharedProbe(probe.clone())),
+                home_dir: Some("/Users/example".to_string()),
             },
             Logger::new(Level::Debug),
         );

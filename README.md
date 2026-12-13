@@ -148,8 +148,13 @@ hidden conversation back, and double-click it for the default height. The
 ⌄ / ⌃ buttons on the conversation's title row do the same one step at a
 time, and double-clicking the title row maximizes it or restores it. Each
 word of a search matches as a case-insensitive substring ("auth" finds
-"authentication"), multiple words are AND-ed, and the matches are highlighted in the
-conversation (⌘G / ⇧⌘G step through them). Star a
+"authentication") in the title, the folder name shown on the row (its last
+two path components) or the messages, and multiple words are AND-ed. While
+you search, the matches are highlighted on the rows, and a row whose
+messages match shows the text around the latest match as its last line. In
+the conversation, the matches are highlighted too, and a row under its title
+counts them ("Match 2 of 5"; ⌘G / ⇧⌘G or the ‹ › buttons step through them)
+or says "No matches in the messages". Star a
 past conversation (hover its row and click the star) to move it to Starred.
 Drag the rows in Starred to reorder them; dragging a row from Recent
 into Starred stars it where you drop it, and dragging one back to Recent

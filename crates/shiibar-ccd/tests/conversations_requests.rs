@@ -67,10 +67,12 @@ async fn search_catches_up_and_answers_the_matching_conversations() {
     assert_eq!(ids, vec!["abc-123"]);
     assert_eq!(resp.conversations[0].cwd.as_deref(), Some("/Users/example/project"));
     assert_eq!(resp.conversations[0].last_prompt.as_deref(), Some("find this marker"));
+    assert_eq!(resp.conversations[0].excerpt.as_deref(), Some("find this marker"));
 
-    // A blank query lists every conversation.
+    // A blank query lists every conversation, without excerpts.
     let all: ConversationsSearchResponse = daemon.request(&search("  ")).await.unwrap();
     assert_eq!(all.conversations.len(), 2);
+    assert!(all.conversations.iter().all(|c| c.excerpt.is_none()));
     daemon.shutdown_and_join().await;
 }
 

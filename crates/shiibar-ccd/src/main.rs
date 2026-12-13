@@ -86,6 +86,8 @@ async fn main() {
             sessions_dir: home.join(".claude/sessions"),
             db_path: state_dir.conversations_db(),
             probe: Box::new(RealLiveness),
+            // The same `$HOME` the CLI's labels use (§4.5 "display label").
+            home_dir: std::env::var("HOME").ok().filter(|h| !h.is_empty()),
         },
         logger.clone(),
     );

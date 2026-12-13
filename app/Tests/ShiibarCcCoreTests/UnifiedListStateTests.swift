@@ -177,7 +177,7 @@ final class UnifiedListStateTests: XCTestCase {
                 // search field's focus, not the key status (§4.5 "key
                 // hints", §4.6 "bottom panel").
                 XCTAssertEqual(state.footerHints,
-                               testCase.searchFieldFocused ? [.search, .history] : [.move], name)
+                               testCase.searchFieldFocused ? [.search, .history, .list] : [.move], name)
                 let buttonsShown = !testCase.searchFieldFocused
                 if columns == .listOnly {
                     XCTAssertEqual(state.listBottomPanel?.buttons != nil, buttonsShown, name)
@@ -865,17 +865,17 @@ final class UnifiedListStateTests: XCTestCase {
             Case(name: "minimized, no selection, list focus", columns: .listOnly, select: false, searchFieldFocused: false,
                  expected: [.move]),
             Case(name: "minimized, no selection, search field", columns: .listOnly, select: false, searchFieldFocused: true,
-                 expected: [.search, .history]),
+                 expected: [.search, .history, .list]),
             Case(name: "minimized, selection, list focus", columns: .listOnly, select: true, searchFieldFocused: false,
                  expected: [.move]),
             Case(name: "minimized, selection, search field", columns: .listOnly, select: true, searchFieldFocused: true,
-                 expected: [.search, .history]),
+                 expected: [.search, .history, .list]),
             Case(name: "right, selection, list focus", columns: .right, select: true, searchFieldFocused: false,
                  expected: [.move]),
             Case(name: "right, no selection, search field", columns: .right, select: false, searchFieldFocused: true,
-                 expected: [.search, .history]),
+                 expected: [.search, .history, .list]),
             Case(name: "right, selection, search field", columns: .right, select: true, searchFieldFocused: true,
-                 expected: [.search, .history]),
+                 expected: [.search, .history, .list]),
             Case(name: "right, no selection, list focus", columns: .right, select: false, searchFieldFocused: false,
                  expected: [.move]),
         ]
@@ -1289,6 +1289,7 @@ final class UnifiedListStateTests: XCTestCase {
         XCTAssertEqual(state.perform(.decreaseTextSize), [.decreaseTextSize])
         XCTAssertEqual(state.perform(.resetTextSize), [.resetTextSize])
         XCTAssertEqual(state.perform(.focusSearch), [.focusSearchField])
+        XCTAssertEqual(state.perform(.focusList), [.focusList], "Tab in the search field")
         state.handle(.rowClicked(.running(target: "t2")))
         XCTAssertEqual(state.perform(.primary), [.invoke(.jump(target: "t2"))])
     }

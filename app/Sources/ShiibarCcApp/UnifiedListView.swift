@@ -25,7 +25,9 @@ struct ListPageView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let line = model.searchResultsLine {
+            // The bottom layout places the line above the list and the pane
+            // (`MainSurfaceView`), so a maximized pane does not cover it.
+            if model.layout(of: surface) == .right, let line = model.searchResultsLine {
                 SearchResultsLineView(line: line)
             }
             ListBodyView(model: model, surface: surface)
@@ -124,34 +126,29 @@ struct RefreshButtonState: Equatable {
 }
 
 /// What the header row shows for a surface (§4.5 "header row"). The search
-/// field fills the row up to the next element; the hit counter with ‹ ›
-/// follows it while it is shown, so the field gets shorter by the counter
-/// and a gap. A window too narrow for the field at the text size takes two
-/// rows (`WindowHeaderRows`): the traffic lights and the buttons on the
-/// first, the field and the counter on the second.
+/// field fills the row up to the buttons. A window too narrow for the field
+/// at the text size takes two rows (`WindowHeaderRows`): the traffic lights
+/// and the buttons on the first, the field on the second. The hit counter
+/// is not here: it is in the conversation pane's match row (§4.6 "hit
+/// navigation").
 struct HeaderRowLayout: Equatable {
     enum Element: Hashable {
         case trafficLightSpace
         case searchField
-        case hitCounter
         case button(HeaderRowButton)
     }
 
     let showsTrafficLightSpace: Bool
-    let showsHitCounter: Bool
     let buttons: [HeaderRowButton]
     let isTwoRows: Bool
 
-    /// `hitCounterAvailable`: the conversation pane shows a conversation
-    /// with hits (the counter's own condition, `hitCounterAvailable(...)`).
     /// `fullScreen`: the window is in full screen, where no traffic lights
     /// sit at the row's leading edge, so the search field starts at the
     /// normal padding. `windowWidth`: the window's content width (nil =
     /// not known yet, one row); the popover ignores it and `textSize`.
-    init(surface: MainSurface, hitCounterAvailable: Bool, fullScreen: Bool = false,
+    init(surface: MainSurface, fullScreen: Bool = false,
          windowWidth: CGFloat? = nil, textSize: TextSize = .default) {
         showsTrafficLightSpace = surface == .window && !fullScreen
-        showsHitCounter = hitCounterAvailable
         buttons = HeaderRowButton.buttons(for: surface)
         if surface == .window, let windowWidth {
             isTwoRows = WindowHeaderRows.isTwoRows(
@@ -166,17 +163,8 @@ struct HeaderRowLayout: Equatable {
         var result: [Element] = []
         if showsTrafficLightSpace { result.append(.trafficLightSpace) }
         result.append(.searchField)
-        if showsHitCounter { result.append(.hitCounter) }
         result += buttons.map(Element.button)
         return result
-    }
-
-    /// The counter shows while a conversation's messages are shown with at
-    /// least one hit and no load error (§4.6 "hit navigation").
-    /// `conversationShowsMessages`: nil while the pane shows no
-    /// conversation.
-    static func hitCounterAvailable(conversationShowsMessages: Bool?, hitCount: Int, hasLoadError: Bool) -> Bool {
-        conversationShowsMessages == true && hitCount > 0 && !hasLoadError
     }
 }
 
@@ -197,25 +185,16 @@ struct HeaderRowView: View {
     private var layout: HeaderRowLayout {
         HeaderRowLayout(
             surface: surface,
-            hitCounterAvailable: HeaderRowLayout.hitCounterAvailable(
-                conversationShowsMessages: conversationShowsMessages, hitCount: model.hits.count,
-                hasLoadError: model.paneLoadError != nil),
             fullScreen: model.isFullScreen(surface),
             windowWidth: width,
             textSize: textSize)
-    }
-
-    private var conversationShowsMessages: Bool? {
-        guard case .conversation(let pane) = model.list.paneContent else { return nil }
-        return pane.showsMessages
     }
 
     var body: some View {
         let layout = self.layout
         // Rendered from `elements`, so the tested order is the drawn one.
         // ForEach identifies each element by its value: the search field is
-        // `.searchField` always, so the same field stays when the hit
-        // counter comes and goes. The row's background drags the
+        // `.searchField` always. The row's background drags the
         // window from its empty parts (paddings, gaps, the traffic-light
         // space, the first row's space between the traffic lights and the
         // buttons in two rows); the search field takes its own clicks.
@@ -264,27 +243,14 @@ struct HeaderRowView: View {
             // window-design.html `.search`: 28pt tall at 13; it and the
             // buttons (24pt at 13) follow the text size, and the row
             // centers both (§4.5 "text size").
-            // The field fills the row up to the next element and is the
-            // part that gives way, so the counter and the buttons keep
-            // their sizes and stay inside the window.
+            // The field fills the row up to the buttons and is the part
+            // that gives way, so the buttons keep their sizes and stay
+            // inside the window.
             .frame(minWidth: 0, maxWidth: .infinity)
             .frame(height: scale.searchFieldHeight)
             // window-design.html `.search.dis`: faded while a full index
             // build disables the field (§4.6).
             .opacity(model.list.isFullBuild ? 0.5 : 1)
-        case .hitCounter:
-            // §4.6 "hit navigation": the counter and ‹ ›.
-            HStack(spacing: SurfaceMetrics.headerSpacing) {
-                Text(model.hitCounterText ?? "")
-                    .foregroundStyle(SurfaceColors.secondary)
-                    .fixedSize()
-                FindNavigationControl(
-                    onPrevious: { model.navigateToOlderHit() },
-                    onNext: { model.navigateToNewerHit() }
-                )
-                .fixedSize()
-            }
-            .font(.system(size: scale.findBarFont))
         case .button(let button):
             headerButton(button)
         }
@@ -368,9 +334,8 @@ private struct HeaderElementKey: LayoutValueKey {
 /// The window header in two rows (`WindowHeaderRows`). The first row,
 /// `firstRowHeight` tall: the traffic-light space at the leading edge and
 /// the buttons at the trailing edge, `spacing` apart, centered on the row
-/// as in one row. The second row, `rowGap` below it: the search field from
-/// the leading edge, and the hit counter at the trailing edge while it is
-/// shown, `spacing` after the field.
+/// as in one row. The second row, `rowGap` below it: the search field
+/// across the whole width.
 struct WindowHeaderTwoRowLayout: Layout {
     let firstRowHeight: CGFloat
     let rowGap: CGFloat
@@ -394,23 +359,12 @@ struct WindowHeaderTwoRowLayout: Layout {
             subview.place(at: CGPoint(x: trailing, y: firstRowMidY), anchor: .leading, proposal: ProposedViewSize(size))
             trailing -= spacing
         }
-        var fieldTrailing = bounds.maxX
-        for subview in subviews {
-            switch subview[HeaderElementKey.self] {
-            case .trafficLightSpace:
-                subview.place(at: CGPoint(x: bounds.minX, y: firstRowMidY), anchor: .leading, proposal: .unspecified)
-            case .hitCounter:
-                let size = subview.sizeThatFits(.unspecified)
-                subview.place(at: CGPoint(x: bounds.maxX - size.width, y: secondRowMidY), anchor: .leading,
-                              proposal: ProposedViewSize(size))
-                fieldTrailing = bounds.maxX - size.width - spacing
-            default:
-                continue
-            }
+        for subview in subviews where subview[HeaderElementKey.self] == .trafficLightSpace {
+            subview.place(at: CGPoint(x: bounds.minX, y: firstRowMidY), anchor: .leading, proposal: .unspecified)
         }
         for subview in subviews where subview[HeaderElementKey.self] == .searchField {
             subview.place(at: CGPoint(x: bounds.minX, y: secondRowMidY), anchor: .leading,
-                          proposal: ProposedViewSize(width: max(0, fieldTrailing - bounds.minX), height: searchFieldHeight))
+                          proposal: ProposedViewSize(width: max(0, bounds.maxX - bounds.minX), height: searchFieldHeight))
         }
     }
 }
@@ -1370,6 +1324,7 @@ struct RowFrameView: View {
             ForEach(Array(frame.rows.enumerated()), id: \.element.id) { index, row in
                 RowView(
                     row: row,
+                    highlightTerms: model.highlightTerms,
                     position: RowView.Position(isFirst: index == 0, isLast: index == frame.rows.count - 1),
                     isSelected: selection == row.id,
                     isSelectionActive: list.isSelectionActive,
@@ -1575,6 +1530,10 @@ struct RowView: View {
     }
 
     let row: UnifiedListRow
+    /// The searched query's terms (§4.6 "search scope"): the label, the
+    /// title and the bottom line highlight them; none while no search is
+    /// active.
+    var highlightTerms: [String] = []
     let position: Position
     let isSelected: Bool
     /// The list has the keys (the surface is key, with either focus): the
@@ -1620,7 +1579,7 @@ struct RowView: View {
             topTrailingRadius: position.isFirst ? radius : 0)
         HStack(alignment: .center, spacing: SurfaceMetrics.rowColumnSpacing) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(row.labelLine)
+                Text(Self.highlighted(row.labelLine, spans: SearchHighlights.spans(in: row.label, terms: highlightTerms)))
                     .font(.system(size: scale.rowLabelFont))
                     .foregroundStyle(SurfaceColors.secondary)
                     .lineLimit(1)
@@ -1628,7 +1587,7 @@ struct RowView: View {
                     .frame(height: scale.rowLabelHeight)
                 // §4.5: the title is bold on every row; unreviewed is shown
                 // only by the blue dot on the status symbol.
-                Text(row.title)
+                Text(Self.highlighted(row.title, terms: highlightTerms))
                     .font(.system(size: scale.rowTitleFont, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1663,10 +1622,30 @@ struct RowView: View {
         .opacity(opacity)
     }
 
-    /// The bottom line: the last prompt, or an empty line that keeps the row height
-    /// equal (§4.5 / §4.6).
+    /// `text` with the search highlight's ground on `spans` (character
+    /// ranges, `SearchHighlights`), the conversation pane's highlight
+    /// color.
+    static func highlighted(_ text: String, spans: [Range<Int>]) -> AttributedString {
+        var attributed = AttributedString(text)
+        let characters = attributed.characters
+        let count = characters.count
+        for span in spans where span.lowerBound < count {
+            let lower = characters.index(characters.startIndex, offsetBy: span.lowerBound)
+            let upper = characters.index(characters.startIndex, offsetBy: min(span.upperBound, count))
+            attributed[lower..<upper].backgroundColor = SurfaceColors.searchHighlight
+        }
+        return attributed
+    }
+
+    static func highlighted(_ text: String, terms: [String]) -> AttributedString {
+        highlighted(text, spans: SearchHighlights.spans(in: text, terms: terms))
+    }
+
+    /// The bottom line: the search excerpt while there is one, else the
+    /// last prompt, or an empty line that keeps the row height equal (§4.5
+    /// / §4.6).
     private var promptLine: some View {
-        Text(row.lastPrompt ?? " ")
+        Text(Self.highlighted(row.bottomLine ?? " ", terms: highlightTerms))
             .font(.system(size: scale.rowPromptFont))
             .foregroundStyle(SurfaceColors.secondary)
             .lineLimit(1)

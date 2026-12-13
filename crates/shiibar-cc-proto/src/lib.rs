@@ -6,6 +6,7 @@
 //! fallback so an unrecognized value doesn't fail the whole line.
 
 pub mod codec;
+pub mod label;
 pub mod session;
 
 use serde::{Deserialize, Serialize};
@@ -519,6 +520,13 @@ pub struct ConversationSummary {
     pub updated_at: i64,
     pub live: bool,
     pub last_prompt: Option<String>,
+    /// One plain-text line of the messages around the latest occurrence of
+    /// a query term (§4.6 "search"). Only a search with a non-blank query
+    /// whose terms occur in the messages has it; the key is omitted
+    /// otherwise, and a response without it (an older daemon) reads as
+    /// None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<String>,
 }
 
 /// Response to `conversations_search` (§4.2).
@@ -1245,6 +1253,44 @@ mod tests {
             serde_json::to_string(&Request::ConversationsIndex).unwrap(),
             r#"{"cmd":"conversations_index"}"#
         );
+    }
+
+    #[test]
+    fn search_result_excerpt_is_omitted_when_absent_and_round_trips_when_present() {
+        let without = ConversationSummary {
+            session_id: "s1".into(),
+            cwd: Some("/Users/example/demo".into()),
+            title: Some("t".into()),
+            updated_at: 100,
+            live: false,
+            last_prompt: Some("p".into()),
+            excerpt: None,
+        };
+        let wire = serde_json::to_string(&without).unwrap();
+        assert_eq!(
+            wire,
+            r#"{"session_id":"s1","cwd":"/Users/example/demo","title":"t","updated_at":100,"live":false,"last_prompt":"p"}"#,
+            "browse and a match without an excerpt keep the six-field shape"
+        );
+        assert_eq!(serde_json::from_str::<ConversationSummary>(&wire).unwrap(), without);
+
+        let with = ConversationSummary {
+            excerpt: Some("\u{2026}the needle here".into()),
+            ..without
+        };
+        let wire = serde_json::to_string(&with).unwrap();
+        assert!(
+            wire.ends_with("\"last_prompt\":\"p\",\"excerpt\":\"\u{2026}the needle here\"}"),
+            "{wire}"
+        );
+        assert_eq!(serde_json::from_str::<ConversationSummary>(&wire).unwrap(), with);
+    }
+
+    #[test]
+    fn search_response_from_an_older_daemon_without_excerpt_decodes() {
+        let line = r#"{"ok":true,"conversations":[{"session_id":"s1","cwd":null,"title":null,"updated_at":1,"live":true,"last_prompt":null}]}"#;
+        let resp: ConversationsSearchResponse = serde_json::from_str(line).unwrap();
+        assert_eq!(resp.conversations[0].excerpt, None);
     }
 
     #[test]

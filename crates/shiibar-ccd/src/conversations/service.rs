@@ -169,6 +169,7 @@ fn summary(row: db::ConversationRow) -> ConversationSummary {
         updated_at: row.updated_at,
         live: row.live,
         last_prompt: row.last_prompt,
+        excerpt: row.excerpt,
     }
 }
 

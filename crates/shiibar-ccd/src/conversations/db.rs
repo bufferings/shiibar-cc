@@ -34,17 +34,27 @@ use std::time::Duration;
 // not conversations either (DESIGN.md 4.6 / 8.67); the bump rebuilds the
 // index once so such conversations registered under the earlier rule are
 // dropped.
-const SCHEMA_VERSION: i64 = 5;
+// v6: the synthetic title + folder row holds the folder's display label
+// (the last two path components, home-relative) instead of the whole cwd
+// (DESIGN.md 4.6 "search"); the bump rebuilds the index once so a term in
+// a hidden upper folder of an existing row stops matching.
+// v7: the search matches `search_text`, the text a row shows: Claude's
+// messages without their Markdown syntax, so a term only in a link target
+// or other hidden syntax no longer matches (DESIGN.md 4.6 "search"); `text`
+// keeps the message as written for `show`. The bump rebuilds the index once.
+const SCHEMA_VERSION: i64 = 7;
 
 /// Explicit SQLite lock wait (DESIGN.md §4.6: never rely on the default).
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The synthetic FTS row that makes title + cwd searchable through the
-/// same term queries as the body; `show` filters it out.
+/// The synthetic FTS row that makes the title and the folder label
+/// searchable through the same term queries as the body; `show` filters it
+/// out.
 const META_ROLE: &str = "meta";
 
-/// One `search` result row (the six public fields of §4.4 come from
-/// here).
+/// One `search` result row (the public fields of §4.4 come from here).
+/// `excerpt` is filled by the search after the rows are read
+/// (`excerpt::excerpt`); the table has no such column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConversationRow {
     pub session_id: String,
@@ -53,6 +63,16 @@ pub struct ConversationRow {
     pub updated_at: i64,
     pub live: bool,
     pub last_prompt: Option<String>,
+    pub excerpt: Option<String>,
+}
+
+/// The rows of one term's match (`Db::term_matches`): every session whose
+/// indexed text holds the term, and the messages (the synthetic title and
+/// folder row left out) that hold it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TermMatches {
+    pub sessions: HashSet<String>,
+    pub messages: Vec<(String, crate::conversations::excerpt::Candidate)>,
 }
 
 /// One `show` result.
@@ -226,7 +246,8 @@ impl Db {
                  size       INTEGER NOT NULL
              );
              CREATE VIRTUAL TABLE messages USING fts5(
-                 text,
+                 search_text,
+                 text       UNINDEXED,
                  session_id UNINDEXED,
                  seq        UNINDEXED,
                  role       UNINDEXED,
@@ -271,6 +292,8 @@ impl Db {
 
     /// Replace one conversation wholesale — its row, its FTS rows, and the
     /// progress counter — in a single per-conversation commit (§4.6).
+    /// `folder_label` is the display label of the conversation's cwd
+    /// (§4.5): the folder text the search matches.
     #[allow(clippy::too_many_arguments)]
     pub fn replace_conversation(
         &mut self,
@@ -280,6 +303,7 @@ impl Db {
         size: i64,
         updated_at: i64,
         extracted: &Extracted,
+        folder_label: Option<&str>,
         progress_done: u64,
         progress_total: u64,
     ) -> rusqlite::Result<()> {
@@ -315,16 +339,18 @@ impl Db {
                 extracted.last_prompt
             ],
         )?;
-        // Synthetic row: title + cwd share the body's search path (§4.6
-        // allows indexing them as a special role; `show` filters it).
+        // Synthetic row: the title and the folder label share the body's
+        // search path (`show` filters it). Only the label is indexed, not
+        // the whole cwd, so a term matches the folder only where the row
+        // shows it (§4.6 "search").
         let meta_text = format!(
             "{}\n{}",
             extracted.title.as_deref().unwrap_or(""),
-            extracted.cwd.as_deref().unwrap_or("")
+            folder_label.unwrap_or("")
         );
         if !meta_text.trim().is_empty() {
             tx.execute(
-                "INSERT INTO messages(text, session_id, seq, role) VALUES(?1, ?2, '-1', ?3)",
+                "INSERT INTO messages(search_text, text, session_id, seq, role) VALUES(?1, ?1, ?2, '-1', ?3)",
                 params![to_nfc(&meta_text).as_ref(), session_id, META_ROLE],
             )?;
         }
@@ -333,9 +359,14 @@ impl Db {
             // the FTS/LIKE corpus, and `show` reads it back, so the whole
             // pipeline (index, search, display, in-body hits) agrees on the
             // composed form.
+            // `search_text` is what the search matches: the text the row and
+            // the conversation pane show (Claude's Markdown syntax removed,
+            // as in the excerpt), so every result shows where it matched.
+            let text = to_nfc(&m.text);
+            let search_text = crate::conversations::excerpt::search_text(m.role.as_str(), &text);
             tx.execute(
-                "INSERT INTO messages(text, session_id, seq, role) VALUES(?1, ?2, ?3, ?4)",
-                params![to_nfc(&m.text).as_ref(), session_id, seq.to_string(), m.role.as_str()],
+                "INSERT INTO messages(search_text, text, session_id, seq, role) VALUES(?1, ?2, ?3, ?4, ?5)",
+                params![search_text, text.as_ref(), session_id, seq.to_string(), m.role.as_str()],
             )?;
         }
         write_progress(&tx, progress_done, progress_total)?;
@@ -524,13 +555,51 @@ impl Db {
             )
         } else {
             (
-                "SELECT DISTINCT session_id FROM messages WHERE text LIKE ?1 ESCAPE '\\'",
+                "SELECT DISTINCT session_id FROM messages WHERE search_text LIKE ?1 ESCAPE '\\'",
                 like_pattern(term),
             )
         };
         let mut stmt = self.conn.prepare(sql)?;
         let rows = stmt.query_map(params![param], |row| row.get::<_, String>(0))?;
         rows.collect()
+    }
+
+    /// The same match as `sessions_matching_term`, with the matching
+    /// messages: the sessions (the title and folder row included) and the
+    /// messages that hold the term, for the excerpt (§4.6 "search").
+    pub fn term_matches(&self, term: &str) -> rusqlite::Result<TermMatches> {
+        let (sql, param) = if term.chars().count() >= 3 {
+            (
+                "SELECT session_id, seq, role, text FROM messages WHERE messages MATCH ?1",
+                fts_phrase(term),
+            )
+        } else {
+            (
+                "SELECT session_id, seq, role, text FROM messages WHERE search_text LIKE ?1 ESCAPE '\\'",
+                like_pattern(term),
+            )
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params![param], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut matches = TermMatches::default();
+        for row in rows {
+            let (session_id, seq, role, text) = row?;
+            matches.sessions.insert(session_id.clone());
+            if role != META_ROLE {
+                let seq = seq.parse::<i64>().unwrap_or_default();
+                matches
+                    .messages
+                    .push((session_id, crate::conversations::excerpt::Candidate { seq, role, text }));
+            }
+        }
+        Ok(matches)
     }
 
     /// One conversation's full utterance sequence (§4.4's `show`): None
@@ -583,6 +652,7 @@ fn row_to_conversation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation
         updated_at: row.get(3)?,
         live: row.get::<_, i64>(4)? != 0,
         last_prompt: row.get(5)?,
+        excerpt: None,
     })
 }
 
@@ -711,7 +781,7 @@ mod tests {
             last_prompt: None,
             non_interactive: false,
         };
-        db.replace_conversation("s1", "/Users/example/demo/s1.jsonl", 1, 1, 1, &extracted, 1, 1)
+        db.replace_conversation("s1", "/Users/example/demo/s1.jsonl", 1, 1, 1, &extracted, Some("example/demo"), 1, 1)
             .unwrap();
         db
     }
@@ -764,5 +834,58 @@ mod tests {
         let db = db_with_message(&dir, NAVI_NFD);
         let shown = db.show("s1").unwrap().unwrap();
         assert_eq!(shown.messages[0].text, NAVI_NFC);
+    }
+
+    // ---- The search matches the shown text (4.6 "search") ----
+
+    fn db_with_messages(dir: &tempfile::TempDir, messages: &[(crate::conversations::transcript::Role, &str)]) -> Db {
+        let (mut db, _) = open_rw(&dir.path().join("test.db")).unwrap();
+        let extracted = crate::conversations::transcript::Extracted {
+            title: Some("t".to_string()),
+            cwd: Some("/Users/example/demo".to_string()),
+            messages: messages
+                .iter()
+                .map(|(role, text)| crate::conversations::transcript::Message { role: *role, text: text.to_string() })
+                .collect(),
+            last_prompt: None,
+            non_interactive: false,
+        };
+        db.replace_conversation("s1", "/Users/example/demo/s1.jsonl", 1, 1, 1, &extracted, Some("example/demo"), 1, 1)
+            .unwrap();
+        db
+    }
+
+    #[test]
+    fn a_term_only_in_a_link_target_of_claudes_message_does_not_match() {
+        // The row and the pane show the link text, not its target: a match
+        // there would list a conversation with no visible hit.
+        use crate::conversations::transcript::Role;
+        let dir = tempfile::tempdir().unwrap();
+        let db = db_with_messages(&dir, &[(Role::Assistant, "See [the advisory](https://blog.example.invalid/x) now")]);
+        assert!(!matches(&db, "blog"), "FTS path (3+ characters)");
+        assert!(!matches(&db, "bl"), "LIKE path (1-2 characters)");
+        assert!(matches(&db, "advisory"), "the link text still matches");
+        assert!(!db.term_matches("blog").unwrap().sessions.contains("s1"));
+    }
+
+    #[test]
+    fn a_url_in_the_users_message_still_matches() {
+        // The person's messages are shown as written (4.6), URL included.
+        use crate::conversations::transcript::Role;
+        let dir = tempfile::tempdir().unwrap();
+        let db = db_with_messages(&dir, &[(Role::User, "https://blog.example.invalid/x what is this?")]);
+        assert!(matches(&db, "blog"));
+        assert!(matches(&db, "bl"));
+    }
+
+    #[test]
+    fn show_returns_claudes_message_with_its_markdown() {
+        // `show` renders Markdown, so it reads the message as written, not
+        // the search text.
+        use crate::conversations::transcript::Role;
+        let dir = tempfile::tempdir().unwrap();
+        let text = "See [the advisory](https://blog.example.invalid/x)";
+        let db = db_with_messages(&dir, &[(Role::Assistant, text)]);
+        assert_eq!(db.show("s1").unwrap().unwrap().messages[0].text, text);
     }
 }

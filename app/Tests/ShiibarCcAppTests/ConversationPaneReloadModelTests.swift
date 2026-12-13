@@ -567,13 +567,13 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         let model = makeModel()
         showRunningRow(model, texts: ["needle one", "x", "needle two"])
         model.searchFor("needle")
-        XCTAssertEqual(model.hitCounterText, "2 of 2")
+        XCTAssertEqual(model.matchRow?.text, "Match 2 of 2")
         model.navigateToOlderHit()
-        XCTAssertEqual(model.hitCounterText, "1 of 2")
+        XCTAssertEqual(model.matchRow?.text, "Match 1 of 2")
         reload(model, texts: ["needle one", "x", "needle two", "needle three"], status: .working)
-        XCTAssertEqual(model.hitCounterText, "1 of 3", "N stays, M grows")
+        XCTAssertEqual(model.matchRow?.text, "Match 1 of 3", "N stays, M grows")
         reload(model, texts: ["needle one", "x", "needle two", "needle three"], status: .idle)
-        XCTAssertEqual(model.hitCounterText, "1 of 3", "unchanged messages keep the position too")
+        XCTAssertEqual(model.matchRow?.text, "Match 1 of 3", "unchanged messages keep the position too")
     }
 
     func testRenderingAgainOrHavingNoHitBeforeMovesToTheLatestHit() {
@@ -581,16 +581,16 @@ final class ConversationPaneReloadModelTests: XCTestCase {
         showRunningRow(model, texts: ["needle one", "x", "needle two"])
         model.searchFor("needle")
         model.navigateToOlderHit()
-        XCTAssertEqual(model.hitCounterText, "1 of 2")
+        XCTAssertEqual(model.matchRow?.text, "Match 1 of 2")
         reload(model, texts: ["needle one", "changed", "needle two"], status: .working)
-        XCTAssertEqual(model.hitCounterText, "2 of 2", "rendered again: the latest occurrence")
+        XCTAssertEqual(model.matchRow?.text, "Match 2 of 2", "rendered again: the latest occurrence")
 
         let fresh = makeModel()
         showRunningRow(fresh, texts: ["hello", "hi"])
         fresh.searchFor("needle")
-        XCTAssertNil(fresh.hitCounterText)
+        XCTAssertEqual(fresh.matchRow, .noMatches, "no hit: the row says so")
         reload(fresh, texts: ["hello", "hi", "needle a", "needle b"], status: .working)
-        XCTAssertEqual(fresh.hitCounterText, "2 of 2", "no hit before: the latest occurrence")
+        XCTAssertEqual(fresh.matchRow?.text, "Match 2 of 2", "no hit before: the latest occurrence")
     }
 
     func testTheElapsedTimeComesFromShowsUpdatedAt() {

@@ -62,6 +62,7 @@ impl Fixture {
             sessions_dir: self.sessions.clone(),
             db_path: self.db_path.clone(),
             probe: Box::new(probe),
+            home_dir: Some("/Users/example".to_string()),
         }
     }
 
@@ -316,7 +317,9 @@ fn transcripts_without_a_human_utterance_are_not_conversations() {
     assert_eq!(search_ids(&deps, None), vec!["real"]);
     assert!(search_ids(&deps, Some("Named")).is_empty());
     assert!(search_ids(&deps, Some("reply")).is_empty());
-    assert_eq!(search_ids(&deps, Some("example")), vec!["real"]);
+    // The folder label (`project`, home-relative) of every file is the
+    // same; only the conversation matches.
+    assert_eq!(search_ids(&deps, Some("roject")), vec!["real"]);
     let rows = run_search(&deps, Some("project"), &mut || {}).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].session_id, "real");
@@ -656,8 +659,179 @@ fn terms_match_across_title_cwd_and_body_combined() {
     fx.write_transcript("slug", "s1", &lines, 1_000);
     let deps = fx.deps();
     assert_eq!(search_ids(&deps, Some("widget keyword")), vec!["s1"]);
-    // cwd matches too (fixture cwd is /Users/example/project).
-    assert_eq!(search_ids(&deps, Some("example/project")), vec!["s1"]);
+    // The folder label matches too (fixture cwd is /Users/example/project
+    // with the home /Users/example: the label is `project`).
+    assert_eq!(search_ids(&deps, Some("widget project")), vec!["s1"]);
+}
+
+// ---------- the folder is matched by its display label ----------
+
+/// A one-exchange conversation whose lines carry `cwd`.
+fn conversation_in(cwd: &str, question: &str) -> Vec<String> {
+    let line = |kind: &str, uuid: &str, parent: &str, content: String| {
+        format!(
+            r#"{{"type":"{kind}","uuid":"{uuid}","parentUuid":{parent},"isSidechain":false,"cwd":{},"message":{{"role":"{kind}","content":{content}}}}}"#,
+            serde_json::to_string(cwd).unwrap()
+        )
+    };
+    vec![
+        line("user", "u1", "null", serde_json::to_string(question).unwrap()),
+        line("assistant", "a1", "\"u1\"", r#"[{"type":"text","text":"ok"}]"#.to_string()),
+    ]
+}
+
+#[test]
+fn a_term_only_in_a_hidden_upper_folder_does_not_match() {
+    // §4.6 "search": the folder matches by its display label (§4.5): the
+    // last two components of the home-relative path.
+    let fx = Fixture::new();
+    fx.write_transcript("slug", "deep", &conversation_in("/Users/example/work/clients/acme/app", "hello"), 1_000);
+    let deps = fx.deps();
+    assert_eq!(search_ids(&deps, Some("acme/app")), vec!["deep"]);
+    assert_eq!(search_ids(&deps, Some("app")), vec!["deep"]);
+    assert!(search_ids(&deps, Some("clients")).is_empty(), "a hidden upper folder");
+    assert!(search_ids(&deps, Some("work")).is_empty(), "a hidden upper folder");
+    assert!(search_ids(&deps, Some("example")).is_empty(), "the home directory itself");
+}
+
+#[test]
+fn a_conversation_in_the_home_directory_matches_by_the_tilde_label() {
+    let fx = Fixture::new();
+    fx.write_transcript("slug", "home", &conversation_in("/Users/example", "hello"), 1_000);
+    fx.write_transcript("slug", "other", &conversation_in("/Users/example/demo", "hello"), 900);
+    let deps = fx.deps();
+    assert_eq!(search_ids(&deps, Some("~")), vec!["home"]);
+    assert!(search_ids(&deps, Some("Users")).is_empty());
+}
+
+#[test]
+fn a_folder_outside_the_home_directory_matches_by_its_last_two_components() {
+    let fx = Fixture::new();
+    fx.write_transcript("slug", "opt", &conversation_in("/opt/build/shiibar/worktree", "hello"), 1_000);
+    let deps = fx.deps();
+    assert_eq!(search_ids(&deps, Some("shiibar/worktree")), vec!["opt"]);
+    assert!(search_ids(&deps, Some("build")).is_empty());
+}
+
+#[test]
+fn an_index_of_the_previous_schema_is_rebuilt_with_the_folder_label() {
+    // An index written while the synthetic row held the whole cwd
+    // (schema version 5): the version mismatch rebuilds it, and a term in
+    // the hidden upper folder stops matching.
+    let fx = Fixture::new();
+    fx.write_transcript("slug", "deep", &conversation_in("/Users/example/work/clients/acme/app", "hello"), 1_000);
+    let deps = fx.deps();
+    run_index(&deps, &mut |_| {}).unwrap();
+
+    let conn = rusqlite::Connection::open(&fx.db_path).unwrap();
+    conn.execute_batch(
+        "UPDATE messages SET text = 'Title\n/Users/example/work/clients/acme/app' WHERE role = 'meta';
+         UPDATE meta SET value='5' WHERE key='schema_version';",
+    )
+    .unwrap();
+    drop(conn);
+
+    let mut full_build_seen = false;
+    let rows = run_search(&deps, Some("clients"), &mut || full_build_seen = true).unwrap();
+    assert!(full_build_seen, "an older schema version must be a full build");
+    assert!(rows.is_empty(), "the rebuilt row holds the label only");
+    assert_eq!(search_ids(&deps, Some("acme")), vec!["deep"]);
+}
+
+// ---------- excerpts ----------
+
+fn excerpts(deps: &Deps, query: Option<&str>) -> Vec<(String, Option<String>)> {
+    run_search(deps, query, &mut || {})
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.session_id, r.excerpt))
+        .collect()
+}
+
+#[test]
+fn the_excerpt_is_the_latest_occurrence_across_human_and_claude_messages() {
+    let fx = Fixture::new();
+    fx.write_transcript(
+        "slug",
+        "s1",
+        &[
+            user_line("u1", None, "first needle question"),
+            assistant_line("a1", Some("u1"), "an answer with the needle again"),
+            user_line("u2", Some("a1"), "a follow-up without it"),
+        ],
+        1_000,
+    );
+    let deps = fx.deps();
+    assert_eq!(
+        excerpts(&deps, Some("needle")),
+        vec![("s1".to_string(), Some("an answer with the needle again".to_string()))]
+    );
+}
+
+#[test]
+fn the_excerpt_takes_the_latest_occurrence_of_any_term() {
+    let fx = Fixture::new();
+    fx.write_transcript(
+        "slug",
+        "s1",
+        &[
+            user_line("u1", None, "about rust"),
+            assistant_line("a1", Some("u1"), "sqlite is in this one"),
+            user_line("u2", Some("a1"), "and rust once more"),
+        ],
+        1_000,
+    );
+    let deps = fx.deps();
+    // `rust` (FTS) is latest; `sq` (LIKE) is older.
+    assert_eq!(excerpts(&deps, Some("sq rust"))[0].1.as_deref(), Some("and rust once more"));
+    // A LIKE term alone.
+    assert_eq!(excerpts(&deps, Some("sq"))[0].1.as_deref(), Some("sqlite is in this one"));
+}
+
+#[test]
+fn the_excerpt_strips_claudes_markdown_and_cuts_the_lead() {
+    let fx = Fixture::new();
+    fx.write_transcript(
+        "slug",
+        "s1",
+        &[
+            user_line("u1", None, "question"),
+            assistant_line(
+                "a1",
+                Some("u1"),
+                "## Result\n\nThe first line of a long answer goes here, and then **the needle** shows\nwith `more` text",
+            ),
+        ],
+        1_000,
+    );
+    let deps = fx.deps();
+    assert_eq!(
+        excerpts(&deps, Some("needle"))[0].1.as_deref(),
+        Some("\u{2026}here, and then the needle shows with more text")
+    );
+}
+
+#[test]
+fn a_match_only_in_the_title_or_folder_has_no_excerpt() {
+    let fx = Fixture::new();
+    let mut lines = conversation_in("/Users/example/demo/widgets", "hello there");
+    lines.push(r#"{"type":"ai-title","aiTitle":"Gadget refactor","sessionId":"s1"}"#.to_string());
+    fx.write_transcript("slug", "s1", &lines, 1_000);
+    let deps = fx.deps();
+    assert_eq!(excerpts(&deps, Some("gadget")), vec![("s1".to_string(), None)]);
+    assert_eq!(excerpts(&deps, Some("widgets")), vec![("s1".to_string(), None)]);
+    // One term in the title, one in a message: the message gives the
+    // excerpt.
+    assert_eq!(excerpts(&deps, Some("gadget hello"))[0].1.as_deref(), Some("hello there"));
+}
+
+#[test]
+fn browse_has_no_excerpt() {
+    let fx = Fixture::new();
+    fx.write_transcript("slug", "s1", &simple_conversation("needle", "ok"), 1_000);
+    let deps = fx.deps();
+    assert_eq!(excerpts(&deps, None), vec![("s1".to_string(), None)]);
+    assert_eq!(excerpts(&deps, Some("  ")), vec![("s1".to_string(), None)]);
 }
 
 #[test]
@@ -1082,6 +1256,7 @@ fn waiting_index_relays_the_holders_progress() {
             sessions_dir: sessions,
             db_path,
             probe: Box::new(FakeProbe { live: vec![] }),
+            home_dir: Some("/Users/example".to_string()),
         };
         run_index(&deps, &mut |e| {
             let _ = event_tx.send(e);
@@ -1237,6 +1412,7 @@ fn relayed_start_carries_the_builders_incremental_flag() {
             sessions_dir: sessions,
             db_path,
             probe: Box::new(FakeProbe { live: vec![] }),
+            home_dir: Some("/Users/example".to_string()),
         };
         run_index(&deps, &mut |e| {
             let _ = event_tx.send(e);
