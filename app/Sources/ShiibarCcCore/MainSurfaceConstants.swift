@@ -195,6 +195,16 @@ public enum BottomPane {
         }
     }
 
+    /// The pane block's height shown while the band is dragged to
+    /// `pointerHeight` (§4.5 "bottom pane"): it follows the pointer but
+    /// stays between the band and title row (`minimumHeight`) and the
+    /// area, so the title row is never cut. The release still reads the
+    /// pointer's height (`release`), so dragging below the title row and
+    /// releasing there minimizes.
+    public static func dragDisplayHeight(pointerHeight: Double, area: Double, minimumHeight: Double) -> Double {
+        min(max(pointerHeight, min(minimumHeight, area)), area)
+    }
+
     /// Where a divider drag released at `height` leaves the pane: minimized
     /// within `snapDistance` above `minimumHeight`, maximized within
     /// `snapDistance` of the area's top, else the normal step at that

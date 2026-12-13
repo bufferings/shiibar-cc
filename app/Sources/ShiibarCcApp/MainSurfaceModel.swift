@@ -609,6 +609,12 @@ final class MainSurfaceModel: ObservableObject {
         }
     }
 
+    /// The band was pressed (true) or the press ended or was cancelled
+    /// (false): a minimized pane shows its content while pressed.
+    func paneBandPressChanged(_ pressed: Bool) {
+        send(.paneBandPressChanged(pressed))
+    }
+
     /// A click on the minimized band: the pane opens at the remembered
     /// height.
     func paneBandClicked() {

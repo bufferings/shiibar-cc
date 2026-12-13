@@ -30,6 +30,9 @@ struct PaneSplitView<ListPart: View, PanePart: View>: View {
     /// The pane block's height while the bottom band is dragged (nil = the
     /// step's height).
     @State private var dragHeight: CGFloat?
+    /// The height the pointer asks for during the drag (not floored at the
+    /// title row); the release reads it.
+    @State private var dragPointerHeight: CGFloat?
     @State private var dragStartHeight: CGFloat = 0
     @Environment(\.surfaceScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -109,13 +112,20 @@ struct PaneSplitView<ListPart: View, PanePart: View>: View {
             // to the default height.
             DividerBandDragArea(
                 layout: .bottom,
-                onBegin: { dragStartHeight = stepHeight(area: area) },
+                onBegin: {
+                    dragStartHeight = stepHeight(area: area)
+                    model.paneBandPressChanged(true)
+                },
                 onDrag: { delta in
                     var transaction = Transaction()
                     transaction.disablesAnimations = true
                     transaction.paneChangeCause = .bandDrag
+                    let pointerHeight = min(max(dragStartHeight + CGFloat(delta), band), area)
                     withTransaction(transaction) {
-                        dragHeight = min(max(dragStartHeight + CGFloat(delta), band), area)
+                        dragPointerHeight = pointerHeight
+                        dragHeight = CGFloat(BottomPane.dragDisplayHeight(
+                            pointerHeight: Double(pointerHeight), area: Double(area),
+                            minimumHeight: Double(minimumPaneHeight)))
                     }
                 },
                 onEnd: { moved in
@@ -123,16 +133,22 @@ struct PaneSplitView<ListPart: View, PanePart: View>: View {
                     // the same change, so a release near an end moves from
                     // where it was released, and one in the middle stays.
                     withPaneChange(moved ? .bandRelease : .bandClick) {
-                        if moved, let height = dragHeight {
+                        if moved, let height = dragPointerHeight {
                             model.paneBandReleased(
                                 height: Double(height), area: Double(area), minimumHeight: Double(minimumPaneHeight))
                         } else if !moved {
                             model.paneBandClicked()
                         }
                         dragHeight = nil
+                        dragPointerHeight = nil
+                        model.paneBandPressChanged(false)
                     }
                 },
-                onCancel: { dragHeight = nil },
+                onCancel: {
+                    dragHeight = nil
+                    dragPointerHeight = nil
+                    model.paneBandPressChanged(false)
+                },
                 onDoubleClick: { model.paneBandDoubleClicked() }
             )
         }
