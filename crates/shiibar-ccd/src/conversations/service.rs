@@ -17,7 +17,7 @@
 //! `search` and `catch_up` return them to the caller, and an `index`
 //! stream (including the warming) passes them to the catch-up observer.
 
-use super::{Deps, IndexedSession, ProgressEvent, SearchError, db};
+use super::{Deps, IndexedSession, ProgressEvent, db};
 use crate::logging::Logger;
 use crate::reconcile::Sleeper;
 use crate::{log_error, log_info, worker};
@@ -29,8 +29,6 @@ use tokio::sync::{Notify, mpsc};
 /// §9: the warming runs once after the daemon starts, then this long after
 /// the previous warming finished.
 pub const WARMING_INTERVAL: Duration = Duration::from_secs(10 * 60);
-
-pub use shiibar_cc_proto::QUERY_TOO_SHORT_ERROR as QUERY_TOO_SHORT_MESSAGE;
 
 /// Called with the indexed conversations after an `index` catch-up
 /// succeeds.
@@ -64,10 +62,10 @@ impl ConversationsService {
         query: String,
     ) -> Result<(Vec<ConversationSummary>, Vec<IndexedSession>), String> {
         let deps = self.deps.clone();
-        worker::run(move || match super::run_search_with_sessions(&deps, Some(&query), &mut || {}) {
-            Ok((rows, sessions)) => Ok((rows.into_iter().map(summary).collect(), sessions)),
-            Err(SearchError::QueryTooShort) => Err(QUERY_TOO_SHORT_MESSAGE.to_string()),
-            Err(SearchError::Other(e)) => Err(e.to_string()),
+        worker::run(move || {
+            super::run_search_with_sessions(&deps, Some(&query), &mut || {})
+                .map(|(rows, sessions)| (rows.into_iter().map(summary).collect(), sessions))
+                .map_err(|e| e.to_string())
         })
         .await
     }

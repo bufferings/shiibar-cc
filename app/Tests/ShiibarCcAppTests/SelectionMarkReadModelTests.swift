@@ -115,11 +115,12 @@ final class SelectionMarkReadModelTests: XCTestCase {
         spy.markReadTimers[0].action()
         XCTAssertEqual(seenCommands, [.seen(target: jumpable)])
 
-        // Enter in the search field.
+        // Enter in the search field selects nothing, so no timer starts.
         let field = makeModel()
         open(field, agents: agents())
         XCTAssertEqual(key(field, .returnKey, searchFieldFocused: true), .consumed)
-        XCTAssertEqual(spy.markReadTimers.count, 1)
+        XCTAssertNil(field.list.selection)
+        XCTAssertTrue(spy.markReadTimers.isEmpty)
     }
 
     /// Closing the surface cancels; reopening carries no elapsed time over.
@@ -232,11 +233,12 @@ final class SelectionMarkReadModelTests: XCTestCase {
         let model = makeModel()
         open(model, agents: agents())
         model.rowClicked(.running(target: undrivable))
-        model.query = "needle"
+        model.searchFor("needle")
         XCTAssertTrue(model.list.isSearching)
         spy.focusListSurfaces = []
         model.notificationClicked(target: undrivable)
         XCTAssertEqual(model.query, "", "the search text is cleared")
+        XCTAssertNil(model.searchedQuery, "the search ends")
         XCTAssertFalse(model.list.isSearching)
         XCTAssertEqual(model.list.selection?.key, .running(target: undrivable), "a selected row stays selected")
         XCTAssertEqual(spy.focusListSurfaces, [.popover])
@@ -250,9 +252,10 @@ final class SelectionMarkReadModelTests: XCTestCase {
     func testNotificationClickForAGoneEntryOnlyOpens() {
         let model = makeModel()
         open(model, agents: agents())
-        model.query = "needle"
+        model.searchFor("needle")
         model.notificationClicked(target: "process:999")
         XCTAssertEqual(model.query, "needle")
+        XCTAssertEqual(model.searchedQuery, "needle")
         XCTAssertNil(model.list.selection)
         XCTAssertTrue(spy.markReadTimers.isEmpty)
     }

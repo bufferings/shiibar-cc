@@ -58,6 +58,12 @@ final class SurfaceScaleTests: XCTestCase {
         ("statusLineTop", \.statusLineTop, 7),
         ("panelStatusBottom", \.panelStatusBottom, 7),
         ("footerHintsTop", \.footerHintsTop, 7),
+        ("unsearchedMarkFont", \.unsearchedMarkFont, 10.5),
+        ("unsearchedMarkVerticalPadding", \.unsearchedMarkVerticalPadding, 2),
+        ("unsearchedMarkHorizontalPadding", \.unsearchedMarkHorizontalPadding, 4),
+        ("resultsLineFont", \.resultsLineFont, 11),
+        ("resultsLineSide", \.resultsLineSide, 12),
+        ("resultsLineBottom", \.resultsLineBottom, 8),
         ("footerHintsBottom", \.footerHintsBottom, 9),
         ("keyChipFont", \.keyChipFont, 10.5),
         ("keyChipVertical", \.keyChipVertical, 1),
@@ -133,8 +139,8 @@ final class SurfaceScaleTests: XCTestCase {
             for (gap, value) in zip(gaps(closed, scale), [0, 8, max(8, 6 * r), 6 * r]) {
                 XCTAssertEqual(gap, value, accuracy: 1e-9, "\(points): closed headings")
             }
-            let searching: [ListBlock] = [heading(.running, .band), frame, heading(.history, .band), frame]
-            XCTAssertEqual(gaps(searching, scale), [0, 8, 8, 8], "\(points): searching keeps the bands")
+            let searching: [ListBlock] = [frame, .moreLine("1 more")]
+            XCTAssertEqual(gaps(searching, scale), [0, 0], "\(points): searching, the frame first with no heading")
             let archive: [ListBlock] = [.archiveHeading(ArchiveHeadingModel(countText: "3")), frame, .moreLine("1 more")]
             XCTAssertEqual(gaps(archive, scale), [0, 8, 0], "\(points): the Archive view")
             let archiveEmpty: [ListBlock] = [.archiveHeading(ArchiveHeadingModel(countText: "0")), .emptyLine("x")]

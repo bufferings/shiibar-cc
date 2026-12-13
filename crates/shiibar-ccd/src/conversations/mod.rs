@@ -122,22 +122,6 @@ fn indexed_sessions(db: &db::Db) -> rusqlite::Result<Vec<IndexedSession>> {
         .collect())
 }
 
-/// `conversations search` failures (`service` turns both into the request's
-/// error).
-#[derive(Debug)]
-pub enum SearchError {
-    /// No valid term (2+ characters) in a non-empty query — exit 1, never
-    /// a silent empty result (§4.4).
-    QueryTooShort,
-    Other(anyhow::Error),
-}
-
-impl<E: Into<anyhow::Error>> From<E> for SearchError {
-    fn from(e: E) -> Self {
-        SearchError::Other(e.into())
-    }
-}
-
 /// `conversations search`: catch up, then query. `on_full_build` fires
 /// when this call starts a full build itself; the search then waits for the
 /// build to finish (§4.6). No query (None or blank) = browse = all
@@ -146,7 +130,7 @@ pub fn run_search(
     deps: &Deps,
     query: Option<&str>,
     on_full_build: &mut dyn FnMut(),
-) -> Result<Vec<db::ConversationRow>, SearchError> {
+) -> anyhow::Result<Vec<db::ConversationRow>> {
     run_search_with_sessions(deps, query, on_full_build).map(|(rows, _)| rows)
 }
 
@@ -156,10 +140,8 @@ pub fn run_search_with_sessions(
     deps: &Deps,
     query: Option<&str>,
     on_full_build: &mut dyn FnMut(),
-) -> Result<(Vec<db::ConversationRow>, Vec<IndexedSession>), SearchError> {
-    let parsed = parse_query(query.unwrap_or(""));
-    let terms = match parsed {
-        Query::TooShort => return Err(SearchError::QueryTooShort),
+) -> anyhow::Result<(Vec<db::ConversationRow>, Vec<IndexedSession>)> {
+    let terms = match parse_query(query.unwrap_or("")) {
         Query::Browse => Vec::new(),
         Query::Terms(t) => t,
     };
@@ -222,15 +204,13 @@ pub fn run_show(deps: &Deps, session_id: &str) -> anyhow::Result<Option<db::Show
 
 /// Query parsing (§4.6): trim surrounding whitespace (ASCII and ideographic
 /// — `char::is_whitespace` covers U+3000), split on whitespace, AND the
-/// terms. Terms start at 2 characters; 1-character terms are ignored; no
-/// term-count limit.
+/// terms. Every term of 1+ characters counts; no term-count limit. A
+/// non-blank query therefore always has at least one term.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Query {
     /// Blank query: browse (all conversations).
     Browse,
     Terms(Vec<String>),
-    /// Non-blank query with no valid term.
-    TooShort,
 }
 
 pub fn parse_query(query: &str) -> Query {
@@ -244,16 +224,7 @@ pub fn parse_query(query: &str) -> Query {
     if trimmed.is_empty() {
         return Query::Browse;
     }
-    let terms: Vec<String> = trimmed
-        .split_whitespace()
-        .filter(|w| w.chars().count() >= 2)
-        .map(str::to_string)
-        .collect();
-    if terms.is_empty() {
-        Query::TooShort
-    } else {
-        Query::Terms(terms)
-    }
+    Query::Terms(trimmed.split_whitespace().map(str::to_string).collect())
 }
 
 /// One transcript file found by the stat sweep.
@@ -533,17 +504,17 @@ mod tests {
     }
 
     #[test]
-    fn parse_query_ignores_one_character_terms() {
+    fn parse_query_keeps_one_character_terms() {
         assert_eq!(
             parse_query("a rust b"),
-            Query::Terms(vec!["rust".to_string()])
+            Query::Terms(vec!["a".to_string(), "rust".to_string(), "b".to_string()])
         );
-    }
-
-    #[test]
-    fn parse_query_only_short_terms_is_too_short() {
-        assert_eq!(parse_query("a b c"), Query::TooShort);
-        assert_eq!(parse_query("x"), Query::TooShort);
+        assert_eq!(parse_query("x"), Query::Terms(vec!["x".to_string()]));
+        // One multi-byte character is one term.
+        assert_eq!(
+            parse_query("\u{3000}\u{691c}\u{3000}"),
+            Query::Terms(vec!["\u{691c}".to_string()])
+        );
     }
 
     #[test]

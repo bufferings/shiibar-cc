@@ -95,6 +95,11 @@
   .search .clr::before, .search .clr::after { content:""; position:absolute; left:2.85px; top:5.4px;
     width:6.3px; height:1.2px; border-radius:1px; background:var(--cardbg); transform:rotate(45deg); }
   .search .clr::after { transform:rotate(-45deg); }
+  /* 未検索の印(.unsr): 検索欄の文字が空でなく、検索中のクエリと異なる間だけ、消去のボタンの左(間隔 6px)に表示する。
+     ↩ は 10.5px・二次色、背景は一覧の背景の色、1px の枠は行の枠の外側の線の色、角丸 4px、内側は上下 2px・左右 4px */
+  .search .unsr { margin-left:auto; flex:none; font-size:10.5px; line-height:1; padding:2px 4px; color:var(--menu-text2);
+    background:var(--cardsbg); border:1px solid var(--cardouter); border-radius:4px; }
+  .search .unsr + .clr { margin-left:0; }
   .search.dis { opacity:.5; }
   .caret { display:inline-block; width:1px; height:12px; background:var(--text); margin-left:1px; vertical-align:-2px; }
   .hb { width:24px; height:24px; flex:none; border-radius:7px; display:flex; align-items:center; justify-content:center; color:var(--menu-text2); }
@@ -150,7 +155,6 @@
   .rows .sec.sub::after { content:""; order:1; flex:1; min-width:8px; height:1px; background:var(--line); }
   .rows .sec.sub .hint { order:2; margin-left:0; }
   .rows .sec.sub .chev { order:3; margin-left:0; }
-  /* 検索中の Running と History の見出し(.plain)は、帯の形のままで、山形と Running の印を表示しない */
   /* Archive の一覧の先頭の帯(.arch): 左から、左向きの山形(14px の枠に 12px の線画)、名前、行数。右端の山形は無い */
   .rows .sec .chev.back { margin-left:0; }
   /* 見出しの案内(.hint。行のドラッグ中): 山形の左に、行数と同じ 11px・セミボールド・アクセントカラーで表示する */
@@ -172,7 +176,7 @@
   .row:last-child { border-radius:0 0 9px 9px; }
   .row:only-child { border-radius:9px; }
   /* ホバー中の行(.hov): 行の全体に淡い灰色の背景(灰色の 9%)。
-     選択中の行(.sel): 行の全体に、アクセントカラーの 16% の背景。キーの操作対象が一覧でない間(ウィンドウが key でない間。.sel.inact)は、
+     選択中の行(.sel): 行の全体に、アクセントカラーの 16% の背景。キーの操作対象が一覧でない間(検索欄にフォーカスがある間と、ウィンドウが key でない間。.sel.inact)は、
      unemphasizedSelectedContentBackgroundColor の背景。
      どちらも行ごとの枠は付けない。区切り線は、ホバー中の行と選択中の行でも表示する */
   .row.hov { background:rgba(127,127,127,.09); }
@@ -228,6 +232,10 @@
   .rc .tops { display:flex; gap:4px; }
   .rc .tm { font-size:11px; color:var(--menu-text2); line-height:1.45; white-space:nowrap; }
   .empty { padding:8px 4px; color:var(--menu-text2); font-size:12px; }
+  /* Results for の行(.rline。検索中だけ): 一覧の上(右のレイアウトでは一覧の列の上端)。一覧のスクロールに含めない。
+     11px・二次色、クエリはセミボールドで本文の色。左右 12px・下 8px の余白。1 行に収まらないときは末尾を省略する */
+  .rline { flex:none; padding:0 12px 8px; font-size:11px; color:var(--menu-text2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .rline b { font-weight:600; color:var(--text); }
 
   /* 固定フッター: 警告行 + メッセージ行 + キーの案内(右のレイアウトの左の列)。
      下のレイアウトでは、警告行とメッセージ行(.stat)の下に下部パネル(.actions)を置く */
@@ -431,14 +439,15 @@
       ウィンドウの幅ではレイアウトは変化しない</li>
     <li><strong>行のクリックは選択、実行は下部パネルのボタン</strong>: 行のクリックは、行を選択するだけである。
       Jump / Resume / Branch は、選択中の行を対象にするラベル付きのボタン 1 組だけを下部パネルに表示し、
-      行の中には配置しない。Branch と主ボタンは、下部ペインの段階を変えても移動しない。ボタン以外の実行の操作は、↩ と ⌘↩(検索欄と一覧のどちらにフォーカスがあっても同じ)と、
+      行の中には配置しない。Branch と主ボタンは、下部ペインの段階を変えても移動しない。ボタン以外の実行の操作は、一覧にフォーカスがある間の ↩ と ⌘↩ と、
       行のダブルクリック(↩ と同じく、選択した行の Jump / Resume を実行する)と、⌘ を押しながらのダブルクリック
       (⌘↩ と同じく、Branch を実行する)である
       (DESIGN.md §4.5「実行のボタン」「行のクリック」「行のダブルクリック」)</li>
     <li><strong>キーの割り当てを画面に表示する</strong>: 実行のキーは、下部パネルのボタンの中に表示する
       (<code>Resume ↩</code> / <code>Jump ↩</code> / <code>Branch ⌘↩</code>)。移動のキーは、キーの案内に表示する
       (下のレイアウトでは下部パネルの左側、右のレイアウトでは左の列のフッター)。同じキーを 2 か所に表示しない。
-      キーの案内とボタンは、検索欄にフォーカスがある間も同じである(↑ / ↓・↩・⌘↩ は、検索欄でも一覧の行を操作する)</li>
+      検索欄にフォーカスがある間は、↑ / ↓・↩・⌘↩ が一覧の行を操作しないので、キーの案内は検索欄のキー(<code>↩ Search</code> と <code>↑↓ History</code>)にし、
+      下部パネルのボタンを表示しない(DESIGN.md §4.5「キー操作」「固定フッター」)</li>
     <li><strong>会話ペインは長い文章の閲覧を主目的として構成する</strong>: 主な内容は「自分の短い依頼 →
       Claude の長い発言」の繰り返しである。どの発言にも <code>You</code> / <code>Claude</code> のラベルを付け、
       自分の発言には<strong>全幅の帯の背景</strong>を付ける。Claude の発言は
@@ -467,13 +476,19 @@
       「視差効果を減らす」が ON の間は、回転しない(挙動は DESIGN.md §4.5「見出し行」/ §4.6)</li>
     <li><strong>全画面のウィンドウ</strong>: 見出し行を画面の上端に表示する。信号機ボタンが無いので、その分の左の空きを取らず、検索欄は左端の余白から始まる。
       そのほかの並びと余白は、全画面でないウィンドウと同じ(挙動は DESIGN.md §4.5「見出し行」)</li>
-    <li>検索欄のプレースホルダは <code>Search (2+ characters)</code>。先頭に虫眼鏡のアイコン(13px・二次色)</li>
+    <li>検索欄のプレースホルダは <code>Search</code>(Archive の一覧を表示している間は <code>Search archived</code>)。先頭に虫眼鏡のアイコン(13px・二次色)</li>
     <li><strong>検索欄の形</strong>: 高さ 28px(見出し行のボタンは 24px で、上下の中心をそろえる。ウィンドウの見出し行は、検索欄の上と下の余白を同じ値にする — 12px ずつ。見出し行が 1 行のとき。DESIGN.md §4.5「文字の大きさ」)・角丸 6px・
       行の枠と同じ色の背景 + 1px の枠・左右の余白 8px・アイコンと文字の間隔 6px・文字 12px。
       背景とアイコンはアプリが描画し、その中に枠なしの入力欄を配置する(DESIGN.md §4.6「検索欄」)。
       フォーカスリング・最近の検索のメニューは表示しない。文字がある間だけ、右端に消去のボタン
       (12px の塗りつぶした円に ×)を表示する(DESIGN.md §4.6「検索欄」)。
       背景のどこをクリックしても、入力欄にフォーカスが移る</li>
+    <li><strong>未検索の印</strong>(<code>.unsr</code>): 検索欄の文字が空でなく、検索中のクエリと異なる間だけ、消去のボタンの左(間隔 6px)に <code>↩</code> を表示する。
+      ↩ は 10.5px・二次色で、一覧の背景の色の背景、行の枠の外側の線の色の 1px の枠、角丸 4px、内側は上下 2px・左右 4px。
+      ツールチップは <code>Press Return to search</code>。入力した文字は、印の下に入らない(DESIGN.md §4.6「検索欄」の「未検索の印」)</li>
+    <li><strong><code>Results for</code> の行</strong>(<code>.rline</code>): 検索中だけ、一覧の上に <code>Results for “&lt;クエリ&gt;” · &lt;N&gt;</code> を表示する(右のレイアウトでは一覧の列の上端)。
+      11px・二次色で、クエリはセミボールドの本文の色。左右 12px・下 8px の余白。1 行に収まらないときは末尾を省略する
+      (クエリと N の意味は DESIGN.md §4.6「検索欄」の「<code>Results for</code> の行」)</li>
     <li><strong>Open in window</strong>(ポップオーバーの見出し行。ツールチップ <code>Open in window</code>): ウィンドウの枠のアイコン。
       静止時は背景なし。ホバー中と押している間は、灰色の背景を表示する(下記の ⌄ と同じ)</li>
     <li><strong>Open in popover</strong>(ウィンドウの見出し行。ツールチップ <code>Open in popover</code>): 上の辺の近くにメニューバーの線があり、
@@ -496,7 +511,7 @@
   <div class="mock">
     <figure>
       <div class="app strip side"><div class="hrow">
-        <span class="search"><svg class="ic s13"><use href="#i-search"/></svg>Search (2+ characters)</span>
+        <span class="search"><svg class="ic s13"><use href="#i-search"/></svg>Search</span>
         <span class="hb"><svg class="ic"><use href="#i-refresh"/></svg></span>
         <span class="hb"><svg class="ic"><use href="#i-window"/></svg></span>
         <span class="hb chip"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
@@ -506,7 +521,7 @@
     <figure>
       <div class="app strip side"><div class="hrow">
         <span class="tls"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></span>
-        <span class="search"><svg class="ic s13"><use href="#i-search"/></svg>Search (2+ characters)</span>
+        <span class="search"><svg class="ic s13"><use href="#i-search"/></svg>Search</span>
         <span class="hb"><svg class="ic"><use href="#i-refresh"/></svg></span>
         <span class="lay"><span class="on"><svg class="ic s13"><use href="#i-pane-right"/></svg></span><span><svg class="ic s13"><use href="#i-pane-bottom"/></svg></span></span>
         <span class="hb"><svg class="ic"><use href="#i-popover"/></svg></span>
@@ -514,6 +529,15 @@
         <span class="hb chip"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
       </div></div>
       <figcaption>ウィンドウの見出し行(右のレイアウトを選択している)</figcaption>
+    </figure>
+    <figure>
+      <div class="app strip side"><div class="hrow">
+        <span class="search"><svg class="ic s13"><use href="#i-search"/></svg><span><span class="q">tag menu</span><span class="caret"></span></span><span class="unsr">↩</span><span class="clr"></span></span>
+        <span class="hb"><svg class="ic"><use href="#i-refresh"/></svg></span>
+        <span class="hb"><svg class="ic"><use href="#i-window"/></svg></span>
+        <span class="hb chip"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
+      </div></div>
+      <figcaption>ポップオーバーの見出し行 · 未検索の印(検索欄の文字「tag menu」は、まだ検索していない。Enter で検索すると、印は消える)</figcaption>
     </figure>
     <figure>
       <div class="app strip side" style="width:auto"><div class="hrow" style="padding:10px">
@@ -574,7 +598,7 @@
       Starred に行が無い間は、Recent の見出しも表示せず、History の見出しのすぐ下に Recent の行の枠を表示する。
       この間は、History の見出しが、Recent の見出しと同じ行数を表示する(<code>History 85</code>、<code>History first 100</code>)。
       Starred と Recent のどちらにも行が無い間は、History の見出しも表示しない(DESIGN.md §4.5「一覧は 3 つの区画」)。
-      検索中の見出しと行数は、下記の検索中の図と「区画の開閉と行のドラッグ」の「検索中の見出し」のとおりである</li>
+      検索中は、どの見出しも表示しない(下記の検索中の図と「区画の開閉と行のドラッグ」の「検索中の一覧」)</li>
     <li><strong>区画の行は、1 つの枠の中に並べる</strong>: 枠は、角丸 10px・1px の枠線・背景を持つ。行と行の間に隙間は無く、
       1px の区切り線で区切る。区切り線は、どの行の間も、枠の内側の左端から右端(枠線の内側)までの線で、
       色は <code>separatorColor</code> で、枠線より淡い(下記「実装ノート」)。行ごとの枠は無い(DESIGN.md §4.5「一覧は 3 つの区画」)</li>
@@ -617,15 +641,15 @@
       ポップオーバーまたはウィンドウが key でなかった場合の、何もないところのクリックは、key にするだけで、選択を解除しない(DESIGN.md §4.5「選択の解除」)</li>
     <li><strong>ホバーと選択</strong>: どちらも、<strong>行の全体の背景の色</strong>で示す(行ごとの枠は付けない)。
       ホバー中の行は<strong>淡い灰色の背景</strong>にする(どの区画の行も同じ。行のドラッグ中は付けない。DESIGN.md §4.5「行のクリック」)。
-      選択中の行は、キーの操作対象が一覧である間(検索欄にフォーカスがある間を含む)は<strong>アクセントカラーの 16% の背景</strong>にする。キーの操作対象が一覧でない間
-      (ウィンドウが key でない間)は、<code>unemphasizedSelectedContentBackgroundColor</code> の背景にする(DESIGN.md §4.5「行の選択」)。ホバーの背景は、選択の背景より淡い色にする。
+      選択中の行は、キーの操作対象が一覧である間は<strong>アクセントカラーの 16% の背景</strong>にする。キーの操作対象が一覧でない間
+      (検索欄にフォーカスがある間と、ウィンドウが key でない間)は、<code>unemphasizedSelectedContentBackgroundColor</code> の背景にする(DESIGN.md §4.5「行の選択」)。ホバーの背景は、選択の背景より淡い色にする。
       選択中の行は、ホバーしても背景の色を変更しない。枠の最初の行と最後の行の背景は、枠の角丸の内側に収める。
       区切り線は、ホバー中の行と選択中の行でも表示する(区切り線の左端は、選択中の背景の左端とそろう)。文字・経過時間・状態記号・スターの色は、
       選択中も変更しない。選択している行は 0 行または 1 行で、
       利用者が行を選択するまでは、どの行も選択していない(DESIGN.md §4.5「行の選択」)。見出しとフッターにはホバーの表示を付けない</li>
     <li><strong>固定フッター</strong>(スクロールに含めない): 下のレイアウトでは、帯と下部ペインの下に、上から警告行、メッセージ行、<strong>下部パネル</strong>を配置する。
       下部パネルは、左側にキーの案内、右側に選択中の行の Branch と主ボタンを配置する。
-      行を選択していない間は、キーの案内だけを表示する(パネルの高さは変わらない)。
+      行を選択していない間と、検索欄にフォーカスがある間は、キーの案内だけを表示する(パネルの高さは変わらない)。
       下部パネルの上端は 1px の区切り線(下記「固定フッター」「下部パネルの状態」)。右のレイアウトのフッターは、下記「右のレイアウト」</li>
     <li>UI 文言は英語。行の内容(依頼文・許可内容・タイトル)は利用者のデータをそのまま表示する</li>
   </ul>
@@ -633,7 +657,7 @@
     <figure>
       <div class="app pop"><div class="clip">
         <div class="hrow">
-          <span class="search"><svg class="ic s13"><use href="#i-search"/></svg>Search (2+ characters)</span>
+          <span class="search"><svg class="ic s13"><use href="#i-search"/></svg>Search</span>
           <span class="hb"><svg class="ic"><use href="#i-refresh"/></svg></span>
           <span class="hb"><svg class="ic"><use href="#i-window"/></svg></span>
           <span class="hb chip"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
@@ -673,27 +697,24 @@
           <span class="hb"><svg class="ic"><use href="#i-window"/></svg></span>
           <span class="hb chip"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
         </div>
+        <div class="rline">Results for “<b>tag</b>” · 4</div>
         <div class="rows">
-          <div class="sec plain"><b>Running</b><span>1</span></div>
           <div class="group">
             <div class="row"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Archive finished tasks</span><span class="lp">Keep each tag when a task is archived</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg><use href="#s-glyph"/></svg></span></span><span class="tm">2m</span></span></div>
-          </div>
-          <div class="sec plain"><b>History</b><span>3</span></div>
-          <div class="group">
-            <div class="row sel"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Filter tasks in the menu</span><span class="lp">複数のタグを同時に指定できる? 一覧が長くなってきたので絞り込みたい</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">3h</span></span></div>
+            <div class="row sel inact"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Filter tasks in the menu</span><span class="lp">複数のタグを同時に指定できる? 一覧が長くなってきたので絞り込みたい</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">3h</span></span></div>
             <div class="row"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">検索の応答が遅い件</span><span class="lp">遅いクエリのログを見せて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">2d</span></span></div>
             <div class="row"><span class="rt"><span class="lb">example/infra</span><span class="tt">Docker image naming</span><span class="lp">Keep the registry prefix as it is</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">1w</span></span></div>
           </div>
         </div>
         <div class="divider"></div>
-        <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
+        <div class="actions"><div class="hints"><span><span class="k">↩</span>Search</span><span><span class="k">↑↓</span>History</span></div><span class="btn sec ph">Branch<span class="kc">⌘↩</span></span><span class="btn ph">Resume<span class="kc">↩</span></span></div>
       </div></div>
       <figcaption>ポップオーバー · 検索中(「tag」)。下部ペインは最小化している。行の形は検索していないときと同じで、ヒットの抜粋も件数も
-        表示しない。3 行目は最後の発話のままである。Running と History の見出しは、帯の形のままで、
-        山形を表示しない。History の見出しの下の 1 つの枠の中に、Starred の行(利用者が決めた順序)、Recent の行(新しい順)の順に表示し、
-        Starred と Recent の見出しは表示しない。見出しの行数は、表示している行の数である(History は、Starred の行と Recent の行の合計)。
-        スター付きの行を選択している。検索欄にフォーカスがある間も、選択中の行の背景はアクセントカラーで、
-        キーの案内は <code>↑↓ Move</code>、下部パネルにボタンを表示する(検索欄で ↑ / ↓ を押すと選択が移動し、↩ で Resume を実行する)</figcaption>
+        表示しない。3 行目は最後の発話のままである。見出しは 1 つも表示せず、1 つの枠の中に、Running の行、
+        Starred の行(利用者が決めた順序)、Recent の行(新しい順)の順に表示する。
+        一覧の上の <code>Results for</code> の行は、検索中のクエリと、表示している行の数(Running を含む)を示す。
+        スター付きの行を選択していて、検索欄にフォーカスがある。この間は、選択中の行の背景を灰色(<code>unemphasizedSelectedContentBackgroundColor</code>)にし、
+        キーの案内は <code>↩ Search</code> と <code>↑↓ History</code> で、下部パネルにボタンを表示しない(パネルの高さは変わらない)</figcaption>
     </figure>
   </div>
 
@@ -805,10 +826,9 @@
     <li><strong>Running の印</strong>: Running を閉じている間、名前の前に直径 7px の点を表示する。waiting の行があるときは、オレンジの点
       (waiting の状態記号と同じ色)、waiting の行が無くて未確認の行があるときは、青の点(未確認の点と同じ色)である。
       どちらの行も無いときは、表示しない</li>
-    <li><strong>検索中の見出し</strong>: Running と History の見出しは、帯の形のままで、山形と Running の印を表示しない。
-      Starred と Recent の見出しは表示しない。
-      行数は、表示している行の数である(History の見出しは、Starred の行と Recent の行の合計を表示する。
-      図は上記「一覧のページ」の検索中の図)</li>
+    <li><strong>検索中の一覧</strong>: 見出しを 1 つも表示せず、Running の行、Starred の行、Recent の行を、この順に 1 つの枠の中に表示する。
+      見出しが無いので、開閉の操作は無い。表示している行の数は、一覧の上の <code>Results for</code> の行が示す
+      (図は上記「一覧のページ」の検索中の図)</li>
     <li><strong>文字の大きさとの連動</strong>: 帯の高さ(上端と下端の線を除く)、文字と線の見出しの上下の間隔と内側の上下、山形、Running の印、行の内側の上下は、文字の大きさに比率で連動する。
       帯の上と下の間隔(8px)、左右の余白、見出しの中の要素の左右の間隔、角丸、枠線と区切り線の太さは固定である(DESIGN.md §4.5「文字の大きさ」)</li>
     <li><strong>ドラッグ中の行</strong>: 元の行は、その場に残して不透明度 0.35 で表示する。ドラッグの開始で行を選択するので、
@@ -1037,21 +1057,22 @@
       </ul></li>
     <li><strong>キーの案内</strong>(二次色 11px・常に表示する): キーの表記はモノスペースの小さなチップ、
       その右に動作の名前。下のレイアウトでは下部パネルの左側(下部ペインのどの段階でも同じ)、
-      右のレイアウトでは左の列のフッターに表示する。キーの案内は移動のキーだけを示す
-      (実行のキーは、下部パネルのボタンの中に表示する)。表示する組み合わせは、どちらのレイアウトでも次のとおりである
-      (DESIGN.md §4.5「固定フッター」。検索欄にフォーカスがある間も同じ):
+      右のレイアウトでは左の列のフッターに表示する。キーの案内は、フォーカスの位置で有効なキーを示す
+      (行の実行のキーは、下部パネルのボタンの中に表示する)。表示する組み合わせは、どちらのレイアウトでも次のとおりである
+      (DESIGN.md §4.5「固定フッター」):
       <ul>
-        <li><code>↑↓ Move</code></li>
+        <li>一覧にフォーカスがある間: <code>↑↓ Move</code></li>
+        <li>検索欄にフォーカスがある間: <code>↩ Search</code> <code>↑↓ History</code></li>
       </ul></li>
     <li><strong>表示していない会話の数</strong>: Recent の行が上限(DESIGN.md §9)を超えたときは、
       Recent の行の枠の下に 1 行(二次色 12px・中央寄せ。枠の下端との間隔は 6px)— <code>242 more — search to narrow down</code>
-      (有効なクエリの結果を表示している間は <code>242 more — refine your search</code>)。この行は、枠の外に表示し、枠の中の行にしない。
+      (検索の結果を表示している間は <code>242 more — refine your search</code>)。この行は、枠の外に表示し、枠の中の行にしない。
       この間、Recent の見出しは <code>Recent first 100</code> である(<code>first 100</code> は、行数と同じ二次色。
       History の見出しが Recent の行数を表示している間は <code>History first 100</code>)。
-      検索中は、Starred の行と Recent の行を並べた枠の下に表示し、History の見出しの行数の位置は、<code>first</code> と、表示している行の数である
+      検索中は、Running の行、Starred の行、Recent の行を並べた枠の下に表示する
       (DESIGN.md §4.6「Recent の区画」「検索の適用範囲」)</li>
     <li><strong>空状態</strong>: どの区画にも行が無いときだけ(閉じている区画の行も、行として数える)、一覧の位置に 1 行
-      (二次色 12px)— クエリが空の結果を表示している間は <code>No conversations</code>、有効なクエリの結果を表示している間は
+      (二次色 12px)— クエリが空の結果を表示している間は <code>No conversations</code>、検索の結果を表示している間は
       <code>No matching conversations</code>(DESIGN.md §4.6「空状態」)</li>
   </ul>
   <div class="mock">
@@ -1068,15 +1089,16 @@
         <div class="actions" style="border-top:0"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec ph">Branch<span class="kc">⌘↩</span></span><span class="btn ph">Resume<span class="kc">↩</span></span></div>
         <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
         <div class="foot"><div class="hints"><span><span class="k">↑↓</span>Move</span></div></div>
+        <div class="actions"><div class="hints"><span><span class="k">↩</span>Search</span><span><span class="k">↑↓</span>History</span></div><span class="btn sec ph">Branch<span class="kc">⌘↩</span></span><span class="btn ph">Resume<span class="kc">↩</span></span></div>
       </div>
       <figcaption>キーの案内(上から: 下のレイアウトで行を選択していない / 下のレイアウトで行を選択している / 右のレイアウトの左の列のフッター。
-        どれも、検索欄と一覧のどちらにフォーカスがあっても同じ)。下のレイアウトでは下部パネルの左側に配置し、
-        行を選択していない間は、ボタンを表示しない(パネルの高さは変わらない)</figcaption>
+        ここまでは一覧にフォーカスがある / 下のレイアウトで検索欄にフォーカスがある)。下のレイアウトでは下部パネルの左側に配置し、
+        行を選択していない間と、検索欄にフォーカスがある間は、ボタンを表示しない(パネルの高さは変わらない)</figcaption>
     </figure>
     <figure>
       <div class="app strip side">
         <div class="hrow">
-          <span class="search dis"><svg class="ic s13"><use href="#i-search"/></svg>Search (2+ characters)</span>
+          <span class="search dis"><svg class="ic s13"><use href="#i-search"/></svg>Search</span>
           <span class="hb"><svg class="ic"><use href="#i-refresh"/></svg></span>
           <span class="hb"><svg class="ic"><use href="#i-window"/></svg></span>
           <span class="hb chip"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
@@ -1132,11 +1154,11 @@
           <span class="hb chip"><svg class="ic" style="stroke-width:1.6"><use href="#i-chev"/></svg></span>
         </div>
         <div class="vbody">
+          <div class="rline">Results for “<b>tag</b>” · 3</div>
           <div class="rows">
-            <div class="sec plain"><b>History</b><span>3</span></div>
             <div class="group">
-              <div class="row"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">検索の応答が遅い件</span><span class="lp">遅いクエリのログを見せて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">2d</span></span></div>
               <div class="row sel"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Filter tasks in the menu</span><span class="lp">複数のタグを同時に指定できる? 一覧が長くなってきたので絞り込みたい</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">3h</span></span></div>
+              <div class="row"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">検索の応答が遅い件</span><span class="lp">遅いクエリのログを見せて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">2d</span></span></div>
               <div class="row"><span class="rt"><span class="lb">example/infra</span><span class="tt">Docker image naming</span><span class="lp">Keep the registry prefix as it is</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">1w</span></span></div>
             </div>
           </div>
@@ -1169,7 +1191,8 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
         </div>
         <div class="actions"><div class="hints"><span><span class="k">↑↓</span>Move</span></div><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
       </div></div>
-      <figcaption>ポップオーバー · 下のレイアウト · 通常の段階。「tag」で検索した結果の 2 番目の会話を選択していて、一覧にフォーカスがある。
+      <figcaption>ポップオーバー · 下のレイアウト · 通常の段階。「tag」で検索した結果の先頭の会話(スター付き)を選択していて、一覧にフォーカスがある。
+        一覧の上に <code>Results for</code> の行を表示する。
         カウンタと ‹ › は、見出し行の検索欄と Refresh のボタンの間に表示する。
         初期位置は最新のヒットなので、カウンタは 3 of 3 になる</figcaption>
     </figure>
@@ -1177,7 +1200,7 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
       <div class="app win v">
         <div class="hrow">
           <span class="tls"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></span>
-          <span class="search"><svg class="ic s13"><use href="#i-search"/></svg>Search (2+ characters)</span>
+          <span class="search"><svg class="ic s13"><use href="#i-search"/></svg>Search</span>
           <span class="hb"><svg class="ic"><use href="#i-refresh"/></svg></span>
           <span class="lay"><span><svg class="ic s13"><use href="#i-pane-right"/></svg></span><span class="on"><svg class="ic s13"><use href="#i-pane-bottom"/></svg></span></span>
           <span class="hb"><svg class="ic"><use href="#i-popover"/></svg></span>
@@ -1274,19 +1297,16 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
         </div>
         <div class="body">
         <div class="col">
+          <div class="rline">Results for “<b>tag</b>” · 4</div>
           <div class="rows">
-            <div class="sec plain"><b>Running</b><span>1</span></div>
             <div class="group">
               <div class="row"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Archive finished tasks</span><span class="lp">Keep each tag when a task is archived</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg><use href="#s-glyph"/></svg></span></span><span class="tm">2m</span></span></div>
-            </div>
-            <div class="sec plain"><b>History</b><span>3</span></div>
-            <div class="group">
-              <div class="row sel"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Filter tasks in the menu</span><span class="lp">複数のタグを同時に指定できる? 一覧が長くなってきたので絞り込みたい</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">3h</span></span></div>
+              <div class="row sel inact"><span class="rt"><span class="lb">demo/menubar-app</span><span class="tt">Filter tasks in the menu</span><span class="lp">複数のタグを同時に指定できる? 一覧が長くなってきたので絞り込みたい</span></span><span class="rc two"><span class="tops"><span class="sym"><svg class="star on"><use href="#i-star"/></svg></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">3h</span></span></div>
               <div class="row"><span class="rt"><span class="lb">demo/api-server</span><span class="tt">検索の応答が遅い件</span><span class="lp">遅いクエリのログを見せて</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">2d</span></span></div>
               <div class="row"><span class="rt"><span class="lb">example/infra</span><span class="tt">Docker image naming</span><span class="lp">Keep the registry prefix as it is</span></span><span class="rc two"><span class="tops"><span class="sym"></span><span class="sym"><svg class="more"><use href="#i-more"/></svg></span></span><span class="tm">1w</span></span></div>
             </div>
           </div>
-          <div class="foot"><div class="hints"><span><span class="k">↑↓</span>Move</span></div></div>
+          <div class="foot"><div class="hints"><span><span class="k">↩</span>Search</span><span><span class="k">↑↓</span>History</span></div></div>
         </div>
         <div class="vdivider"></div>
         <div class="main">
@@ -1314,15 +1334,15 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
               <span class="m thumb" style="top:1%; height:98%"></span>
             </div>
           </div>
-          <div class="actions"><span class="sp"></span><span class="btn sec">Branch<span class="kc">⌘↩</span></span><span class="btn">Resume<span class="kc">↩</span></span></div>
+          <div class="actions"><span class="sp"></span><span class="btn sec ph">Branch<span class="kc">⌘↩</span></span><span class="btn ph">Resume<span class="kc">↩</span></span></div>
         </div>
         </div>
       </div>
       <figcaption>ウィンドウ · 右のレイアウト ·「tag」で検索中。
-        左の列は、検索中の一覧である(Running と History の帯は山形を表示せず、最初の帯は上端の線を引かない。History の見出しの下の 1 つの枠の中に、
-        Starred の行、Recent の行の順に表示する)。
-        検索欄にフォーカスがある間も、左の列のフッターのキーの案内は <code>↑↓ Move</code> で、右の列の下部パネルにボタンを表示し、
-        選択中の行の背景はアクセントカラーである(一覧にフォーカスがある間と同じ)。
+        左の列は、検索中の一覧である(見出しを表示せず、1 つの枠の中に、Running の行、Starred の行、Recent の行の順に表示する)。
+        左の列の上端に <code>Results for</code> の行を表示する。
+        検索欄にフォーカスがあるので、左の列のフッターのキーの案内は <code>↩ Search</code> と <code>↑↓ History</code> で、右の列の下部パネルにボタンを表示せず
+        (パネルの高さは変わらない)、選択中の行の背景は灰色である。
         見出し行はウィンドウの幅の全体を使用し、検索欄は、会話の中のヒットのカウンタと ‹ › の直前まで伸びる(カウンタを表示していない間は、Refresh のボタンの直前まで)。検索欄と Refresh のボタンの間に、会話の中のヒットのカウンタと ‹ › を表示する</figcaption>
     </figure>
   </div>
@@ -1336,8 +1356,8 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
     <li><strong>ボタンの中のショートカット</strong>: ラベルに続けて、そのボタンを実行するキーを表示する —
       主ボタンは <code>Resume ↩</code> / <code>Jump ↩</code>、Branch は <code>Branch ⌘↩</code>。
       記号はラベルより淡い色(通常のウェイト)で表示し、disabled の間も表示する。
-      Enter と ⌘Enter は、検索欄にフォーカスがある間もボタンを実行する(DESIGN.md §4.5「キー操作」)。
-      <strong>検索欄にフォーカスがある間も、行を選択していれば、ボタンを表示する</strong>(どちらのレイアウトでも同じ)</li>
+      Enter と ⌘Enter は、一覧にフォーカスがある間だけボタンを実行する(DESIGN.md §4.5「キー操作」)。
+      <strong>検索欄にフォーカスがある間は、行を選択していても、ボタンを表示しない</strong>(パネルの高さは変わらない。どちらのレイアウトでも同じ)</li>
     <li>表示する場所は、下のレイアウトの画面の下端と、右のレイアウトの右の列の下端である。
       画面に表示する実行のボタンは常に 1 組で、下部ペインの段階を変えても、Branch と主ボタンの位置と大きさは変わらない</li>
     <li>下のレイアウトでは、左側にキーの案内を配置する。右のレイアウトの右の列では、左側には何も配置しない</li>
@@ -1443,16 +1463,16 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
     </figure>
   </div>
 
-  <h2>検索(2 文字以上): ヒットの位置は会話ペインが示す</h2>
+  <h2>検索: ヒットの位置は会話ペインが示す</h2>
   <ul>
     <li>挙動の正は DESIGN.md §4.6(「検索の適用範囲」・「検索欄」・「ヒットナビゲーション」)。
       ここでは形だけを示す(モックは上記「一覧」「下のレイアウト」「右のレイアウト」の検索中の図)</li>
-    <li><strong>検索は 1 つ</strong>: 見出し行の検索欄の検索文字列が、一覧の絞り込みと、会話内のヒットの両方に
-      適用される</li>
+    <li><strong>検索は 1 つ</strong>: 検索欄の Enter で検索したクエリ(検索中のクエリ)が、一覧の絞り込みと、会話内のヒットの両方に
+      適用される。文字を入力しただけでは検索しない。検索欄の文字が検索中のクエリと異なる間は、検索欄に未検索の印を表示し、
+      検索中は、一覧の上に <code>Results for</code> の行を表示する(上記「見出し行」)</li>
     <li><strong>一覧の行の形は空クエリのときと同じ</strong>。ヒットの抜粋も件数も表示しない。
-      Running の区画も、結果に含まれる行だけになる。検索中は、Running と History を開いた状態で表示し、見出しは帯の形のままで、
-      山形と Running の印を表示しない。History の見出しの下には、Starred の行(利用者が決めた順序)と Recent の行(新しい順)を、
-      この順に、1 つの枠の中に表示し、Starred と Recent の見出しは表示しない。検索中は、行をドラッグできない</li>
+      Running の区画も、結果に含まれる行だけになる。検索中は、見出しを 1 つも表示せず、Running の行、Starred の行(利用者が決めた順序)、
+      Recent の行(新しい順)を、この順に、1 つの枠の中に表示する。検索中は、行をドラッグできない</li>
     <li>ハイライトはすべての検索語を同じ色で表示し、現在位置だけ濃くする</li>
     <li>会話の中のヒットのカウンタは macOS 標準の文書内検索の形: カウンタ <code>N of M</code> + <strong>‹ › の
       セグメンテッドコントロール</strong>(内容サイズ。ツールチップ <code>Previous match</code> / <code>Next match</code>)。
@@ -1481,32 +1501,33 @@ todo list --<span class="hl">tag</span>s urgent,work</pre>
   <h2>キー操作</h2>
   <ul>
     <li>挙動の正は DESIGN.md §4.5「キー操作」。キーの動作は、検索欄にフォーカスがあるかどうかで 2 通りに分かれる。
-      ただし、行の操作のキー(↑ / ↓・↩・⌘↩)は、検索欄にフォーカスがある間も一覧にフォーカスがある間と同じである(フォーカスは検索欄に残る)。
+      行の操作のキー(↑ / ↓・↩・⌘↩)は、一覧にフォーカスがある間だけ、一覧の行を操作する。検索欄にフォーカスがある間は、↑ / ↓ は検索の履歴をたどり、
+      ↩ は検索を実行し(フォーカスは検索欄に残る)、⌘↩ は何もしない。
       「一覧にフォーカスがある」は、検索欄にフォーカスが無い状態を指す(会話ペインにフォーカスがある場合を含む)。
       検索欄にフォーカスがある間は検索欄にカーソルを表示し、一覧にフォーカスがある間は表示しない</li>
-    <li>移動のキーはキーの案内に、実行のキー(↩ と ⌘↩)は下部パネルのボタンの中に表示する</li>
+    <li>フォーカスの位置で有効なキーはキーの案内に、行の実行のキー(↩ と ⌘↩)は下部パネルのボタンの中に表示する</li>
   </ul>
   <table class="keys">
     <tr><th>キー</th><th>検索欄にフォーカスがある間</th><th>一覧にフォーカスがある間</th></tr>
-    <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>一覧にフォーカスがある間と同じ(検索欄のカーソルは移動しない)</td><td>前後の行に選択を移動する(閉じている区画の行は対象にしない)。選択なしの間は、先頭の行を選択する</td></tr>
+    <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>検索の履歴をたどる(↑ は 1 つ古い履歴、↓ は 1 つ新しい履歴を検索欄の文字にする。検索しない)</td><td>前後の行に選択を移動する(閉じている区画の行は対象にしない)。選択なしの間は、先頭の行を選択する</td></tr>
     <tr><td><kbd>⌘↑</kbd> <kbd>⌘↓</kbd></td><td>検索欄のカーソルを移動する</td><td>下のレイアウトで、下部ペインの段階を 1 段階上げる / 下げる(タイトル行の ⌃ / ⌄ と同じ。最小化 → 通常を含む)。右のレイアウトでは何もしない</td></tr>
     <tr><td><kbd>space</kbd> <kbd>⇧space</kbd> <kbd>page up</kbd> <kbd>page down</kbd></td><td>検索欄に入力する(space)</td><td>会話ペインに会話を表示している間は、会話をスクロールする。表示していない間は何もしない</td></tr>
-    <tr><td><kbd>↩</kbd></td><td>一覧にフォーカスがある間と同じ(主ボタンが disabled の Jump である行で会話を表示する場合を除き、フォーカスは検索欄に残る)</td><td>Jump または Resume(下部パネルの主ボタンと同じ)。選択なしの間は、先頭の行を選択する(行が 1 つも無いときは何もしない)。主ボタンが disabled の Jump である行では、会話を表示する(会話ペインにフォーカスを移す。下部ペインを最小化している間は、通常の段階にしてから移す)</td></tr>
-    <tr><td><kbd>⌘↩</kbd></td><td>一覧にフォーカスがある間と同じ</td><td>Branch(下部パネルの Branch と同じ)</td></tr>
+    <tr><td><kbd>↩</kbd></td><td>検索欄の文字で検索する。文字が空のときは、検索を終了する(フォーカスは検索欄に残る)</td><td>Jump または Resume(下部パネルの主ボタンと同じ)。選択なしの間は、先頭の行を選択する(行が 1 つも無いときは何もしない)。主ボタンが disabled の Jump である行では、会話を表示する(会話ペインにフォーカスを移す。下部ペインを最小化している間は、通常の段階にしてから移す)</td></tr>
+    <tr><td><kbd>⌘↩</kbd></td><td>何もしない</td><td>Branch(下部パネルの Branch と同じ)</td></tr>
     <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>検索欄のカーソルを移動する</td><td>何もしない</td></tr>
     <tr><td>文字の入力 / <kbd>delete</kbd></td><td>検索欄に入力する</td><td>何もしない</td></tr>
     <tr><td><kbd>⌘G</kbd> <kbd>⇧⌘G</kbd></td><td>会話内の次のヒット / 前のヒット(会話ペインを表示している間だけ)</td><td>同じ</td></tr>
     <tr><td><kbd>⌘F</kbd></td><td>何もしない</td><td>検索欄にフォーカスを移す(下部ペインの段階は変更しない)</td></tr>
     <tr><td><kbd>⌘=</kbd> / <kbd>⌘+</kbd> / <kbd>⌘−</kbd> / <kbd>⌘0</kbd></td><td>文字の大きさを変更する(下記「文字の大きさ」)。どのレイアウトと段階でも同じ</td><td>同じ</td></tr>
-    <tr><td><kbd>esc</kbd></td><td>検索欄に文字があるときは、文字を消去する(フォーカスは検索欄に残る)。文字が無いときは、一覧にフォーカスがある間と同じ</td><td>行のドラッグ中は、ドラッグの取り消しだけを実行する。Archive の一覧を表示している間は、通常の一覧に戻る操作だけを実行する。それ以外では、選択中の行があれば選択を解除し、選択なしの間はポップオーバーを閉じる(ウィンドウでは何もしない)</td></tr>
+    <tr><td><kbd>esc</kbd></td><td>検索欄に文字があるとき、または検索中(検索欄の文字をキーで削除した後を含む)は、文字を消去して、検索を終了する(フォーカスは検索欄に残る)。文字が無く、検索中でもないときは、一覧にフォーカスがある間と同じ</td><td>行のドラッグ中は、ドラッグの取り消しだけを実行する。Archive の一覧を表示している間は、通常の一覧に戻る操作だけを実行する。それ以外では、選択中の行があれば選択を解除し、選択なしの間はポップオーバーを閉じる(ウィンドウでは何もしない)</td></tr>
   </table>
   <ul>
-    <li>検索欄で 2 通りに分かれるのは、文字の入力と、検索欄のカーソルを移動するキー(← / →・⌘↑ / ⌘↓)と、会話をスクロールするキー(space / ⇧space / page up / page down)と、⌘F と、検索欄に文字がある間の esc である</li>
+    <li>2 通りに分かれるのは、行の操作のキー(↑ / ↓・↩・⌘↩)と、文字の入力と、検索欄のカーソルを移動するキー(← / →・⌘↑ / ⌘↓)と、会話をスクロールするキー(space / ⇧space / page up / page down)と、⌘F と、検索欄に文字があるか検索中である間の esc である</li>
     <li><strong>一覧にフォーカスを移す操作</strong>: 行のクリック、行のドラッグの開始。
       <strong>検索欄にフォーカスを移す操作</strong>: 検索欄のクリック、⌘F</li>
     <li>Tab と ⇧Tab は標準のフォーカスの移動である(見出し行は、どのレイアウトと段階でも表示しているので、検索欄は常に移動先になる。DESIGN.md §4.5「キー操作」)</li>
-    <li>対応するボタンが disabled のとき、↩ と ⌘↩ は何もしない(主ボタンが disabled の Jump である行の ↩ を除く。選択なしの間の ↩ は先頭の行を選択し、⌘↩ は何もしない)。
-      日本語入力の変換が未確定の間は、すべてのキーを日本語入力に渡す</li>
+    <li>一覧にフォーカスがある間、対応するボタンが disabled のとき、↩ と ⌘↩ は何もしない(主ボタンが disabled の Jump である行の ↩ を除く。選択なしの間の ↩ は先頭の行を選択し、⌘↩ は何もしない)。
+      日本語入力の変換が未確定の間は、すべてのキーを日本語入力に渡す(↩ は変換の確定だけを実行し、検索しない)</li>
   </ul>
 
   <h2>Settings ウィンドウ</h2>

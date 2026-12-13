@@ -25,11 +25,37 @@ struct ListPageView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let line = model.searchResultsLine {
+                SearchResultsLineView(line: line)
+            }
             ListBodyView(model: model, surface: surface)
             if model.layout(of: surface) == .right {
                 FixedFooterView(model: model, hints: model.list.footerHints)
             }
         }
+    }
+}
+
+/// The line above the list while a search is active (§4.6 "search field"):
+/// `Results for “<query>” · <N>` — the searched query, not the field's
+/// text — in the secondary color with the query in the primary color,
+/// semibold; one line, truncated at the end.
+struct SearchResultsLineView: View {
+    let line: SearchResultsLine
+    @Environment(\.surfaceScale) private var scale
+
+    var body: some View {
+        (Text(line.prefix).foregroundColor(SurfaceColors.secondary)
+            + Text(line.query).fontWeight(.semibold).foregroundColor(.primary)
+            + Text(line.suffix).foregroundColor(SurfaceColors.secondary))
+            .font(.system(size: scale.resultsLineFont))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, scale.resultsLineSide)
+            .padding(.bottom, scale.resultsLineBottom)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(line.text)
     }
 }
 
@@ -231,7 +257,9 @@ struct HeaderRowView: View {
                 isEnabled: !model.list.isFullBuild,
                 focusToken: model.searchFocusRequests[surface] ?? 0,
                 scale: scale,
-                placeholder: model.list.searchPlaceholder
+                placeholder: model.list.searchPlaceholder,
+                searchedQuery: model.searchedQuery,
+                onClear: { model.clearSearch() }
             )
             // window-design.html `.search`: 28pt tall at 13; it and the
             // buttons (24pt at 13) follow the text size, and the row
@@ -1215,20 +1243,13 @@ struct SectionHeaderView: View {
         }
     }
 
-    /// While searching the chevron is not shown; its box keeps its place.
     private var chevron: some View {
-        Group {
-            if heading.isCollapsible {
-                SurfaceIconView(
-                    icon: heading.isOpen ? .chevronDown : .chevronRight,
-                    size: scale.sectionChevronIcon,
-                    lineWidth: scale.sectionChevronLine)
-                    .foregroundStyle(SurfaceColors.secondary)
-            } else {
-                Color.clear
-            }
-        }
-        .frame(width: scale.sectionChevronBox, height: scale.sectionChevronBox)
+        SurfaceIconView(
+            icon: heading.isOpen ? .chevronDown : .chevronRight,
+            size: scale.sectionChevronIcon,
+            lineWidth: scale.sectionChevronLine)
+            .foregroundStyle(SurfaceColors.secondary)
+            .frame(width: scale.sectionChevronBox, height: scale.sectionChevronBox)
     }
 
     /// Starred and Recent (`.sec.sub`): the name, the count, a 1pt line in

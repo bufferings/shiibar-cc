@@ -35,17 +35,20 @@ final class ConversationsSearchInputTests: XCTestCase {
     }
 
     /// §4.6: the clear button empties the field through the same handler as
-    /// a keyboard edit and puts focus in the field. Built without a window:
-    /// focus is checked with a spy in place of `makeFirstResponder`.
-    func testClearButtonEmptiesTheFieldAndRequestsFocus() {
+    /// a keyboard edit, ends the search (`onClear`) and puts focus in the
+    /// field. Built without a window: focus is checked with a spy in place
+    /// of `makeFirstResponder`.
+    func testClearButtonEmptiesTheFieldEndsTheSearchAndRequestsFocus() {
         var bound = ""
+        var clears = 0
         let binding = Binding(get: { bound }, set: { bound = $0 })
-        let field = ConversationsSearchField(text: binding, isEnabled: true, focusToken: 0)
+        let field = ConversationsSearchField(
+            text: binding, isEnabled: true, focusToken: 0, onClear: { clears += 1 })
         let coordinator = field.makeCoordinator()
         let view = SearchFieldView()
         view.textField.delegate = coordinator
         coordinator.view = view
-        view.onTextCleared = { coordinator.handleTextChange("", isComposing: false) }
+        view.onTextCleared = { coordinator.textCleared() }
         var focusRequests = 0
         view.focusTextField = { requested in
             XCTAssertTrue(requested === view)
@@ -67,6 +70,7 @@ final class ConversationsSearchInputTests: XCTestCase {
 
         XCTAssertEqual(view.textField.stringValue, "")
         XCTAssertEqual(bound, "", "the empty text reaches the binding")
+        XCTAssertEqual(clears, 1, "the search ends")
         XCTAssertEqual(focusRequests, 1)
         XCTAssertTrue(view.clearButton.isHidden, "hidden once the field is empty")
     }
@@ -81,6 +85,49 @@ final class ConversationsSearchInputTests: XCTestCase {
         view.textField.isEnabled = true
         view.updateClearButton()
         XCTAssertFalse(view.clearButton.isHidden)
+    }
+
+    /// §4.6 "search field": the "not yet searched" mark (↩) shows while the
+    /// text is not blank and differs from the searched query, left of
+    /// the clear button; it carries the tooltip and the accessibility label.
+    func testUnsearchedMarkFollowsTheTextAndTheSearchedQuery() {
+        let view = SearchFieldView()
+        let mark = view.unsearchedMark
+        XCTAssertTrue(mark.isHidden, "empty field")
+        view.textField.stringValue = "   "
+        view.updateClearButton()
+        XCTAssertTrue(mark.isHidden, "blank text")
+        view.textField.stringValue = "n"
+        view.updateClearButton()
+        XCTAssertFalse(mark.isHidden, "one character")
+        XCTAssertFalse(view.clearButton.isHidden)
+        view.textField.stringValue = "needle"
+        view.updateClearButton()
+        XCTAssertFalse(mark.isHidden, "not searched yet")
+        view.searchedQuery = "needle"
+        XCTAssertTrue(mark.isHidden, "searched")
+        view.textField.stringValue = "needle more"
+        view.updateClearButton()
+        XCTAssertFalse(mark.isHidden, "edited after the search")
+        view.textField.isEnabled = false
+        view.updateClearButton()
+        XCTAssertTrue(mark.isHidden, "disabled field")
+        XCTAssertTrue(view.clearButton.isHidden)
+        XCTAssertEqual(mark.toolTip, "Press Return to search")
+        XCTAssertEqual(mark.accessibilityLabel(), "Press Return to search")
+    }
+
+    /// The mark's size follows the text size (`SurfaceScale`).
+    func testUnsearchedMarkScalesWithTheTextSize() {
+        let mark = SearchUnsearchedMark()
+        let base = mark.intrinsicContentSize
+        mark.scale = SurfaceScale(ratio: 18.0 / 13.0)
+        let large = mark.intrinsicContentSize
+        XCTAssertGreaterThan(large.width, base.width)
+        XCTAssertGreaterThan(large.height, base.height)
+        XCTAssertEqual(SurfaceScale.base.unsearchedMarkFont, 10.5)
+        XCTAssertEqual(SurfaceScale.base.unsearchedMarkVerticalPadding, 2)
+        XCTAssertEqual(SurfaceScale.base.unsearchedMarkHorizontalPadding, 4)
     }
 
     func testClearButtonNeverTakesKeyboardFocus() {

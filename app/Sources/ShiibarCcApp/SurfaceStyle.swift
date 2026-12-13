@@ -300,6 +300,16 @@ struct SurfaceScale: Equatable {
     var searchIconLine: CGFloat { scaled(1.4) }
     /// `.search .clr`: the clear button's circle.
     var searchClearButton: CGFloat { scaled(12) }
+    /// The "not yet searched" mark's ↩ and its padding (vertical 2,
+    /// horizontal 4).
+    var unsearchedMarkFont: CGFloat { scaled(10.5) }
+    var unsearchedMarkVerticalPadding: CGFloat { scaled(2) }
+    var unsearchedMarkHorizontalPadding: CGFloat { scaled(4) }
+    /// The "Results for" line above the list: 11pt text, 12pt sides, 8pt
+    /// below.
+    var resultsLineFont: CGFloat { scaled(11) }
+    var resultsLineSide: CGFloat { scaled(12) }
+    var resultsLineBottom: CGFloat { scaled(8) }
 
     /// The header row's height: the taller of the search field and the
     /// header buttons.

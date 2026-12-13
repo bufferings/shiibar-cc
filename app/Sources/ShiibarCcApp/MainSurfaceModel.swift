@@ -3,7 +3,7 @@
 // `UnifiedListState` (Core), feeds it events (daemon updates, search
 // results, clock ticks, user input), executes the effects it returns, and
 // runs the daemon request pipelines around it (§4.2): `conversations_index`
-// on open, the debounced `conversations_search`, `conversations_show` for
+// on open, `conversations_search` (Enter in the search field, Refresh, ...), `conversations_show` for
 // the conversation pane and its reload (§4.6 "conversation pane reload"),
 // the row verbs (`focus` / `open_resume_window`), `seen`, and Refresh (the
 // search plus a `reconcile` request — §4.6).
@@ -54,13 +54,38 @@ final class MainSurfaceModel: ObservableObject {
     /// `emptyStateText`, `footerHints`, `paneContent` from here.
     @Published private(set) var list: UnifiedListState
 
-    /// The search field's text (§4.6 "search field"): debounced search plus
-    /// instant hit recomputation in the conversation pane.
+    /// The search field's text (§4.6 "search field"). Typing never
+    /// searches: Enter does (`submitSearch`), and the searched query is
+    /// `searchedQuery`.
     @Published var query: String = "" {
         didSet {
             guard query != oldValue else { return }
             queryDidChange()
         }
+    }
+
+    /// The query of the active search (trimmed, NFC); nil while no search
+    /// is active (the browse list). It decides the list, the "Results for"
+    /// line and the conversation pane's hits; Refresh runs it again.
+    @Published private(set) var searchedQuery: String?
+
+    /// The queries searched with Enter (§4.6), shared by both surfaces and
+    /// persisted in `defaults`.
+    private(set) var searchHistory: SearchHistory
+    /// ↑ / ↓ in the search field.
+    private var historyBrowser = SearchHistoryBrowser()
+    /// Set while a history entry is written to `query`, so that write does
+    /// not end the browsing.
+    private var isApplyingHistoryEntry = false
+
+    /// The search field shows the "not yet searched" mark (↩).
+    var showsUnsearchedMark: Bool {
+        SearchSubmission.showsUnsearchedMark(fieldText: query, searchedQuery: searchedQuery)
+    }
+
+    /// The line above the list while a search is active; nil hides it.
+    var searchResultsLine: SearchResultsLine? {
+        SearchResultsLine(searchedQuery: searchedQuery, count: list.visibleRows.count)
     }
 
     /// The list scroll position (§4.5: shared by the popover and the
@@ -276,7 +301,6 @@ final class MainSurfaceModel: ObservableObject {
     /// Per-conversation scroll memory (message granularity, §4.6), kept
     /// until the app quits (§4.5).
     private var scrollMemory: [String: Int64] = [:]
-    private var debounceTask: Task<Void, Never>?
     private var searchRequest: DaemonRequestHandle?
     private var showRequest: DaemonRequestHandle?
     private var indexRequest: DaemonRequestHandle?
@@ -365,6 +389,7 @@ final class MainSurfaceModel: ObservableObject {
         self.schedule = schedule
         self.markReadSchedule = markReadSchedule
         self.webPaneFactory = webPaneFactory
+        self.searchHistory = SearchHistory.load(from: defaults)
         let now = Int64(clock().timeIntervalSince1970)
         self.list = UnifiedListState(
             home: home, now: now,
@@ -860,7 +885,7 @@ final class MainSurfaceModel: ObservableObject {
     /// the surface is open (§4.5 "notification click"): Core selects the
     /// Running row and starts the mark-read timer over.
     func notificationClicked(target: String) {
-        send(.notificationClicked(target: target, hasSearchText: !query.isEmpty))
+        send(.notificationClicked(target: target, hasSearchText: !query.isEmpty || searchedQuery != nil))
     }
 
     // MARK: - Refresh
@@ -877,7 +902,6 @@ final class MainSurfaceModel: ObservableObject {
         refreshGeneration += 1
         let generation = refreshGeneration
         setTransient(.refreshing, autoClear: false)
-        debounceTask?.cancel()
         // Trigger 3 (§4.6 "conversation pane reload"): whatever row the
         // pane shows, show runs again once this search has landed —
         // registered before the search starts, so a search that completes
@@ -1009,13 +1033,12 @@ final class MainSurfaceModel: ObservableObject {
                 markRead(target: target)
             case .clearSearchText:
                 // A notification click or Esc in the search field cleared
-                // the search (§4.5 "notification click" / "key operations"):
-                // results of searches started before it are stale, so an older filtered result arriving before
-                // the debounced browse search cannot hide the clicked row.
-                // The list's Running filter stays suspended until the result
-                // of a search started after the click arrives.
-                invalidateInFlightSearches()
-                query = ""
+                // the search (§4.5 "notification click" / "key operations").
+                clearSearch()
+            case .submitSearch:
+                submitSearch()
+            case .browseSearchHistory(let older):
+                browseSearchHistory(older: older)
             case .refresh:
                 refresh()
             case .nextMatch:
@@ -1163,37 +1186,91 @@ final class MainSurfaceModel: ObservableObject {
 
     // MARK: - Search (§4.6)
 
+    /// Typing edits the text only: the list, the hits and the searched
+    /// query stay. An edit other than a history entry ends the history
+    /// browsing.
     private func queryDidChange() {
-        // "Searching" follows the search text at once (§4.5 "collapsing
-        // sections"): Running and History show open, headings and drags
-        // stop, and a drag in progress is cancelled, before any result
-        // arrives.
-        let valid = ConversationsQuery.shouldIssueSearch(query.precomposedStringWithCanonicalMapping)
-        if valid != list.isQueryValid {
-            send(.queryValidityChanged(valid))
-        }
-        // Highlights and the counter follow the query at once, without
-        // moving the scroll (§4.6).
-        recomputeHits()
-        pushHitsToPane(scrollToCurrent: false)
-        guard !list.isFullBuild else {
-            surfaceLog.notice("keystroke dropped: search disabled during index build")
-            return
-        }
-        debounceTask?.cancel()
-        debounceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(ConversationsConstants.searchDebounceSeconds * 1_000_000_000))
-            if Task.isCancelled { return }
-            self?.performSearch()
+        if !isApplyingHistoryEntry {
+            historyBrowser.reset()
         }
     }
 
-    /// Send `conversations_search` for the current query; a query without a
-    /// valid term browses (an empty query — §4.6). Cancels any in-flight
-    /// search (several triggers coalesce into the newest run).
+    /// Enter in the search field (§4.6 "search field"): non-blank text
+    /// searches at once and is recorded in the history; empty text ends the
+    /// search. Focus stays in the field.
+    func submitSearch() {
+        guard !list.isFullBuild else {
+            surfaceLog.notice("search submit dropped: search disabled during index build")
+            return
+        }
+        switch SearchSubmission.decide(fieldText: query) {
+        case .search(let searched):
+            historyBrowser.reset()
+            searchHistory.push(searched)
+            searchHistory.save(to: defaults)
+            setSearchedQuery(searched)
+            performSearch()
+        case .endSearch:
+            guard searchedQuery != nil else {
+                historyBrowser.reset()
+                query = ""
+                return
+            }
+            clearSearch()
+        }
+    }
+
+    /// Esc in the search field with text, the clear button and a
+    /// notification click (§4.5 / §4.6): empty the field, end the search and
+    /// show the browse list at once. Results of searches started before it
+    /// are stale, so an older filtered result cannot hide a row the click
+    /// selected; the list's Running filter stays suspended until the result
+    /// of the browse search started here arrives.
+    func clearSearch() {
+        historyBrowser.reset()
+        query = ""
+        setSearchedQuery(nil)
+        invalidateInFlightSearches()
+        guard !list.isFullBuild else { return }
+        performSearch()
+    }
+
+    /// ↑ (`older`) / ↓ in the search field: show a history entry, or the
+    /// text typed before the browsing started. Never searches.
+    func browseSearchHistory(older: Bool) {
+        let entries = searchHistory.entries
+        let text = older
+            ? historyBrowser.older(entries: entries, currentText: query)
+            : historyBrowser.newer(entries: entries)
+        guard let text else { return }
+        isApplyingHistoryEntry = true
+        query = text
+        isApplyingHistoryEntry = false
+    }
+
+    /// "Searching" follows the searched query at once (§4.5 "collapsing
+    /// sections"): Running and History show open, headings and drags stop,
+    /// and a drag in progress is cancelled, before any result arrives.
+    /// Highlights and the counter follow it at once, without moving the
+    /// scroll (§4.6).
+    private func setSearchedQuery(_ newValue: String?) {
+        let changed = newValue != searchedQuery
+        searchedQuery = newValue
+        let active = newValue != nil
+        if active != list.isQueryValid {
+            send(.queryValidityChanged(active))
+        }
+        guard changed else { return }
+        recomputeHits()
+        pushHitsToPane(scrollToCurrent: false)
+    }
+
+    /// Send `conversations_search` for the searched query; no active search
+    /// browses (an empty query — §4.6). Cancels any in-flight search
+    /// (several triggers coalesce into the newest run).
     private func performSearch() {
         // NFC before dispatch (§4.6 / §8.38(12)); the daemon normalizes too.
-        let raw = query.precomposedStringWithCanonicalMapping
+        let raw = searchedQuery ?? ""
         let issue = ConversationsQuery.shouldIssueSearch(raw)
         searchRequest?.cancel()
         searchGeneration += 1
@@ -1536,7 +1613,7 @@ final class MainSurfaceModel: ObservableObject {
             currentHitIndex = nil
             return
         }
-        let terms = ConversationsQuery.validTerms(query.precomposedStringWithCanonicalMapping)
+        let terms = ConversationsQuery.validTerms(searchedQuery ?? "")
         let found = ConversationHits.locations(messageTexts: renderedMessages.map(\.renderedText), terms: terms)
         hits = found
         if let kept, found.indices.contains(kept) {

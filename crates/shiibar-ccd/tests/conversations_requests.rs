@@ -75,12 +75,16 @@ async fn search_catches_up_and_answers_the_matching_conversations() {
 }
 
 #[tokio::test]
-async fn a_query_without_a_valid_term_is_an_error() {
+async fn a_one_character_query_searches() {
     let dir = tempfile::tempdir().unwrap();
     let daemon = TestDaemon::start(dir.path(), Arc::new(SystemClock)).await;
-    let resp: serde_json::Value = daemon.request(&search("x")).await.unwrap();
-    assert_eq!(resp["ok"], false);
-    assert_eq!(resp["error"], "query too short (minimum 2 characters)");
+    write_transcript(&daemon.claude_dir, "abc-123", "find this marker", "ok");
+    write_transcript(&daemon.claude_dir, "def-456", "something else", "ok");
+
+    let resp: ConversationsSearchResponse = daemon.request(&search("f")).await.unwrap();
+    assert!(resp.ok);
+    let ids: Vec<&str> = resp.conversations.iter().map(|c| c.session_id.as_str()).collect();
+    assert_eq!(ids, vec!["abc-123"]);
     daemon.shutdown_and_join().await;
 }
 

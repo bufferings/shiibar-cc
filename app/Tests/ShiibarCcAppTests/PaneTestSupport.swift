@@ -16,6 +16,13 @@ extension UserDefaults {
 
 @MainActor
 extension MainSurfaceModel {
+    /// Type `text` into the search field and press Enter (§4.6 "search
+    /// field": typing alone never searches).
+    func searchFor(_ text: String) {
+        query = text
+        submitSearch()
+    }
+
     /// Minimize the bottom pane the way a band drag released at the bottom
     /// does.
     func minimizeBottomPane() {

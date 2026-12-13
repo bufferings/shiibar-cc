@@ -17,7 +17,8 @@
 // The table has two columns: "the search field has focus" and "the list has
 // focus" (= the search field does not have focus, including the
 // conversation pane having focus). The row keys (↑ / ↓, Enter, ⌘Enter)
-// act on the list in both columns. The existing
+// act on the list with list focus only: in the search field, Enter runs the
+// search and ↑ / ↓ browse the search history. The existing
 // `ConversationsKeyCommands` grammar (text size, ⌘G / ⇧⌘G, ⌘F, ⌘R) is folded in
 // here.
 
@@ -88,6 +89,9 @@ public struct ListKeyContext: Equatable, Sendable {
     public var isArchiveView: Bool
     /// The search field has text (the Archive view's search included).
     public var hasSearchText: Bool
+    /// A search is active (run with Enter and not ended — §4.6 "search
+    /// field"), whatever the field holds now.
+    public var isSearchActive: Bool
 
     public init(
         layout: PaneLayout,
@@ -102,7 +106,8 @@ public struct ListKeyContext: Equatable, Sendable {
         hasMarkedText: Bool,
         cardDragging: Bool = false,
         isArchiveView: Bool = false,
-        hasSearchText: Bool = false
+        hasSearchText: Bool = false,
+        isSearchActive: Bool = false
     ) {
         self.layout = layout
         self.searchFieldFocused = searchFieldFocused
@@ -117,31 +122,40 @@ public struct ListKeyContext: Equatable, Sendable {
         self.cardDragging = cardDragging
         self.isArchiveView = isArchiveView
         self.hasSearchText = hasSearchText
+        self.isSearchActive = isSearchActive
     }
 }
 
 /// What a consumed key does.
 public enum ListKeyCommand: Equatable, Sendable {
-    /// ↑ on the list, with either focus: previous row.
+    /// ↑ with list focus: previous row.
     case moveUp
-    /// ↓ on the list, with either focus: next row.
+    /// ↓ with list focus: next row.
     case moveDown
+    /// Enter in the search field: search with the field's text, or end the
+    /// search when the text is empty (`SearchSubmission`).
+    case submitSearch
+    /// ↑ in the search field: the previous (older) search history entry.
+    case olderSearchHistory
+    /// ↓ in the search field: the next (newer) search history entry, or
+    /// the text typed before the history was browsed.
+    case newerSearchHistory
     /// ⌘↑ with list focus in the bottom layout: the bottom pane one step up
     /// (§4.5 "bottom pane").
     case paneStepUp
     /// ⌘↓ with list focus in the bottom layout: one step down.
     case paneStepDown
-    /// Enter with no selection, with either focus: the first row is
-    /// selected (§4.5 "key operations", §8.66).
+    /// Enter with list focus and no selection: the first row is selected
+    /// (§4.5 "key operations", §8.66).
     case selectFirstRow
-    /// Enter, with either focus: the selected row's primary button (Jump /
+    /// Enter with list focus: the selected row's primary button (Jump /
     /// Resume).
     case primary
-    /// Enter, with either focus, on a row whose primary button is the disabled
+    /// Enter with list focus on a row whose primary button is the disabled
     /// Jump of a row the app cannot jump to: show its conversation (§4.5
     /// "key operations").
     case showConversation
-    /// ⌘Enter, with either focus: the selected row's Branch.
+    /// ⌘Enter with list focus: the selected row's Branch.
     case branch
     /// ⌘G: next hit in the conversation.
     case nextMatch
@@ -155,8 +169,8 @@ public enum ListKeyCommand: Equatable, Sendable {
     case closePopover
     /// Esc with a selection: deselect (§4.5 "key operations").
     case deselect
-    /// Esc in the search field while it has text: clear the text; focus
-    /// stays in the search field.
+    /// Esc in the search field while it has text or a search is active:
+    /// clear the text and end the search; focus stays in the search field.
     case clearSearchText
     case increaseTextSize
     case decreaseTextSize
@@ -182,19 +196,22 @@ public enum UnifiedListKeys {
     /// Decide what a key event does (§4.5 table). Rules:
     /// - marked text: every key goes to the input method (Enter commits,
     ///   ↑ / ↓ pick candidates);
-    /// - ↑ / ↓ without modifiers: the row step, with either focus, always
-    ///   consumed (moving at an edge, or with no rows, does nothing);
+    /// - ↑ / ↓ without modifiers: in the search field, the search history
+    ///   (older / newer); with list focus, the row step. Always consumed
+    ///   (moving at an edge, with no rows or with no history does nothing);
     /// - ⌘↑ / ⌘↓: text editing in the search field; with list focus, the
     ///   bottom pane one step up / down in the bottom layout (at an end,
     ///   nothing), consumed with no effect in the right layout;
-    /// - Enter, the same in the search field and with list focus (focus
-    ///   stays where it is): with no selection, select the first
+    /// - Enter in the search field: run the search with the field's text
+    ///   (focus stays in the field);
+    /// - Enter with list focus: with no selection, select the first
     ///   row (no rows: consumed with no effect); the primary button when a
     ///   row is selected and the button is enabled; on a row the app cannot
     ///   jump to (its primary is the disabled Jump), show its conversation;
     ///   otherwise consumed with no effect;
-    /// - ⌘Enter, with either focus: Branch when a row is selected and Branch
-    ///   is enabled, otherwise consumed with no effect;
+    /// - ⌘Enter: consumed with no effect in the search field; with list
+    ///   focus, Branch when a row is selected and Branch is enabled,
+    ///   otherwise consumed with no effect;
     /// - → / ← without modifiers: text editing in the search field;
     ///   consumed with no effect with list focus;
     /// - Space / ⇧Space / Page Up / Page Down: with list focus while the
@@ -203,8 +220,9 @@ public enum UnifiedListKeys {
     /// - a character or Delete: not assigned in either focus state — text
     ///   editing in the search field; with list focus the focused view gets
     ///   it unchanged (see `isTyping` for the app's no-beep guard);
-    /// - Esc, the first that applies: in the search field with text, clear
-    ///   the text; while the Archive view is shown, return to the normal
+    /// - Esc, the first that applies: in the search field with text or
+    ///   while a search is active, clear the text and end the search; while
+    ///   the Archive view is shown, return to the normal
     ///   list only; with a selection, deselect (with either focus);
     ///   otherwise close the popover, consumed with no effect in the window;
     /// - ⌘G / ⇧⌘G: only while the conversation pane is visible (consumed
@@ -232,8 +250,15 @@ public enum UnifiedListKeys {
                 return .perform(key == .upArrow ? .paneStepUp : .paneStepDown)
             }
             guard modifiers.isEmpty else { return .passThrough }
+            if inSearchField {
+                return .perform(key == .upArrow ? .olderSearchHistory : .newerSearchHistory)
+            }
             return .perform(key == .upArrow ? .moveUp : .moveDown)
         case .returnKey:
+            if inSearchField {
+                if modifiers.isEmpty { return .perform(.submitSearch) }
+                return modifiers == [.command] ? .ignore : .passThrough
+            }
             if modifiers.isEmpty {
                 if !context.hasSelection {
                     return context.hasRows ? .perform(.selectFirstRow) : .ignore
@@ -254,7 +279,9 @@ public enum UnifiedListKeys {
             return .passThrough
         case .escape:
             guard modifiers.isEmpty else { return .passThrough }
-            if inSearchField && context.hasSearchText { return .perform(.clearSearchText) }
+            if inSearchField && (context.hasSearchText || context.isSearchActive) {
+                return .perform(.clearSearchText)
+            }
             if context.isArchiveView { return .perform(.leaveArchiveView) }
             if context.hasSelection { return .perform(.deselect) }
             return context.isPopover ? .perform(.closePopover) : .ignore
@@ -368,12 +395,23 @@ public struct KeyHint: Equatable, Sendable {
     }
 
     public static let move = KeyHint(key: "\u{2191}\u{2193}", label: "Move")
+    /// Enter in the search field runs the search.
+    public static let search = KeyHint(key: "\u{21A9}", label: "Search")
+    /// ↑ / ↓ in the search field browse the search history.
+    public static let history = KeyHint(key: "\u{2191}\u{2193}", label: "History")
 }
 
 public enum KeyHints {
     /// The list's key hints — §4.5 "key hints": the left side of the
     /// bottom layout's bottom panel, and the list column's footer in the
-    /// right layout: `↑↓ Move` only, with either focus (↑ / ↓ move the
-    /// selection in the search field too).
+    /// right layout. With list focus: `↑↓ Move`.
     public static let footer: [KeyHint] = [.move]
+    /// The same places while the search field has focus: `↩ Search` and
+    /// `↑↓ History`.
+    public static let searchField: [KeyHint] = [.search, .history]
+
+    /// The hints for the focus location.
+    public static func hints(searchFieldFocused: Bool) -> [KeyHint] {
+        searchFieldFocused ? searchField : footer
+    }
 }

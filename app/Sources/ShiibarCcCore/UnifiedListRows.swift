@@ -403,8 +403,7 @@ public struct UnifiedListRow: Equatable, Identifiable, Sendable {
 /// window-design.html `.rows .sec`, `.sec.sub`).
 public enum ListHeadingStyle: Equatable, Sendable {
     /// Running and History: a band across the list's whole width, with a
-    /// line along its top and bottom edges. Kept while searching, without
-    /// the chevron and the Running mark (§4.5 "collapsing sections").
+    /// line along its top and bottom edges.
     case band
     /// Starred and Recent: text and a line, no ground, with the smaller
     /// spacing of the headings under History.
@@ -424,9 +423,6 @@ public struct ListHeadingModel: Equatable, Identifiable, Sendable {
     /// color. A closed heading has a right-pointing chevron and the name in
     /// the secondary color.
     public let isOpen: Bool
-    /// The chevron is shown and a click opens or closes: not while
-    /// searching.
-    public let isCollapsible: Bool
     /// The Running mark before the name (Running only, while it is closed
     /// and has a waiting or unreviewed row): orange when a row is waiting,
     /// else blue (§4.5 "collapsing sections"). Nil = no mark.
@@ -442,7 +438,6 @@ public struct ListHeadingModel: Equatable, Identifiable, Sendable {
         style: ListHeadingStyle,
         countText: String?,
         isOpen: Bool = true,
-        isCollapsible: Bool = true,
         attentionMark: StateDot? = nil,
         hint: String? = nil,
         isDropTarget: Bool = false
@@ -451,7 +446,6 @@ public struct ListHeadingModel: Equatable, Identifiable, Sendable {
         self.style = style
         self.countText = countText
         self.isOpen = isOpen
-        self.isCollapsible = isCollapsible
         self.attentionMark = attentionMark
         self.hint = hint
         self.isDropTarget = isDropTarget
@@ -475,9 +469,9 @@ public enum ListFrameID: Hashable, Sendable {
     case running
     case starred
     case recent
-    /// While searching: the Starred rows, then the Recent rows, in one frame
-    /// under the History heading (§4.6 "search scope").
-    case history
+    /// While searching: the Running rows, then the Starred rows, then the
+    /// Recent rows, in one frame without a heading (§4.6 "search scope").
+    case searchResults
     /// The Archive view's rows (§4.6 "Archive view").
     case archived
 }
@@ -497,8 +491,9 @@ public struct ArchiveHeadingModel: Equatable, Sendable {
     public static let title = "Archived"
 }
 
-/// The rows of one section in one frame, separated by divider lines that
-/// span the frame's inner width (§4.5 "the list has three sections").
+/// The rows of one section (while searching, of every section) in one
+/// frame, separated by divider lines that span the frame's inner width
+/// (§4.5 "the list has three sections", §4.6 "search scope").
 public struct ListFrameModel: Equatable, Identifiable, Sendable {
     public let id: ListFrameID
     public let rows: [UnifiedListRow]

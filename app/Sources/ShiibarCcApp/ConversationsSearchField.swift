@@ -5,9 +5,14 @@
 // borderless text field inside: the system search field's bezel does not
 // take the height it is given. No focus ring, no recent-searches menu.
 //
+// Typing never searches: Enter does (the key monitor routes it to the model,
+// §4.6 "search field"). While the text could be searched and differs from
+// the searched query, a "not yet searched" mark (↩) sits left of the clear
+// button.
+//
 // The representable treats IME composition explicitly — while marked text is
-// active the query binding is NOT updated (no search dispatches on
-// half-composed text), and the commit always propagates the final string.
+// active the text binding is NOT updated, and the commit always propagates
+// the final string.
 // SwiftUI's TextField gave no access to the marked-text state. It also
 // carries the focus requests (§4.5: on popover open and ⌘F the field takes
 // focus with the caret at the end of the kept text, without selecting it).
@@ -31,8 +36,14 @@ struct ConversationsSearchField: NSViewRepresentable {
     /// The placeholder (`UnifiedListState.searchPlaceholder`: the normal
     /// list's, or `Search archived` in the Archive view — §4.6).
     var placeholder: String = Self.placeholder
+    /// The active search's query (nil = none): with the field's text it
+    /// decides the "not yet searched" mark.
+    var searchedQuery: String?
+    /// The clear button was clicked: the model empties the text and ends
+    /// the search.
+    var onClear: () -> Void = {}
 
-    static let placeholder = "Search (2+ characters)"
+    static let placeholder = "Search"
 
     /// The field takes the width the header row proposes, down to zero: it
     /// is the part of the row that gives way, so the counter and the
@@ -44,20 +55,21 @@ struct ConversationsSearchField: NSViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text)
+        Coordinator(text: $text, onClear: onClear)
     }
 
     func makeNSView(context: Context) -> SearchFieldView {
         let view = SearchFieldView()
         view.scale = scale
         view.placeholder = placeholder
+        view.searchedQuery = searchedQuery
         view.textField.delegate = context.coordinator
         context.coordinator.view = view
         // The clear button feeds the emptied text through the same handler
-        // as a keyboard edit, so the search, its debounce and the selection
-        // react exactly as when the text is deleted with keys (§4.6).
+        // as a keyboard edit, then ends the search (§4.6): unlike deleting
+        // the text with keys, it returns to the browse list at once.
         view.onTextCleared = { [weak coordinator = context.coordinator] in
-            coordinator?.handleTextChange("", isComposing: false)
+            coordinator?.textCleared()
         }
         // `lastFocusToken` stays 0: a request issued before this field
         // existed (the popover's view is built on its first show) is still
@@ -68,7 +80,9 @@ struct ConversationsSearchField: NSViewRepresentable {
     func updateNSView(_ view: SearchFieldView, context: Context) {
         let field = view.textField
         context.coordinator.textBinding = $text
+        context.coordinator.onClear = onClear
         view.scale = scale
+        view.searchedQuery = searchedQuery
         // Switching between the normal list and the Archive view changes
         // the placeholder only; the text stays (§4.6 "Archive view").
         view.placeholder = placeholder
@@ -77,6 +91,11 @@ struct ConversationsSearchField: NSViewRepresentable {
         // Never clobber an active composition from the binding side.
         if field.stringValue != text, !context.coordinator.isComposing(field) {
             field.stringValue = text
+            // A history entry (↑ / ↓) replaces the text while the field is
+            // edited: the caret goes to its end.
+            if let editor = field.currentEditor() {
+                editor.selectedRange = NSRange(location: text.utf16.count, length: 0)
+            }
         }
         view.updateClearButton()
         if context.coordinator.lastFocusToken != focusToken {
@@ -97,12 +116,14 @@ struct ConversationsSearchField: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var textBinding: Binding<String>
+        var onClear: () -> Void
         var lastFocusToken = 0
         /// The field whose clear button follows each edit.
         weak var view: SearchFieldView?
 
-        init(text: Binding<String>) {
+        init(text: Binding<String>, onClear: @escaping () -> Void = {}) {
             self.textBinding = text
+            self.onClear = onClear
         }
 
         /// Whether the field's editor currently holds marked (uncommitted
@@ -118,7 +139,7 @@ struct ConversationsSearchField: NSViewRepresentable {
             handleTextChange(field.stringValue, isComposing: isComposing(field))
         }
 
-        /// §4.6: never dispatch while composing; always dispatch on commit.
+        /// §4.6: never update the text while composing; always on commit.
         /// (The commit fires controlTextDidChange once more with the marked
         /// text resolved, so gating here is sufficient for both halves.)
         func handleTextChange(_ newText: String, isComposing: Bool) {
@@ -126,6 +147,13 @@ struct ConversationsSearchField: NSViewRepresentable {
             if textBinding.wrappedValue != newText {
                 textBinding.wrappedValue = newText
             }
+        }
+
+        /// The clear button emptied the field: the empty text, then the end
+        /// of the search.
+        func textCleared() {
+            handleTextChange("", isComposing: false)
+            onClear()
         }
     }
 }
@@ -173,6 +201,15 @@ final class SearchFieldView: NSView {
 
     let textField = SearchTextField()
     let clearButton = SearchClearButton()
+    let unsearchedMark = SearchUnsearchedMark()
+    /// The active search's query (nil = none), for the "not yet searched"
+    /// mark.
+    var searchedQuery: String? {
+        didSet {
+            guard searchedQuery != oldValue else { return }
+            updateClearButton()
+        }
+    }
     /// The text field's placeholder.
     var placeholder: String {
         get { textField.placeholderString ?? "" }
@@ -189,6 +226,7 @@ final class SearchFieldView: NSView {
     /// button while it is shown, so typed text never runs under it.
     private var textTrailingToPadding: NSLayoutConstraint!
     private var textTrailingToClearButton: NSLayoutConstraint!
+    private var textTrailingToMark: NSLayoutConstraint!
     private var textLeading: NSLayoutConstraint!
     private var clearButtonWidth: NSLayoutConstraint!
     private var clearButtonHeight: NSLayoutConstraint!
@@ -214,6 +252,10 @@ final class SearchFieldView: NSView {
         clearButton.isHidden = true
         addSubview(clearButton)
 
+        unsearchedMark.translatesAutoresizingMaskIntoConstraints = false
+        unsearchedMark.isHidden = true
+        addSubview(unsearchedMark)
+
         textLeading = textField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: textLeadingInset)
         textTrailingToPadding = textField.trailingAnchor.constraint(
             equalTo: trailingAnchor, constant: -Self.horizontalPadding)
@@ -221,8 +263,11 @@ final class SearchFieldView: NSView {
             equalTo: clearButton.leadingAnchor, constant: -Self.clearButtonSpacing)
         // Below required: when the row squeezes the field narrower than its
         // insets, the text field collapses instead of breaking constraints.
+        textTrailingToMark = textField.trailingAnchor.constraint(
+            equalTo: unsearchedMark.leadingAnchor, constant: -Self.clearButtonSpacing)
         textTrailingToPadding.priority = NSLayoutConstraint.Priority(999)
         textTrailingToClearButton.priority = NSLayoutConstraint.Priority(999)
+        textTrailingToMark.priority = NSLayoutConstraint.Priority(999)
         clearButtonWidth = clearButton.widthAnchor.constraint(equalToConstant: scale.searchClearButton)
         clearButtonHeight = clearButton.heightAnchor.constraint(equalToConstant: scale.searchClearButton)
         NSLayoutConstraint.activate([
@@ -233,6 +278,9 @@ final class SearchFieldView: NSView {
             clearButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             clearButtonWidth,
             clearButtonHeight,
+            unsearchedMark.trailingAnchor.constraint(
+                equalTo: clearButton.leadingAnchor, constant: -Self.clearButtonSpacing),
+            unsearchedMark.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 
@@ -246,6 +294,7 @@ final class SearchFieldView: NSView {
         textLeading.constant = textLeadingInset
         clearButtonWidth.constant = scale.searchClearButton
         clearButtonHeight.constant = scale.searchClearButton
+        unsearchedMark.scale = scale
         invalidateIntrinsicContentSize()
         needsLayout = true
         needsDisplay = true
@@ -253,18 +302,27 @@ final class SearchFieldView: NSView {
     }
 
     /// Shows or hides the clear button for the field's current text (marked
-    /// text included) and enabled state, and moves the text field's
+    /// text included) and enabled state, and the "not yet searched" mark
+    /// for the text and the searched query, and moves the text field's
     /// trailing edge to match.
     func updateClearButton() {
-        let shown = SearchFieldClearButton.isShown(text: textField.stringValue, isEnabled: textField.isEnabled)
-        guard clearButton.isHidden == shown else { return }
-        clearButton.isHidden = !shown
-        // Deactivate before activating so the two never conflict.
-        if shown {
-            textTrailingToPadding.isActive = false
+        let text = textField.stringValue
+        let clearShown = SearchFieldClearButton.isShown(text: text, isEnabled: textField.isEnabled)
+        // The mark sits left of the clear button, so it needs the button.
+        let markShown = clearShown
+            && SearchSubmission.showsUnsearchedMark(fieldText: text, searchedQuery: searchedQuery)
+        guard clearButton.isHidden == clearShown || unsearchedMark.isHidden == markShown else { return }
+        clearButton.isHidden = !clearShown
+        unsearchedMark.isHidden = !markShown
+        // Deactivate before activating so the three never conflict.
+        textTrailingToPadding.isActive = false
+        textTrailingToClearButton.isActive = false
+        textTrailingToMark.isActive = false
+        if markShown {
+            textTrailingToMark.isActive = true
+        } else if clearShown {
             textTrailingToClearButton.isActive = true
         } else {
-            textTrailingToClearButton.isActive = false
             textTrailingToPadding.isActive = true
         }
     }
@@ -337,6 +395,72 @@ final class SearchFieldView: NSView {
         guard let window, window.makeFirstResponder(textField) else { return }
         let end = textField.stringValue.utf16.count
         textField.currentEditor()?.selectedRange = NSRange(location: end, length: 0)
+    }
+}
+
+/// The "not yet searched" mark (§4.6 "search field"): a ↩ (10.5pt at text
+/// size 13) in the secondary label color on the list's ground, with a 1pt
+/// border in the row frame's line color, radius 4 and 2/4pt padding (both
+/// follow the text size). Display only: a click goes on to the field.
+final class SearchUnsearchedMark: NSView {
+    static let glyph = "\u{21A9}"
+    static let cornerRadius: CGFloat = 4
+
+    var scale: SurfaceScale = .base {
+        didSet {
+            guard scale != oldValue else { return }
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        toolTip = SearchSubmission.unsearchedMarkHelp
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(SearchSubmission.unsearchedMarkHelp)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private var attributes: [NSAttributedString.Key: Any] {
+        [.font: NSFont.systemFont(ofSize: scale.unsearchedMarkFont),
+         .foregroundColor: NSColor.secondaryLabelColor]
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let text = (Self.glyph as NSString).size(withAttributes: attributes)
+        return NSSize(
+            width: ceil(text.width) + 2 * scale.unsearchedMarkHorizontalPadding,
+            height: ceil(text.height) + 2 * scale.unsearchedMarkVerticalPadding)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Colors resolve against this view's appearance (light / dark).
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let ground = bounds.insetBy(dx: 0.5, dy: 0.5)
+            let shape = NSBezierPath(
+                roundedRect: ground, xRadius: Self.cornerRadius - 0.5, yRadius: Self.cornerRadius - 0.5)
+            SurfaceColors.listBackgroundNSColor.setFill()
+            shape.fill()
+            SurfaceColors.cardBorderNSColor.setStroke()
+            shape.lineWidth = 1
+            shape.stroke()
+            let text = Self.glyph as NSString
+            let size = text.size(withAttributes: attributes)
+            text.draw(
+                at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2),
+                withAttributes: attributes)
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 }
 

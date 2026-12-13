@@ -1,6 +1,6 @@
 // Client-side search logic for the History section and the conversation
 // pane (DESIGN.md §4.6):
-// deciding when a typed query becomes a real `conversations_search` (vs
+// deciding when a query becomes a real `conversations_search` (vs
 // staying on the browse list), and computing in-body hit locations for the
 // conversation pane's hit navigation. The daemon request and the SwiftUI rendering
 // live in ShiibarCcApp; the decisions and the offset math live here so they
@@ -11,30 +11,25 @@ import Foundation
 /// Tunable numbers for the conversation search and pane, pinned to DESIGN.md §9 by a
 /// test. The request wiring lives in ShiibarCcApp.
 public enum ConversationsConstants {
-    /// §9: UI search debounce — the delay before the keystroke sends a
-    /// `conversations_search` request (200ms).
-    public static let searchDebounceSeconds: Double = 0.2
     /// §9: a message longer than this many characters is folded behind
     /// `Show full message` (the DB still holds the full text).
     public static let messageFoldCharacterLimit: Int = 500
 }
 
 /// The query-term rules the app shares with the CLI search (§4.6): trim
-/// surrounding whitespace (ASCII and full-width), split on whitespace into
-/// words, and keep only words of 2+ characters. If nothing valid remains,
-/// the app stays on the browse list and issues no search (§4.6 — "don't
-/// silently return zero results", so an all-too-short query is browse, not
-/// an empty search).
+/// surrounding whitespace (ASCII and full-width) and split on whitespace
+/// into words; every word (1+ characters) is a term. A blank query has no
+/// term: the app stays on the browse list and issues no search.
 public enum ConversationsQuery {
-    /// Valid search terms (2+ characters) in the raw query, in order.
+    /// The search terms in the raw query, in order.
     public static func validTerms(_ raw: String) -> [String] {
         raw.split(whereSeparator: { $0.isWhitespace })
             .map(String.init)
-            .filter { $0.count >= 2 }
     }
 
     /// Whether a real `conversations search <query>` should be issued for
-    /// this raw query. False = stay on browse (empty-query list).
+    /// this raw query (it has a term). False = stay on browse (empty-query
+    /// list).
     public static func shouldIssueSearch(_ raw: String) -> Bool {
         !validTerms(raw).isEmpty
     }

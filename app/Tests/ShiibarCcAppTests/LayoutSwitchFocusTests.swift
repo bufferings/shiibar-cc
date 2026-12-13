@@ -398,9 +398,8 @@ final class LayoutSwitchFocusTests: XCTestCase {
     func testTwoRowsAtTheMinimumWidth() throws {
         let width = CGFloat(MainWindowMetrics.minimumWidth)
         let (model, window) = try openWindow(width: width, layout: .bottom)
-        let searchesBeforeQuery = searches.count
         model.query = "abc"
-        pump(until: { self.searches.count > searchesBeforeQuery })
+        pump()
         let field = try searchField(in: window)
         XCTAssertTrue(MainSurfaceController.isSearchFieldFocused(in: window))
         let caret = NSRange(location: 1, length: 0)
@@ -454,7 +453,7 @@ final class LayoutSwitchFocusTests: XCTestCase {
         let (model, window) = try openWindow(width: width, layout: .bottom, paneSize: .normal)
         setTextSize(model, 18)
         let searchesBefore = searches.count
-        model.query = "needle"
+        model.searchFor("needle")
         pump(until: { self.searches.count > searchesBefore })
         try XCTUnwrap(searches.last).reply(
             #"{"ok":true,"conversations":[{"session_id":"s1","cwd":"/Users/example/demo","title":"t","updated_at":100,"live":false,"last_prompt":null}]}"#)
@@ -522,7 +521,7 @@ final class LayoutSwitchFocusTests: XCTestCase {
             let (model, window) = try openWindow(width: width, layout: .right)
             XCTAssertEqual(model.list.layout, .right)
             let searchesBefore = searches.count
-            model.query = "needle"
+            model.searchFor("needle")
             pump(until: { self.searches.count > searchesBefore })
             try XCTUnwrap(searches.last).reply(
                 #"{"ok":true,"conversations":[{"session_id":"s1","cwd":"/Users/example/demo","title":"t","updated_at":100,"live":false,"last_prompt":null}]}"#)

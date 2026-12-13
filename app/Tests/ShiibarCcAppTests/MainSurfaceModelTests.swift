@@ -5,7 +5,7 @@ import XCTest
 @testable import ShiibarCcApp
 
 /// The shared model of the popover and the window (M44; DESIGN.md §4.5 /
-/// §4.6): the search pipeline (debounce, NFC, stale results, Refresh), index on
+/// §4.6): the search pipeline (Enter, NFC, stale results, history, Refresh), index on
 /// open, the row verbs and their outcomes, keys, stars, the pin, and the
 /// message line. Every outward action is a spy — no real daemon,
 /// pasteboard, browser, state dir, or `UserDefaults.standard`. CJK fixture
@@ -138,39 +138,291 @@ final class MainSurfaceModelTests: XCTestCase {
 
     // MARK: - Search pipeline (§4.6)
 
-    func testDecomposedQueryDispatchesComposed() {
+    /// §4.6 "search field": typing never searches; the list, the searched
+    /// query and "searching" stay as they were.
+    func testTypingDoesNotSearch() {
         let model = makeModel()
-        model.query = navNFD
-        waitForSearches(1)
-        XCTAssertEqual(spy.searches.first?.request, .conversationsSearch(query: navNFC))
-    }
-
-    func testRapidTransitionsDispatchOnlyTheFinalQuery() {
-        let model = makeModel()
-        for step in ["\u{30EC}", "\u{30EC}\u{30D5}", "\u{30EC}\u{30D5}\u{30C8}", navNFC] {
+        openPopover(model, delivering: ["a", "b"])
+        for step in ["n", "ne", "nee", "needle"] {
             model.query = step
         }
-        waitForSearches(1)
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        XCTAssertEqual(spy.searches.count, 1, "keystrokes inside the debounce collapse to one search")
-        XCTAssertEqual(spy.searches[0].request, .conversationsSearch(query: navNFC))
-        spy.searches[0].completion(ok(resultJSON(["hit"])))
-        XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["hit"])
+        XCTAssertEqual(spy.searches.count, 1, "typing issues no search")
+        XCTAssertNil(model.searchedQuery)
+        XCTAssertFalse(model.list.isSearching)
+        XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a", "b"], "the list stays")
     }
 
-    func testOneCharacterQueryBrowses() {
+    /// Enter in the search field searches at once with the trimmed text,
+    /// records it in the history, and leaves the focus and the selection
+    /// alone.
+    func testEnterSearchesAtOnceAndRecordsTheHistory() {
         let model = makeModel()
-        model.query = "a"
-        waitForSearches(1)
-        XCTAssertEqual(spy.searches[0].request, .conversationsSearch(query: ""))
+        openPopover(model, delivering: ["a", "b"])
+        model.query = "  needle "
+        XCTAssertEqual(key(model, .returnKey, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(spy.searches.count, 2, "at once, without a delay")
+        XCTAssertEqual(spy.searches[1].request, .conversationsSearch(query: "needle"))
+        XCTAssertEqual(model.searchedQuery, "needle")
+        XCTAssertEqual(model.query, "  needle ", "the field keeps its text")
+        XCTAssertTrue(model.list.isSearching, "searching before any result")
+        XCTAssertTrue(spy.focusListSurfaces.isEmpty, "focus stays in the search field")
+        XCTAssertTrue(model.list.isSearchFieldFocused)
+        XCTAssertEqual(model.searchHistory.entries, ["needle"])
+        XCTAssertEqual(defaults.object(forKey: MainSurfaceDefaultsKeys.searchHistory) as? [String], ["needle"])
+        spy.searches[1].completion(ok(resultJSON(["b"])))
+        XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["b"])
+        XCTAssertNil(model.list.selection, "Enter selects no row")
+    }
+
+    func testDecomposedQueryDispatchesComposed() {
+        let model = makeModel()
+        model.searchFor(navNFD)
+        XCTAssertEqual(spy.searches.first?.request, .conversationsSearch(query: navNFC))
+        XCTAssertEqual(model.searchedQuery, navNFC)
+    }
+
+    /// Enter with a 1-character text searches like any other non-blank
+    /// text: the search runs and the query is recorded.
+    func testEnterWithOneCharacterSearches() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a", "b"])
+        model.query = " a "
+        XCTAssertEqual(key(model, .returnKey, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(spy.searches.count, 2)
+        XCTAssertEqual(spy.searches[1].request, .conversationsSearch(query: "a"))
+        XCTAssertEqual(model.searchedQuery, "a")
+        XCTAssertEqual(model.searchHistory.entries, ["a"])
+        spy.searches[1].completion(ok(resultJSON(["b"])))
+        XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["b"])
+        model.query = "n"
+        model.submitSearch()
+        XCTAssertEqual(spy.searches.count, 3)
+        XCTAssertEqual(spy.searches[2].request, .conversationsSearch(query: "n"))
+        XCTAssertEqual(model.searchedQuery, "n")
+        XCTAssertEqual(model.searchHistory.entries, ["n", "a"])
+    }
+
+    /// Deleting the whole text keeps the results until Enter; Enter on the
+    /// empty field ends the search and shows the browse list.
+    func testEmptyingTheTextKeepsTheResultsUntilEnter() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a", "b"])
+        model.searchFor("needle")
+        spy.searches[1].completion(ok(resultJSON(["b"])))
+        model.query = "needl"
+        model.query = ""
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(spy.searches.count, 2, "deleting the text searches nothing")
+        XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["b"], "the results stay")
+        XCTAssertTrue(model.list.isSearching)
+        XCTAssertEqual(model.searchedQuery, "needle")
+        XCTAssertEqual(key(model, .returnKey, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(spy.searches.count, 3)
+        XCTAssertEqual(spy.searches[2].request, .conversationsSearch(query: ""))
+        XCTAssertNil(model.searchedQuery)
+        XCTAssertFalse(model.list.isSearching, "the search ends before the browse result")
+        spy.searches[2].completion(ok(resultJSON(["a", "b"])))
+        XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a", "b"])
+        XCTAssertEqual(model.searchHistory.entries, ["needle"], "ending a search records nothing")
+        // Enter on an empty field with no search runs nothing.
+        model.query = "   "
+        model.submitSearch()
+        XCTAssertEqual(spy.searches.count, 3)
+        XCTAssertEqual(model.query, "")
+    }
+
+    /// Esc in the search field with text and the clear button empty the
+    /// field and return to the browse list at once.
+    func testEscapeAndTheClearButtonEndTheSearch() {
+        for useEscape in [true, false] {
+            let name = useEscape ? "Esc" : "clear button"
+            let model = makeModel()
+            openPopover(model, delivering: ["a", "b"])
+            model.searchFor("needle")
+            spy.searches[1].completion(ok(resultJSON(["b"])))
+            model.query = "needle more"
+            if useEscape {
+                XCTAssertEqual(key(model, .escape, searchFieldFocused: true), .consumed, name)
+            } else {
+                model.clearSearch()
+            }
+            XCTAssertEqual(model.query, "", name)
+            XCTAssertNil(model.searchedQuery, name)
+            XCTAssertFalse(model.list.isSearching, name)
+            XCTAssertEqual(spy.searches.count, 3, name)
+            XCTAssertEqual(spy.searches[2].request, .conversationsSearch(query: ""), name)
+            spy.searches[2].completion(ok(resultJSON(["a", "b"])))
+            XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a", "b"], name)
+            XCTAssertEqual(spy.closePopoverCount, 0, name)
+        }
+    }
+
+    /// §4.5 "key operations": with the text deleted (Delete) during a
+    /// search, Esc in the search field still ends the search and shows the
+    /// browse list; the next Esc deselects, and the one after closes the
+    /// popover.
+    func testEscapeAfterDeletingTheTextEndsTheSearchThenDeselectsThenCloses() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a", "b"])
+        model.searchFor("needle")
+        spy.searches[1].completion(ok(resultJSON(["b"])))
+        model.rowClicked(.conversation(sessionID: "b"))
+        model.query = ""
+        XCTAssertTrue(model.list.isSearching, "deleting the text keeps the search")
+        XCTAssertEqual(key(model, .escape, searchFieldFocused: true), .consumed)
+        XCTAssertNil(model.searchedQuery, "Esc ends the search")
+        XCTAssertFalse(model.list.isSearching)
+        XCTAssertEqual(spy.searches.count, 3)
+        XCTAssertEqual(spy.searches[2].request, .conversationsSearch(query: ""))
+        XCTAssertNotNil(model.list.selection, "the search goes first")
+        spy.searches[2].completion(ok(resultJSON(["a", "b"])))
+        XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a", "b"])
+        XCTAssertEqual(key(model, .escape, searchFieldFocused: true), .consumed)
+        XCTAssertNil(model.list.selection, "then Esc deselects")
+        XCTAssertEqual(spy.closePopoverCount, 0)
+        XCTAssertEqual(key(model, .escape, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(spy.closePopoverCount, 1, "then Esc closes the popover")
+        XCTAssertEqual(spy.searches.count, 3, "no further search")
+    }
+
+    /// With list focus, Esc leaves an active search alone (the same focus
+    /// rule as clearing the text): it deselects first.
+    func testEscapeWithListFocusKeepsTheSearch() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a", "b"])
+        model.searchFor("needle")
+        spy.searches[1].completion(ok(resultJSON(["b"])))
+        model.rowClicked(.conversation(sessionID: "b"))
+        XCTAssertEqual(key(model, .escape, searchFieldFocused: false), .consumed)
+        XCTAssertNil(model.list.selection)
+        XCTAssertEqual(model.searchedQuery, "needle")
+        XCTAssertEqual(model.query, "needle")
+        XCTAssertEqual(spy.searches.count, 2)
+    }
+
+    /// ↑ / ↓ in the search field browse the history like a shell: no
+    /// search, no selection move; below the newest entry the typed text
+    /// comes back; ignored while an input method composes.
+    func testArrowKeysInTheSearchFieldBrowseTheHistory() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a", "b"])
+        model.query = "draft"
+        XCTAssertEqual(key(model, .upArrow, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(key(model, .downArrow, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(model.query, "draft", "no history: nothing")
+        XCTAssertNil(model.list.selection, "the arrows in the search field move no selection")
+        model.searchFor("alpha")
+        model.searchFor("beta")
+        let searches = spy.searches.count
+        model.query = "dra"
+
+        let up = { self.key(model, .upArrow, searchFieldFocused: true) }
+        let down = { self.key(model, .downArrow, searchFieldFocused: true) }
+        XCTAssertEqual(up(), .consumed)
+        XCTAssertEqual(model.query, "beta")
+        XCTAssertEqual(up(), .consumed)
+        XCTAssertEqual(model.query, "alpha")
+        XCTAssertEqual(up(), .consumed)
+        XCTAssertEqual(model.query, "alpha", "the oldest stays")
+        XCTAssertEqual(down(), .consumed)
+        XCTAssertEqual(model.query, "beta")
+        XCTAssertEqual(down(), .consumed)
+        XCTAssertEqual(model.query, "dra", "below the newest: the typed text")
+        XCTAssertEqual(down(), .consumed)
+        XCTAssertEqual(model.query, "dra")
+        XCTAssertEqual(spy.searches.count, searches, "browsing does not search")
+        XCTAssertEqual(model.searchedQuery, "beta")
+        XCTAssertNil(model.list.selection)
+
+        XCTAssertEqual(key(model, .upArrow, marked: true, searchFieldFocused: true), .passThrough,
+                       "the input method gets ↑ while it composes")
+        XCTAssertEqual(model.query, "dra")
+
+        // An edit ends the browsing: the edited text is the new draft.
+        XCTAssertEqual(up(), .consumed)
+        model.query = "beta 2"
+        XCTAssertEqual(down(), .consumed)
+        XCTAssertEqual(model.query, "beta 2", "not browsing any more")
+        XCTAssertEqual(up(), .consumed)
+        XCTAssertEqual(model.query, "beta")
+        XCTAssertEqual(down(), .consumed)
+        XCTAssertEqual(model.query, "beta 2")
+
+        // Enter on a recalled entry searches it and moves it to the top.
+        XCTAssertEqual(up(), .consumed)
+        XCTAssertEqual(up(), .consumed)
+        XCTAssertEqual(model.query, "alpha")
+        XCTAssertEqual(key(model, .returnKey, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(model.searchedQuery, "alpha")
+        XCTAssertEqual(model.searchHistory.entries, ["alpha", "beta"])
+    }
+
+    /// The history is kept in the injected defaults: another model (the
+    /// next launch) reads it back; 20 entries at most.
+    func testSearchHistoryPersists() {
+        let model = makeModel()
+        for index in 1...21 {
+            model.searchFor("query \(index)")
+        }
+        model.searchFor("query 5")
+        let next = makeModel()
+        XCTAssertEqual(next.searchHistory.entries.count, 20)
+        XCTAssertEqual(next.searchHistory.entries.first, "query 5")
+        XCTAssertEqual(next.searchHistory.entries.dropFirst().first, "query 21")
+        XCTAssertFalse(next.searchHistory.entries.contains("query 1"), "the oldest went")
+        next.query = ""
+        XCTAssertEqual(key(next, .upArrow, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(next.query, "query 5")
+    }
+
+    /// The "not yet searched" mark and the "Results for" line (§4.6
+    /// "search field").
+    func testUnsearchedMarkAndResultsLine() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a", "b"])
+        XCTAssertFalse(model.showsUnsearchedMark)
+        XCTAssertNil(model.searchResultsLine, "hidden while no search is active")
+        model.query = "  "
+        XCTAssertFalse(model.showsUnsearchedMark, "blank text")
+        model.query = "n"
+        XCTAssertTrue(model.showsUnsearchedMark, "one character")
+        model.query = "needle"
+        XCTAssertTrue(model.showsUnsearchedMark)
+        XCTAssertNil(model.searchResultsLine)
+        model.submitSearch()
+        XCTAssertFalse(model.showsUnsearchedMark, "Enter searched it")
+        spy.searches[1].completion(ok(resultJSON(["b"])))
+        XCTAssertEqual(model.searchResultsLine?.text, "Results for \u{201C}needle\u{201D} \u{00B7} 1")
+        model.query = "needle more"
+        XCTAssertTrue(model.showsUnsearchedMark)
+        XCTAssertEqual(model.searchResultsLine?.query, "needle", "the searched query, not the field's text")
+        model.query = ""
+        XCTAssertFalse(model.showsUnsearchedMark)
+        XCTAssertEqual(model.searchResultsLine?.query, "needle")
+        model.submitSearch()
+        XCTAssertNil(model.searchResultsLine)
+        spy.searches[2].completion(ok(resultJSON(["a", "b"])))
+        model.searchFor("ab")
+        spy.searches[3].completion(ok(resultJSON(["a", "b"])))
+        XCTAssertEqual(model.searchResultsLine?.count, 2, "every result row shown")
+    }
+
+    /// Refresh runs the searched query again, not the field's text.
+    func testRefreshRunsTheSearchedQuery() {
+        let model = makeModel()
+        openPopover(model, delivering: ["a"])
+        model.searchFor("needle")
+        model.query = "other"
+        model.refresh()
+        XCTAssertEqual(spy.searches.last?.request, .conversationsSearch(query: "needle"))
     }
 
     func testStaleResultNeverOverwritesTheNewest() {
         let model = makeModel()
-        model.query = "left"
-        waitForSearches(1)
-        model.query = "left navi"
-        waitForSearches(2)
+        model.searchFor("left")
+        model.searchFor("left navi")
+        XCTAssertEqual(spy.searches.count, 2)
         spy.searches[1].completion(ok(resultJSON(["new"])))
         spy.searches[0].completion(ok(resultJSON(["old-a", "old-b"])))
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["new"])
@@ -178,10 +430,9 @@ final class MainSurfaceModelTests: XCTestCase {
 
     func testCancelledSearchFailureDoesNotFlagAnError() {
         let model = makeModel()
-        model.query = "left"
-        waitForSearches(1)
-        model.query = "left navi"
-        waitForSearches(2)
+        model.searchFor("left")
+        model.searchFor("left navi")
+        XCTAssertEqual(spy.searches.count, 2)
         spy.searches[1].completion(ok(resultJSON(["new"])))
         spy.searches[0].completion(failed)
         XCTAssertNil(model.messageError)
@@ -191,8 +442,8 @@ final class MainSurfaceModelTests: XCTestCase {
     func testSearchFailureKeepsThePreviousListAndShowsTheError() {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b"])
-        model.query = "zz"
-        waitForSearches(2)
+        model.searchFor("zz")
+        XCTAssertEqual(spy.searches.count, 2)
         spy.searches[1].completion(failed)
         XCTAssertEqual(model.list.recentRows.map(\.sessionID), ["a", "b"])
         XCTAssertEqual(model.messageText, "Search failed")
@@ -212,21 +463,22 @@ final class MainSurfaceModelTests: XCTestCase {
         model.agentsUpdated([agent("process:4242", session: "sp")])
         openPopover(model, delivering: ["h1"])
         let clicked = UnifiedRowKey.running(target: "process:4242")
-        model.query = "needle"
-        waitForSearches(2)
+        model.searchFor("needle")
+        XCTAssertEqual(spy.searches.count, 2)
         spy.searches[1].completion(ok(resultJSON(["h1"])))
         XCTAssertFalse(model.list.runningRows.contains { $0.id == clicked }, "the filtered result hides the row")
-        model.query = "needle more"
-        waitForSearches(3)
+        model.searchFor("needle more")
+        XCTAssertEqual(spy.searches.count, 3)
 
         model.notificationClicked(target: "process:4242")
         XCTAssertEqual(model.query, "")
+        XCTAssertNil(model.searchedQuery)
         XCTAssertEqual(model.list.selection?.key, clicked)
         spy.searches[2].completion(ok(resultJSON(["h1"])))
         XCTAssertEqual(model.list.selection?.key, clicked, "the result of the earlier search is dropped")
         XCTAssertTrue(model.list.runningRows.contains { $0.id == clicked })
 
-        waitForSearches(4)
+        XCTAssertEqual(spy.searches.count, 4)
         XCTAssertEqual(spy.searches[3].request, .conversationsSearch(query: ""))
         spy.searches[3].completion(ok(resultJSON(["h1", "h2"])))
         XCTAssertEqual(model.list.selection?.key, clicked)
@@ -269,7 +521,7 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertTrue(model.isRefreshing)
         XCTAssertEqual(model.messageText, "Refreshing\u{2026}")
         XCTAssertEqual(spy.searches.map(\.request), [.conversationsSearch(query: "")],
-                       "the search runs at once, without the debounce")
+                       "the search runs at once")
         XCTAssertEqual(reconciles.count, 1, "one reconcile request to the daemon")
         XCTAssertTrue(spy.commands.isEmpty, "no shiibar-cc run")
     }
@@ -343,8 +595,7 @@ final class MainSurfaceModelTests: XCTestCase {
     func testRefreshingBeatsIndexProgressAndErrors() {
         let model = makeModel()
         openPopover(model, delivering: ["a"])
-        model.query = "zz"
-        waitForSearches(2)
+        model.searchFor("zz")
         spy.searches[1].completion(failed)
         XCTAssertEqual(model.messageText, "Search failed")
         model.refresh()
@@ -547,14 +798,14 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(model.messageText, "Indexing 340 of 4,200\u{2026}")
         XCTAssertEqual(model.list.recentRows, [])
         XCTAssertNil(model.list.emptyStateText, "no empty line during a full build")
-        model.query = "ab"
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        XCTAssertEqual(spy.searches.count, 1, "keystrokes issue no search during a full build")
+        model.searchFor("ab")
+        XCTAssertEqual(spy.searches.count, 1, "Enter issues no search during a full build")
+        XCTAssertNil(model.searchedQuery)
         spy.indexes[1].finish(succeeded: true)
         XCTAssertFalse(model.list.isFullBuild)
         XCTAssertNil(model.messageText)
         XCTAssertEqual(spy.searches.count, 2)
-        XCTAssertEqual(spy.searches[1].request, .conversationsSearch(query: "ab"))
+        XCTAssertEqual(spy.searches[1].request, .conversationsSearch(query: ""))
     }
 
     /// §4.6: an index run that is not a full build (any total) keeps the
@@ -588,15 +839,14 @@ final class MainSurfaceModelTests: XCTestCase {
         }
     }
 
-    func testKeystrokeDuringIncrementalRunIsSearched() {
+    func testEnterDuringIncrementalRunIsSearched() {
         let model = makeModel()
         openPopover(model, delivering: ["a"])
         model.surfaceDidHide(.popover)
         model.surfaceDidShow(.popover)
         spy.indexes[1].onLine(#"{"event":"start","total":5,"full_build":false}"#)
-        model.query = "ab"
-        waitForSearches(2)
-        XCTAssertEqual(spy.searches.count, 2, "typing during an incremental run is not dropped")
+        model.searchFor("ab")
+        XCTAssertEqual(spy.searches.count, 2, "Enter during an incremental run is not dropped")
         XCTAssertEqual(spy.searches[1].request, .conversationsSearch(query: "ab"))
         // The index finishing re-runs the search with the same query.
         spy.indexes[1].finish(succeeded: true)
@@ -709,8 +959,8 @@ final class MainSurfaceModelTests: XCTestCase {
     private func openPane(_ model: MainSurfaceModel, query: String? = nil, texts: [String]) {
         openPopover(model, delivering: ["a"])
         if let query {
-            model.query = query
-            waitForSearches(2)
+            model.searchFor(query)
+            XCTAssertEqual(spy.searches.count, 2)
             spy.searches[1].completion(ok(resultJSON(["a"])))
         }
         model.showPane(.conversation(sessionID: "a"))
@@ -743,16 +993,38 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(model.hitCounterText, "1 of 3")
     }
 
-    func testRetypingRecomputesHitsAndClearsThem() {
+    /// The hits, the counter and ⌘G follow the searched query, not the
+    /// field's text (§4.6 "hit navigation").
+    func testHitsFollowTheSearchedQuery() {
         let model = makeModel()
         openPane(model, texts: ["alpha beta", "beta"])
-        XCTAssertTrue(model.hits.isEmpty, "an empty query has no hits")
+        XCTAssertTrue(model.hits.isEmpty, "no search: no hits")
         XCTAssertNil(model.hitCounterText)
         model.query = "beta"
-        XCTAssertEqual(model.hits.count, 2, "hits follow the query at once (no search round-trip)")
+        XCTAssertTrue(model.hits.isEmpty, "typing does not move the hits")
+        model.submitSearch()
+        XCTAssertEqual(model.hits.count, 2, "hits follow the search at once (no search round-trip)")
         XCTAssertEqual(model.hitCounterText, "2 of 2")
-        model.query = "b"
-        XCTAssertTrue(model.hits.isEmpty, "a 1-character query has no valid term")
+        model.query = "alpha"
+        XCTAssertEqual(model.hits.count, 2, "the field's text does not count")
+        XCTAssertEqual(key(model, .other(charactersIgnoringModifiers: "g"), [.command]), .consumed)
+        XCTAssertEqual(model.hitCounterText, "1 of 2", "⌘G moves through the searched query's hits")
+        model.query = ""
+        XCTAssertEqual(model.hits.count, 2)
+        model.submitSearch()
+        XCTAssertTrue(model.hits.isEmpty, "the search ended")
+    }
+
+    /// A 1-character query highlights every occurrence of the character.
+    func testOneCharacterQueryHighlightsInTheBody() {
+        let model = makeModel()
+        openPane(model, query: "e", texts: ["one", "no match", "Eel"])
+        XCTAssertEqual(model.hits, [
+            ConversationHit(messageIndex: 0, start: 2, length: 1),
+            ConversationHit(messageIndex: 2, start: 0, length: 1),
+            ConversationHit(messageIndex: 2, start: 1, length: 1),
+        ])
+        XCTAssertEqual(model.hitCounterText, "3 of 3")
     }
 
     func testDecomposedImeQueryFindsComposedTextInTheBody() {
@@ -993,59 +1265,32 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertEqual(key(model, .returnKey, [.command, .shift]), .passThrough, "⇧⌘Enter is not assigned")
     }
 
-    /// §4.5 "key operations": ↑ / ↓, Enter and ⌘Enter act on the list in
-    /// the search field as they do with list focus — ↑ / ↓ move the
-    /// selection, Enter runs the primary button and ⌘Enter runs Branch —
-    /// and focus stays in the search field.
-    func testRowKeysInTheSearchFieldActOnTheList() {
+    /// §4.5 "key operations": in the search field ↑ / ↓ and Enter work on
+    /// the search and ⌘Enter does nothing — no row moves and no verb runs;
+    /// with list focus the same keys act on the list.
+    func testRowKeysInTheSearchFieldLeaveTheList() {
         let model = makeModel()
         openPopover(model, delivering: ["a", "b"])
-        XCTAssertEqual(key(model, .downArrow, searchFieldFocused: true), .consumed)
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"), "↓ with no selection: the first row")
-        XCTAssertEqual(key(model, .downArrow, searchFieldFocused: true), .consumed)
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"), "↓ in the search field moves")
-        XCTAssertEqual(key(model, .upArrow, searchFieldFocused: true), .consumed)
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"), "↑ in the search field moves")
-        XCTAssertEqual(key(model, .downArrow, searchFieldFocused: true), .consumed)
-        XCTAssertTrue(spy.commands.isEmpty)
-
-        XCTAssertEqual(key(model, .returnKey, searchFieldFocused: true), .consumed)
-        XCTAssertEqual(spy.commands.map(\.request),
-                       [.openResumeWindow(cwd: "/Users/example/demo", sessionID: "b", terminal: "apple-terminal", fork: false)])
+        model.rowClicked(.conversation(sessionID: "a"))
+        spy.focusListSurfaces = []
         XCTAssertEqual(key(model, .returnKey, [.command], searchFieldFocused: true), .consumed)
-        XCTAssertEqual(spy.commands.last?.request,
-                       .openResumeWindow(cwd: "/Users/example/demo", sessionID: "b", terminal: "apple-terminal", fork: true))
+        XCTAssertEqual(key(model, .returnKey, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(key(model, .downArrow, searchFieldFocused: true), .consumed)
+        XCTAssertEqual(key(model, .upArrow, searchFieldFocused: true), .consumed)
+        XCTAssertTrue(spy.commands.isEmpty, "no verb runs from the search field")
+        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"), "the selection stays")
         XCTAssertTrue(spy.focusListSurfaces.isEmpty, "the focus stays in the search field")
         XCTAssertTrue(model.list.isSearchFieldFocused)
-        // With list focus, the same keys do the same.
-        XCTAssertEqual(key(model, .upArrow), .consumed)
-        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"))
+        // With list focus, the keys act on the list.
+        XCTAssertEqual(key(model, .downArrow), .consumed)
+        XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "b"))
         XCTAssertEqual(key(model, .returnKey), .consumed)
         XCTAssertEqual(spy.commands.last?.request,
-                       .openResumeWindow(cwd: "/Users/example/demo", sessionID: "a", terminal: "apple-terminal", fork: false))
-        XCTAssertEqual(spy.commands.count, 3)
-    }
-
-    /// §4.5: Enter in the search field with no selection selects the first
-    /// row and runs no verb; focus stays in the search field. With no rows
-    /// it does nothing.
-    func testEnterInTheSearchField() {
-        let model = makeModel()
-        openPopover(model, delivering: [])
-        XCTAssertEqual(key(model, .returnKey, searchFieldFocused: true), .consumed)
-        XCTAssertNil(model.list.selection)
-        XCTAssertTrue(spy.focusListSurfaces.isEmpty, "no rows: nothing")
-
-        let withRows = makeModel()
-        openPopover(withRows, delivering: ["a", "b"])
-        XCTAssertEqual(key(withRows, .returnKey, searchFieldFocused: true), .consumed)
-        XCTAssertEqual(withRows.list.selection?.key, .conversation(sessionID: "a"))
-        XCTAssertTrue(spy.focusListSurfaces.isEmpty, "the focus stays in the search field")
-        XCTAssertTrue(spy.commands.isEmpty, "selecting the first row runs no verb")
-        // A second Enter runs Resume ("type → Enter → Enter").
-        XCTAssertEqual(key(withRows, .returnKey, searchFieldFocused: true), .consumed)
-        XCTAssertEqual(spy.commands.map(\.request),
-                       [.openResumeWindow(cwd: "/Users/example/demo", sessionID: "a", terminal: "apple-terminal", fork: false)])
+                       .openResumeWindow(cwd: "/Users/example/demo", sessionID: "b", terminal: "apple-terminal", fork: false))
+        XCTAssertEqual(key(model, .returnKey, [.command]), .consumed)
+        XCTAssertEqual(spy.commands.last?.request,
+                       .openResumeWindow(cwd: "/Users/example/demo", sessionID: "b", terminal: "apple-terminal", fork: true))
+        XCTAssertEqual(spy.commands.count, 2)
     }
 
     /// §4.5 "global hotkey" / §8.66: opened by the hotkey, the list takes
@@ -1329,21 +1574,24 @@ final class MainSurfaceModelTests: XCTestCase {
     }
 
     /// The focus location reported by the AppKit layer is recorded; a
-    /// report from the surface that is not on screen is ignored. The key
-    /// hints, the bottom panel's buttons and the selection's look stay the
-    /// same with either focus (§4.5 "key hints", "row selection", §4.6
-    /// "bottom panel").
-    func testSearchFieldFocusReportsLeaveHintsAndButtons() {
+    /// report from the surface that is not on screen is ignored. While the
+    /// search field has focus the key hints are `↩ Search` / `↑↓ History`,
+    /// the bottom panel's buttons are hidden and the selection is inactive
+    /// (§4.5 "key hints", "row selection", §4.6 "bottom panel"); back on
+    /// the list, all three return.
+    func testSearchFieldFocusReportsSwitchHintsButtonsAndSelectionLook() {
         let model = makeModel()
         openPopover(model, delivering: ["a"])
         model.rowClicked(.conversation(sessionID: "a"))
         XCTAssertEqual(model.list.footerHints, [.move])
         XCTAssertNotNil(model.list.listBottomPanel?.buttons)
+        XCTAssertTrue(model.list.isSelectionActive)
         model.searchFieldFocusChanged(surface: .popover, focused: true)
         XCTAssertTrue(model.list.isSearchFieldFocused)
-        XCTAssertEqual(model.list.footerHints, [.move])
-        XCTAssertNotNil(model.list.listBottomPanel?.buttons, "the buttons stay while the search field has focus")
-        XCTAssertTrue(model.list.isSelectionActive, "the selection stays the accent tint")
+        XCTAssertEqual(model.list.footerHints, [.search, .history])
+        XCTAssertEqual(model.list.listBottomPanel?.hints, [.search, .history])
+        XCTAssertNil(model.list.listBottomPanel?.buttons, "the buttons hide while the search field has focus")
+        XCTAssertFalse(model.list.isSelectionActive, "the selection takes the unemphasized color")
         XCTAssertEqual(model.list.selection?.key, .conversation(sessionID: "a"), "the selection stays")
         model.searchFieldFocusChanged(surface: .window, focused: false)
         XCTAssertTrue(model.list.isSearchFieldFocused, "the hidden window's report is ignored")
@@ -1352,6 +1600,7 @@ final class MainSurfaceModelTests: XCTestCase {
         XCTAssertFalse(model.list.isSearchFieldFocused)
         XCTAssertEqual(model.list.footerHints, [.move])
         XCTAssertNotNil(model.list.listBottomPanel?.buttons)
+        XCTAssertTrue(model.list.isSelectionActive)
     }
 
     /// §4.5 "row click": clicking the selected row keeps it selected and
@@ -1529,10 +1778,11 @@ final class MainSurfaceModelTests: XCTestCase {
     func testSearchFieldEscapeClearsTheTextBeforeClosing() {
         let model = makeModel()
         openPopover(model, delivering: ["a"])
-        model.query = "needle"
+        model.searchFor("needle")
         spy.focusListSurfaces = []
         XCTAssertEqual(key(model, .escape, searchFieldFocused: true), .consumed)
         XCTAssertEqual(model.query, "")
+        XCTAssertNil(model.searchedQuery, "the search ends")
         XCTAssertEqual(spy.closePopoverCount, 0, "the text goes first")
         XCTAssertTrue(spy.focusListSurfaces.isEmpty, "focus stays in the search field")
         XCTAssertEqual(key(model, .escape, searchFieldFocused: true), .consumed)
@@ -1765,13 +2015,17 @@ final class MainSurfaceModelTests: XCTestCase {
 
         dragRow(model, .conversation(sessionID: "b"))
         XCTAssertNotNil(model.list.cardDrag)
+        model.searchFor("  ")
+        XCTAssertNotNil(model.list.cardDrag, "a blank query starts no search")
         model.query = "x"
-        XCTAssertNotNil(model.list.cardDrag, "a query without a valid term starts no search")
-        model.query = "xy"
+        XCTAssertNotNil(model.list.cardDrag, "typing starts no search")
+        model.submitSearch()
         XCTAssertNil(model.list.cardDrag, "a search starting cancels the drag")
-        XCTAssertTrue(model.list.isSearching, "searching from the valid text, before any result")
+        XCTAssertTrue(model.list.isSearching, "searching from Enter, before any result")
         model.query = ""
-        XCTAssertFalse(model.list.isSearching, "and not after it, before the empty-query result")
+        XCTAssertTrue(model.list.isSearching, "deleting the text keeps the search")
+        model.submitSearch()
+        XCTAssertFalse(model.list.isSearching, "Enter on the empty field ends it, before the browse result")
     }
 
     func testTheReasonARowCannotBeDraggedGoesAwayAfterTheScheduledTime() {
