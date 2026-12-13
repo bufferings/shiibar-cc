@@ -198,6 +198,29 @@ final class MainSurfaceTests: XCTestCase {
         XCTAssertEqual(BottomPane.release(height: 10, area: 0, minimumHeight: 50).size, .normal, "no area")
     }
 
+    /// During a band drag the pane follows the pointer but never gets lower
+    /// than the band and the title row, so the title row is never cut; the
+    /// release still reads the pointer, so a drag below it minimizes.
+    func testBottomPaneDragDisplayHeightStopsAtTheTitleRow() {
+        let cases: [(String, Double, Double)] = [
+            ("below the title row", 20, 50),
+            ("at the band only", 9, 50),
+            ("at the title row", 50, 50),
+            ("above it", 300, 300),
+            ("past the top", 700, 600),
+        ]
+        for (name, pointer, shown) in cases {
+            XCTAssertEqual(
+                BottomPane.dragDisplayHeight(pointerHeight: pointer, area: 600, minimumHeight: 50), shown, name)
+        }
+        XCTAssertEqual(
+            BottomPane.dragDisplayHeight(pointerHeight: 20, area: 30, minimumHeight: 50), 30,
+            "an area lower than the title row: the area")
+        XCTAssertEqual(
+            BottomPane.release(height: 20, area: 600, minimumHeight: 50).size, .minimized,
+            "releasing the pointer below the title row still minimizes")
+    }
+
     func testBottomPaneStepAnimationDuration() {
         XCTAssertEqual(BottomPane.stepAnimationDuration, 0.18)
     }
