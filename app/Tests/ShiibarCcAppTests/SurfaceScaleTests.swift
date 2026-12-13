@@ -290,6 +290,17 @@ final class SurfaceScaleTests: XCTestCase {
         XCTAssertEqual(large.bottomPaneTitleRowHeight, 47 * 18.0 / 13.0 + 1, accuracy: 1e-9)
     }
 
+    /// The title row's content is as tall as the two text lines or the step
+    /// control (the layout control's 22pt segments at 13), whichever is
+    /// taller, at every text size.
+    func testBottomPaneTitleContentFitsTheStepControl() {
+        for points in TextSize.minimum...TextSize.maximum {
+            let scale = SurfaceScale(ratio: CGFloat(TextSize(clamping: points).ratio))
+            XCTAssertEqual(scale.bottomPaneTitleContentHeight,
+                           max(scale.paneTitleBlockHeight, scale.layoutSegmentHeight), accuracy: 1e-9, "\(points)")
+        }
+    }
+
     /// A two-row window header: the first row as tall as a one-row header's
     /// row and the same space above it (still centered on the traffic
     /// lights), the same space again between the rows, the search field,

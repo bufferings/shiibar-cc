@@ -112,9 +112,9 @@ public enum PaneLayout: String, Equatable, Sendable {
     }
 }
 
-/// The bottom pane's step (§4.5 "bottom pane"). The title row's ⌄ / ⌃ and
-/// ⌘↓ / ⌘↑ move it one step at a time; a divider drag sets it from where
-/// the divider is released.
+/// The bottom pane's step (§4.5 "bottom pane"). ⌘↓ / ⌘↑ move it one step
+/// at a time; the title row's step control sets it directly; a divider
+/// drag sets it from where the divider is released.
 public enum PaneSize: String, Equatable, Sendable {
     /// Only the divider band stays under the list.
     case minimized
@@ -232,7 +232,7 @@ public enum BottomPane {
 /// The operation that changed the split between the list and the bottom
 /// pane (`BottomPane.stepAnimationDuration(for:reduceMotion:)`).
 public enum PaneChangeCause: Equatable, Sendable {
-    /// The title row's ⌄ / ⌃.
+    /// A segment of the title row's step control.
     case stepButton
     /// ⌘↓ / ⌘↑.
     case stepKey

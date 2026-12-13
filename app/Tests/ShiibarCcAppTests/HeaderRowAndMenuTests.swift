@@ -108,12 +108,32 @@ final class HeaderRowAndMenuTests: XCTestCase {
         XCTAssertEqual(PaneLayoutControl.tooltip(.bottom), "Conversation at the bottom")
     }
 
-    /// §4.5 "bottom pane": the title row's ⌄ reads `Restore` while the pane
-    /// is maximized and `Minimize` at the normal step; ⌃ reads `Maximize`.
-    func testPaneStepButtonTooltips() {
-        XCTAssertEqual(PaneStepButtons.downTooltip(.maximized), "Restore")
-        XCTAssertEqual(PaneStepButtons.downTooltip(.normal), "Minimize")
-        XCTAssertEqual(PaneStepButtons.upTooltip, "Maximize")
+    /// §4.5 "bottom pane": the title row's step control is Minimize,
+    /// Normal and Maximize from left to right, each segment's tooltip and
+    /// accessibility name its step's name.
+    func testPaneStepControlOrderAndTooltips() {
+        XCTAssertEqual(PaneStepControl.order, [.minimized, .normal, .maximized])
+        XCTAssertEqual(PaneStepControl.tooltip(.minimized), "Minimize")
+        XCTAssertEqual(PaneStepControl.tooltip(.normal), "Normal")
+        XCTAssertEqual(PaneStepControl.tooltip(.maximized), "Maximize")
+    }
+
+    /// The step icons fill the window frame from the bottom: a thin strip,
+    /// the bottom half, almost all of it (window-design.html `i-step-*`).
+    func testPaneStepIconsFillMoreForHigherSteps() {
+        XCTAssertEqual(PaneStepIconShape.fillTop(.minimized), 11.4)
+        XCTAssertEqual(PaneStepIconShape.fillTop(.normal), 8.4)
+        XCTAssertEqual(PaneStepIconShape.fillTop(.maximized), 4.6)
+        let rect = CGRect(x: 0, y: 0, width: 16, height: 16)
+        let filled = PaneStepControl.order.map {
+            PaneStepIconShape(size: $0, part: .fill).path(in: rect).boundingRect
+        }
+        for box in filled {
+            XCTAssertEqual(box.minX, 2.6, accuracy: 1e-9)
+            XCTAssertEqual(box.maxX, 13.4, accuracy: 1e-9)
+            XCTAssertEqual(box.maxY, 13.5, accuracy: 1e-9, "the fill ends at the frame's bottom edge")
+        }
+        XCTAssertEqual(filled.map(\.minY), [11.4, 8.4, 4.6].map { CGFloat($0) })
     }
 
     /// §9 "window size": the window's minimum content size follows the

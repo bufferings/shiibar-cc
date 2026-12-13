@@ -145,8 +145,9 @@ bottom (latest) up, below the list or next to it. Below the list, a band
 separates the two: drag it to change the height (release it near either end
 to hide the conversation or give it the whole space), click it to bring a
 hidden conversation back, and double-click it for the default height. The
-⌄ / ⌃ buttons on the conversation's title row do the same one step at a
-time, and double-clicking the title row maximizes it or restores it. Each
+three buttons on the conversation's title row (Minimize, Normal, Maximize)
+switch to that size directly, and double-clicking the title row maximizes it
+or restores it. Each
 word of a search matches as a case-insensitive substring ("auth" finds
 "authentication") in the title, the folder name shown on the row (its last
 two path components) or the messages, and multiple words are AND-ed. While

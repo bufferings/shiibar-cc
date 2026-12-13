@@ -104,7 +104,7 @@ struct MainSurfaceView: View {
             ConversationPaneView(model: model, pane: pane, surface: surface, layout: layout)
         case .noSelection:
             if layout == .bottom {
-                // §4.5: the title row says so, with its ⌄ / ⌃.
+                // §4.5: the title row says so, with its step control.
                 GeometryReader { proxy in
                     VStack(spacing: 0) {
                         BottomPaneTitleRow(model: model, title: .noSelection)

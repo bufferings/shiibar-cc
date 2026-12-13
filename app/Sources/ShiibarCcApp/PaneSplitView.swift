@@ -2,9 +2,10 @@
 // that set it (DESIGN.md §4.5 "pane layout" / "bottom pane" / "column
 // boundary drag", §8.53, §8.78, §9; docs/window-design.html "right layout",
 // "bottom layout"): the divider band with its grip, the window header
-// row's two layout icons, and the bottom pane's title row with ⌄ / ⌃. The
-// step and height arithmetic lives in ShiibarCcCore (`PaneSize`,
-// `BottomPane`, `ListColumnWidth`); the model owns what is remembered.
+// row's two layout icons, and the bottom pane's title row with its step
+// control. The step and height arithmetic lives in ShiibarCcCore
+// (`PaneSize`, `BottomPane`, `ListColumnWidth`); the model owns what is
+// remembered.
 
 import AppKit
 import ShiibarCcCore
@@ -358,13 +359,104 @@ final class DividerBandDragView: NSView {
     }
 }
 
+// MARK: - Icon segmented control
+
+/// One bordered control of icon segments side by side (window-design.html
+/// `.lay`): a 1pt line between the segments, the card ground, and the
+/// chosen segment on the ON ground of the app's toggles (the accent color
+/// while the surface is key, gray while not — §4.5 "list surface colors").
+/// The window header row's layout control and the bottom pane's step
+/// control are both this control, with the same sizes (§4.5 "text size").
+struct IconSegmentedControl<Item: Hashable, Icon: View>: View {
+    let items: [Item]
+    let selected: Item
+    let isKey: Bool
+    /// Each segment's tooltip and accessibility name.
+    let tooltip: (Item) -> String
+    let onSelect: (Item) -> Void
+    @ViewBuilder let icon: (Item) -> Icon
+    @Environment(\.surfaceScale) private var scale
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element) { index, item in
+                if index > 0 {
+                    Rectangle().fill(SurfaceColors.line)
+                        .frame(width: SurfaceMetrics.layoutSegmentLine, height: scale.layoutSegmentHeight)
+                }
+                segment(item)
+            }
+        }
+        .background(SurfaceColors.card)
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(SurfaceColors.line, lineWidth: 1))
+    }
+
+    private func segment(_ item: Item) -> some View {
+        let on = item == selected
+        return Button { onSelect(item) } label: {
+            icon(item)
+                .frame(width: scale.layoutSegmentWidth, height: scale.layoutSegmentHeight)
+                .foregroundStyle(on ? SurfaceColors.controlOnForeground(isKey: isKey) : SurfaceColors.toggleOff)
+                .background(on ? SurfaceColors.controlOnGround(isKey: isKey) : Color.clear)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(tooltip(item))
+        .accessibilityLabel(tooltip(item))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The 16-unit icon box of the segmented controls' icons, centered in the
+/// drawing rectangle.
+private struct IconGrid {
+    let s: CGFloat
+    let ox: CGFloat
+    let oy: CGFloat
+
+    init(_ rect: CGRect) {
+        s = min(rect.width, rect.height) / 16
+        ox = rect.minX + (rect.width - 16 * s) / 2
+        oy = rect.minY + (rect.height - 16 * s) / 2
+    }
+
+    func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+        CGRect(x: ox + x * s, y: oy + y * s, width: w * s, height: h * s)
+    }
+
+    func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+        CGPoint(x: ox + x * s, y: oy + y * s)
+    }
+
+    /// The window frame every icon draws.
+    func addFrame(to path: inout Path) {
+        path.addRoundedRect(in: rect(2, 2.5, 12, 11), cornerSize: CGSize(width: 2 * s, height: 2 * s))
+    }
+}
+
+/// An icon of a segmented control: the outline stroked and the filled part
+/// filled, in the segment's foreground.
+private struct SegmentIconView<S: Shape>: View {
+    let outline: S
+    let fill: S
+    let size: CGFloat
+    let lineWidth: CGFloat
+
+    var body: some View {
+        ZStack {
+            outline.stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+            fill.fill()
+        }
+        .frame(width: size, height: size)
+    }
+}
+
 // MARK: - Layout control (the window header row)
 
 /// The window header row's layout control (window-design.html `.lay`): two
 /// icons in one bordered segment — the conversation pane on the right, at
-/// the bottom. The chosen one has the ON ground of the app's toggles (the
-/// accent color while the window is key, gray while not — §4.5 "list
-/// surface colors").
+/// the bottom.
 struct PaneLayoutControl: View {
     let selected: PaneLayout
     let isKey: Bool
@@ -379,33 +471,12 @@ struct PaneLayoutControl: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(Self.order.enumerated()), id: \.element) { index, layout in
-                if index > 0 {
-                    Rectangle().fill(SurfaceColors.line)
-                        .frame(width: SurfaceMetrics.layoutSegmentLine, height: scale.layoutSegmentHeight)
-                }
-                segment(layout)
-            }
-        }
-        .background(SurfaceColors.card)
-        .clipShape(RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(SurfaceColors.line, lineWidth: 1))
-    }
-
-    private func segment(_ layout: PaneLayout) -> some View {
-        let on = layout == selected
-        return Button { onSelect(layout) } label: {
+        IconSegmentedControl(
+            items: Self.order, selected: selected, isKey: isKey,
+            tooltip: Self.tooltip, onSelect: onSelect
+        ) { layout in
             PaneLayoutIconView(layout: layout, size: scale.layoutIcon, lineWidth: scale.layoutIconLine)
-                .frame(width: scale.layoutSegmentWidth, height: scale.layoutSegmentHeight)
-                .foregroundStyle(on ? SurfaceColors.controlOnForeground(isKey: isKey) : SurfaceColors.toggleOff)
-                .background(on ? SurfaceColors.controlOnGround(isKey: isKey) : Color.clear)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help(Self.tooltip(layout))
-        .accessibilityLabel(Self.tooltip(layout))
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -418,12 +489,10 @@ struct PaneLayoutIconView: View {
     var lineWidth: CGFloat = 1.5
 
     var body: some View {
-        ZStack {
-            PaneLayoutIconShape(layout: layout, part: .outline)
-                .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
-            PaneLayoutIconShape(layout: layout, part: .pane).fill()
-        }
-        .frame(width: size, height: size)
+        SegmentIconView(
+            outline: PaneLayoutIconShape(layout: layout, part: .outline),
+            fill: PaneLayoutIconShape(layout: layout, part: .pane),
+            size: size, lineWidth: lineWidth)
     }
 }
 
@@ -434,26 +503,21 @@ struct PaneLayoutIconShape: Shape {
     let part: Part
 
     func path(in rect: CGRect) -> Path {
-        let s = min(rect.width, rect.height) / 16
-        let ox = rect.minX + (rect.width - 16 * s) / 2
-        let oy = rect.minY + (rect.height - 16 * s) / 2
-        func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
-            CGRect(x: ox + x * s, y: oy + y * s, width: w * s, height: h * s)
-        }
+        let grid = IconGrid(rect)
         var path = Path()
         switch part {
         case .outline:
-            path.addRoundedRect(in: r(2, 2.5, 12, 11), cornerSize: CGSize(width: 2 * s, height: 2 * s))
+            grid.addFrame(to: &path)
             if layout == .right {
-                path.move(to: CGPoint(x: ox + 9 * s, y: oy + 2.5 * s))
-                path.addLine(to: CGPoint(x: ox + 9 * s, y: oy + 13.5 * s))
+                path.move(to: grid.point(9, 2.5))
+                path.addLine(to: grid.point(9, 13.5))
             } else {
-                path.move(to: CGPoint(x: ox + 2 * s, y: oy + 8.6 * s))
-                path.addLine(to: CGPoint(x: ox + 14 * s, y: oy + 8.6 * s))
+                path.move(to: grid.point(2, 8.6))
+                path.addLine(to: grid.point(14, 8.6))
             }
         case .pane:
-            let corner = 1.4 * s
-            let box = layout == .right ? r(9, 3.1, 4.4, 9.8) : r(2.6, 8.6, 10.8, 4.3)
+            let corner = 1.4 * grid.s
+            let box = layout == .right ? grid.rect(9, 3.1, 4.4, 9.8) : grid.rect(2.6, 8.6, 10.8, 4.3)
             path.addPath(Path(roundedRect: box, cornerRadii: layout == .right
                 ? RectangleCornerRadii(topLeading: 0, bottomLeading: 0, bottomTrailing: corner, topTrailing: corner)
                 : RectangleCornerRadii(topLeading: 0, bottomLeading: corner, bottomTrailing: corner, topTrailing: 0)))
@@ -466,7 +530,7 @@ struct PaneLayoutIconShape: Shape {
 
 /// The bottom pane's title row (window-design.html `.dbar`): the
 /// conversation's label line and title (or the no-selection line) on the
-/// pane's ground, ⌄ / ⌃ at the right end, a 1pt line under it. A double
+/// pane's ground, the step control at the right end, a 1pt line under it. A double
 /// click on the row maximizes the pane or brings it back (§4.5 "bottom
 /// pane").
 struct BottomPaneTitleRow: View {
@@ -484,7 +548,9 @@ struct BottomPaneTitleRow: View {
             HStack(spacing: SurfaceMetrics.headerSpacing) {
                 titleText
                     .frame(maxWidth: .infinity, alignment: .leading)
-                PaneStepButtons(model: model, size: model.list.paneSize)
+                PaneStepControl(selected: model.list.paneSize, isKey: model.list.isSurfaceKey) { size in
+                    model.paneStepClicked(size)
+                }
             }
             .frame(height: scale.bottomPaneTitleContentHeight)
             .padding(.leading, 14)
@@ -521,42 +587,88 @@ struct BottomPaneTitleRow: View {
     }
 }
 
-/// ⌄ and ⌃ (§4.5 "bottom pane"): one step down and one step up. ⌃ is
-/// disabled while the pane is maximized.
-struct PaneStepButtons: View {
-    @ObservedObject var model: MainSurfaceModel
-    let size: PaneSize
+/// The step control (§4.5 "bottom pane"; window-design.html `.steps`):
+/// Minimize, Normal and Maximize in one bordered control, the current step
+/// selected. A segment sets its step directly.
+struct PaneStepControl: View {
+    let selected: PaneSize
+    let isKey: Bool
+    let onSelect: (PaneSize) -> Void
     @Environment(\.surfaceScale) private var scale
 
-    /// ⌄'s tooltip: it restores a maximized pane, else minimizes it.
-    static func downTooltip(_ size: PaneSize) -> String {
-        size == .maximized ? "Restore" : "Minimize"
+    static let order: [PaneSize] = [.minimized, .normal, .maximized]
+
+    /// Each segment's tooltip and accessibility name.
+    static func tooltip(_ size: PaneSize) -> String {
+        switch size {
+        case .minimized: return "Minimize"
+        case .normal: return "Normal"
+        case .maximized: return "Maximize"
+        }
     }
 
-    static let upTooltip = "Maximize"
+    var body: some View {
+        IconSegmentedControl(
+            items: Self.order, selected: selected, isKey: isKey,
+            tooltip: Self.tooltip, onSelect: onSelect
+        ) { size in
+            PaneStepIconView(size: size, iconSize: scale.layoutIcon, lineWidth: scale.layoutIconLine)
+        }
+    }
+}
+
+/// A window with its bottom part filled as far as the step reaches
+/// (window-design.html `i-step-min` / `i-step-half` / `i-step-max`,
+/// 16-unit box): a thin strip, the bottom half under a line across the
+/// middle, or all but a strip under the top edge.
+struct PaneStepIconView: View {
+    let size: PaneSize
+    var iconSize: CGFloat = 13
+    var lineWidth: CGFloat = 1.5
 
     var body: some View {
-        HStack(spacing: 2) {
-            Button { model.paneStepDownClicked() } label: {
-                SurfaceIconView(icon: .chevronDown, size: scale.headerIcon, lineWidth: scale.headerIconLine)
-                    .frame(width: scale.headerButton, height: scale.headerButton)
-            }
-            .buttonStyle(HoverChipButtonStyle())
-            .foregroundStyle(SurfaceColors.secondary)
-            .help(Self.downTooltip(size))
-            .accessibilityLabel(Self.downTooltip(size))
-            let upEnabled = size != .maximized
-            Button { model.paneStepUpClicked() } label: {
-                SurfaceIconView(icon: .chevronUp, size: scale.headerIcon, lineWidth: scale.headerIconLine)
-                    .frame(width: scale.headerButton, height: scale.headerButton)
-            }
-            .buttonStyle(HoverChipButtonStyle(isEnabled: upEnabled))
-            .foregroundStyle(SurfaceColors.secondary)
-            .opacity(upEnabled ? 1 : 0.35)
-            .disabled(!upEnabled)
-            .help(Self.upTooltip)
-            .accessibilityLabel(Self.upTooltip)
+        SegmentIconView(
+            outline: PaneStepIconShape(size: size, part: .outline),
+            fill: PaneStepIconShape(size: size, part: .fill),
+            size: iconSize, lineWidth: lineWidth)
+    }
+}
+
+struct PaneStepIconShape: Shape {
+    enum Part { case outline, fill }
+
+    let size: PaneSize
+    let part: Part
+
+    /// Where the filled part starts, in the 16-unit box (it ends at the
+    /// frame's bottom edge, 13.5, inside the line).
+    static func fillTop(_ size: PaneSize) -> CGFloat {
+        switch size {
+        case .minimized: return 11.4
+        case .normal: return 8.4
+        case .maximized: return 4.6
         }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let grid = IconGrid(rect)
+        var path = Path()
+        switch part {
+        case .outline:
+            grid.addFrame(to: &path)
+            if size == .normal {
+                path.move(to: grid.point(2, 8.4))
+                path.addLine(to: grid.point(14, 8.4))
+            }
+        case .fill:
+            let top = Self.fillTop(size)
+            let corner = 1.4 * grid.s
+            path.addPath(Path(
+                roundedRect: grid.rect(2.6, top, 10.8, 13.5 - top),
+                cornerRadii: RectangleCornerRadii(
+                    topLeading: 0, bottomLeading: corner, bottomTrailing: corner, topTrailing: 0)))
+        }
+        return path
     }
 }
 
