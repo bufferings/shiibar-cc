@@ -507,8 +507,6 @@ final class MainSurfaceModel: ObservableObject {
         if let previous = visibleSurface, previous != surface {
             surfaceDidHide(previous)
         }
-        KeyStateDebugLog.log(
-            "model surfaceDidShow(\(surface)): previous=\(String(describing: visibleSurface)) isSurfaceKey=\(list.isSurfaceKey)")
         visibleSurface = surface
         send(.layoutChanged(layout(of: surface)))
         send(.clockTicked(now: nowSeconds()))
@@ -549,8 +547,6 @@ final class MainSurfaceModel: ObservableObject {
             // controller reads the state again when it reopens.
             windowFullScreenChanged(false)
         }
-        KeyStateDebugLog.log(
-            "model surfaceDidHide(\(surface)): visibleSurface=\(String(describing: visibleSurface)) isSurfaceKey=\(list.isSurfaceKey)")
         guard visibleSurface == surface else { return }
         visibleSurface = nil
         // §4.6: no follow-up reload while neither surface is shown.
@@ -788,7 +784,6 @@ final class MainSurfaceModel: ObservableObject {
         }
         // A key event reaches the key window only.
         if visibleSurface == surface, !list.isSurfaceKey {
-            KeyStateDebugLog.log("MISMATCH model handleKey: a key event reached \(surface) while isSurfaceKey=false; set to true")
             send(.surfaceKeyChanged(true))
         }
         let context = list.keyContext(
@@ -824,12 +819,7 @@ final class MainSurfaceModel: ObservableObject {
     /// selection": the selection is inactive while the surface is not key).
     /// Reports from a surface that is not on screen are ignored.
     func surfaceKeyChanged(surface: MainSurface, isKey: Bool) {
-        guard visibleSurface == surface, list.isSurfaceKey != isKey else {
-            KeyStateDebugLog.log(
-                "model surfaceKeyChanged(\(surface), isKey: \(isKey)) ignored: visibleSurface=\(String(describing: visibleSurface)) isSurfaceKey=\(list.isSurfaceKey)")
-            return
-        }
-        KeyStateDebugLog.log("model surfaceKeyChanged(\(surface), isKey: \(isKey)) applied")
+        guard visibleSurface == surface, list.isSurfaceKey != isKey else { return }
         send(.surfaceKeyChanged(isKey))
     }
 

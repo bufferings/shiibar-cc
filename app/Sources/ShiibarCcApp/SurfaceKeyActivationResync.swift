@@ -21,17 +21,17 @@ final class SurfaceKeyActivationResync {
         isKeyWindow: @escaping @MainActor (MainSurface) -> Bool?
     ) {
         self.center = center
-        let names: [(Notification.Name, String)] = [
-            (NSApplication.didBecomeActiveNotification, "didBecomeActive"),
-            (NSApplication.didResignActiveNotification, "didResignActive"),
+        let names: [Notification.Name] = [
+            NSApplication.didBecomeActiveNotification,
+            NSApplication.didResignActiveNotification,
         ]
         // No queue: AppKit posts the activation notifications on the main
         // thread.
-        observers = names.map { name, label in
+        observers = names.map { name in
             center.addObserver(forName: name, object: nil, queue: nil) { [weak model] _ in
                 MainActor.assumeIsolated {
                     guard let model else { return }
-                    Self.resync(model: model, isKeyWindow: isKeyWindow, trigger: label)
+                    Self.resync(model: model, isKeyWindow: isKeyWindow)
                 }
             }
         }
@@ -43,16 +43,8 @@ final class SurfaceKeyActivationResync {
 
     /// Reports the visible surface's real key status to the model (which
     /// ignores a report that changes nothing).
-    static func resync(model: MainSurfaceModel, isKeyWindow: @MainActor (MainSurface) -> Bool?, trigger: String) {
-        guard let surface = model.visibleSurface else {
-            KeyStateDebugLog.log("app \(trigger) resync: skipped, no visible surface")
-            return
-        }
-        guard let isKey = isKeyWindow(surface) else {
-            KeyStateDebugLog.log("app \(trigger) resync: skipped, surface=\(surface) has no window")
-            return
-        }
-        KeyStateDebugLog.log("app \(trigger) resync: surface=\(surface) windowKey=\(isKey) isSurfaceKey=\(model.list.isSurfaceKey)")
+    static func resync(model: MainSurfaceModel, isKeyWindow: @MainActor (MainSurface) -> Bool?) {
+        guard let surface = model.visibleSurface, let isKey = isKeyWindow(surface) else { return }
         model.surfaceKeyChanged(surface: surface, isKey: isKey)
     }
 }

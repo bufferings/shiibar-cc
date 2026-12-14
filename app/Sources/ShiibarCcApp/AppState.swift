@@ -66,8 +66,7 @@ final class AppState: ObservableObject {
                 loginItemEnabledProvider: { [weak self] in self?.loginItemEnabled ?? false },
                 toggleLoginItem: { [weak self] in self?.toggleLoginItem() },
                 appearanceSetting: appearanceSetting,
-                setAppearance: { [weak self] in self?.setAppearanceSetting($0) },
-                keyStateLogDefaults: .standard),
+                setAppearance: { [weak self] in self?.setAppearanceSetting($0) }),
             textSizeField: TextSizeFieldModel(store: textSize),
             hotKey: hotKey,
             setupCheck: SetupCheckViewModel(
