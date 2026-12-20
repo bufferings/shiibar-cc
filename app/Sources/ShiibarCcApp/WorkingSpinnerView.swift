@@ -16,9 +16,11 @@
 //   resolved for the view's effective appearance and re-resolved when that
 //   appearance changes; the images themselves carry no color, so a
 //   light/dark switch never re-renders them.
-// - The images are re-rendered when the symbol size (text size setting)
-//   or the backing scale (window moved to a display with a different
-//   scale) changes.
+// - A view picks new images when the symbol size (text size setting) or
+//   the backing scale (window moved to a display with a different scale)
+//   changes. The rendered images are kept process-wide per glyph, size and
+//   scale (`GlyphImageRenderer`), so creating rows or switching back to a
+//   size already seen reuses them instead of laying the text out again.
 //
 // Phase: every row anchors its animation to a period boundary on the
 // shared media clock (`CACurrentMediaTime`), so all rows show the same
@@ -218,10 +220,37 @@ final class WorkingSpinnerNSView: NSView {
 /// such as these dingbats differently). The glyph is drawn in black; only
 /// the image's alpha (the glyph's coverage) matters, since the image is
 /// used as a mask.
+///
+/// Each (glyph, font size, box size, scale) is rendered once per process
+/// and the image is reused: rows are created and recreated as sessions
+/// change, and every rendering lays the text out again. The cache stays
+/// small (six glyphs per text size and backing scale in use). A failed
+/// rendering is not cached, so the next request tries again.
 @MainActor
 enum GlyphImageRenderer {
+    private struct Key: Hashable {
+        let glyph: String
+        let fontSize: CGFloat
+        let boxSize: CGFloat
+        let scale: CGFloat
+    }
+
+    private static var cache: [Key: CGImage] = [:]
+
+    /// How many times a glyph was actually rendered (cache misses).
+    private(set) static var renderCount = 0
+
     static func image(glyph: String, fontSize: CGFloat, boxSize: CGFloat, scale: CGFloat) -> CGImage? {
         guard boxSize > 0, scale > 0 else { return nil }
+        let key = Key(glyph: glyph, fontSize: fontSize, boxSize: boxSize, scale: scale)
+        if let cached = cache[key] { return cached }
+        guard let image = render(glyph: glyph, fontSize: fontSize, boxSize: boxSize, scale: scale) else { return nil }
+        cache[key] = image
+        return image
+    }
+
+    private static func render(glyph: String, fontSize: CGFloat, boxSize: CGFloat, scale: CGFloat) -> CGImage? {
+        renderCount += 1
         let renderer = ImageRenderer(content:
             Text(glyph)
                 .font(.system(size: fontSize))

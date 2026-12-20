@@ -181,6 +181,42 @@ final class WorkingSpinnerViewTests: XCTestCase {
             XCTAssertEqual(a.centroidY, b.centroidY, accuracy: 0.5, "vertical position of \(glyph)")
         }
     }
+
+    /// Each (glyph, font size, box size, scale) is rendered once per
+    /// process; later requests, including from other rows, reuse the image.
+    func testGlyphImagesAreRenderedOncePerKey() throws {
+        // A size no other test uses, so the first request is a cache miss.
+        let box: CGFloat = 23.25
+        let fontSize = box * 15.5 / 20
+        let glyphs = GlyphCycleSpinner.glyphs
+
+        let before = GlyphImageRenderer.renderCount
+        let first = try glyphs.map { try XCTUnwrap(GlyphImageRenderer.image(glyph: $0, fontSize: fontSize, boxSize: box, scale: 2)) }
+        XCTAssertEqual(GlyphImageRenderer.renderCount - before, glyphs.count, "each glyph is rendered on first use")
+
+        let again = try glyphs.map { try XCTUnwrap(GlyphImageRenderer.image(glyph: $0, fontSize: fontSize, boxSize: box, scale: 2)) }
+        XCTAssertEqual(GlyphImageRenderer.renderCount - before, glyphs.count, "a repeated request renders nothing")
+        for (a, b) in zip(first, again) {
+            XCTAssertTrue(a === b, "the same image is returned for the same key")
+        }
+
+        let countBeforeOtherScale = GlyphImageRenderer.renderCount
+        _ = GlyphImageRenderer.image(glyph: glyphs[0], fontSize: fontSize, boxSize: box, scale: 3)
+        XCTAssertEqual(GlyphImageRenderer.renderCount - countBeforeOtherScale, 1, "another scale is another key")
+
+        // Two rows in the same window share the images.
+        let window = makeWindow()
+        let firstRow = makeView(size: box, spinning: true)
+        window.contentView?.addSubview(firstRow)
+        let countAfterFirstRow = GlyphImageRenderer.renderCount
+        let secondRow = makeView(size: box, spinning: true)
+        window.contentView?.addSubview(secondRow)
+        XCTAssertEqual(GlyphImageRenderer.renderCount, countAfterFirstRow, "a new row reuses the cached images")
+        XCTAssertEqual(secondRow.glyphImages.count, glyphs.count)
+        for (a, b) in zip(firstRow.glyphImages, secondRow.glyphImages) {
+            XCTAssertTrue(a === b)
+        }
+    }
 }
 
 /// Total alpha and alpha-weighted centroid of an image, in pixels from the

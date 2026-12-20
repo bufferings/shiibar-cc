@@ -45,6 +45,16 @@
 // toward 10.5 on-device if the ✻ petals collapse on a real Retina menu
 // bar).
 //
+// Emblem glyph masks: the emblem glyph is laid out and drawn by CoreText
+// (`NSAttributedString` `size()` + `draw(at:)`) only once per glyph,
+// backing scale and glyph color per process, into an alpha mask
+// (`TrayGlyphMaskCache`);
+// every later draw fills the glyph color through that mask. The tray image
+// is redrawn on every state change, and repeated CoreText text layout on
+// every redraw can fail inside the system font service and take the app
+// down. The mask is drawn with the same text, font, centering and pixel
+// grid as a direct text drawing, so the pixels are the same.
+//
 // Coordinates are y-up (CoreGraphics/AppKit convention, `flipped: false`
 // below) — menubar-design.html's SVG mock shows the same shape y-flipped.
 
@@ -131,7 +141,13 @@ enum TrayIconRenderer {
         return image
     }
 
-    private static func draw(state: TrayIconState, darkMenuBar: Bool, dotColor: ResolvedRGBA?) {
+    /// Draws the tray into the current graphics context. `drawEmblem`
+    /// draws one emblem glyph in a color; it is a parameter so tests can
+    /// compare the mask drawing with a direct text drawing.
+    static func draw(
+        state: TrayIconState, darkMenuBar: Bool, dotColor: ResolvedRGBA?,
+        drawEmblem: (TrayEmblemGlyph, NSColor) -> Void = drawEmblemFromMask
+    ) {
         let m = TrayIconMetrics.self
         let dim = CGFloat(state.dim)
 
@@ -161,15 +177,9 @@ enum TrayIconRenderer {
         // already carries.
         switch state.glyph {
         case .waiting:
-            drawGlyphText(
-                "!",
-                center: m.emblemCenter,
-                size: m.emblemFontSize * m.waitingBangScale,
-                weight: .heavy,
-                color: glyphColor
-            )
+            drawEmblem(.waitingBang, glyphColor)
         case .working:
-            drawGlyphText(m.emblemText, center: m.emblemCenter, size: m.emblemFontSize, weight: .regular, color: glyphColor)
+            drawEmblem(.star, glyphColor)
             glyphColor.setFill()
             for center in m.workingDotCenters {
                 NSBezierPath(ovalIn: NSRect(
@@ -180,7 +190,7 @@ enum TrayIconRenderer {
                 )).fill()
             }
         case .idle, .none:
-            drawGlyphText(m.emblemText, center: m.emblemCenter, size: m.emblemFontSize, weight: .regular, color: glyphColor)
+            drawEmblem(.star, glyphColor)
         }
 
         // 3. The corner dot + halo (non-template variant only; also dimmed,
@@ -205,17 +215,184 @@ enum TrayIconRenderer {
         }
     }
 
-    private static func drawGlyphText(_ text: String, center: NSPoint, size: CGFloat, weight: NSFont.Weight, color: NSColor) {
+    /// Fills `color` through the cached mask of `glyph` at the current
+    /// context's device scale. Draws nothing when there is no context or
+    /// the mask could not be built (the frame and dots still draw).
+    static func drawEmblemFromMask(_ glyph: TrayEmblemGlyph, color: NSColor) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let scale = TrayGlyphMaskCache.deviceScale(of: context)
+        guard let mask = TrayGlyphMaskCache.shared.mask(for: glyph, scale: scale, color: color) else { return }
+        context.saveGState()
+        context.clip(to: mask.rect, mask: mask.image)
+        context.setFillColor(color.cgColor)
+        context.fill(mask.rect)
+        context.restoreGState()
+    }
+
+    /// Draws `glyph` as text, centered on the emblem slot by its
+    /// typographic size. This is the only place the tray lays out text; it
+    /// runs when a mask is built.
+    static func drawGlyphText(_ glyph: TrayEmblemGlyph, color: NSColor) {
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: size, weight: weight),
+            .font: NSFont.monospacedSystemFont(ofSize: glyph.fontSize, weight: glyph.weight),
             .foregroundColor: color,
         ]
-        let string = NSAttributedString(string: text, attributes: attributes)
+        let string = NSAttributedString(string: glyph.text, attributes: attributes)
         let bounds = string.size()
+        let center = TrayIconMetrics.emblemCenter
         string.draw(at: NSPoint(
             x: center.x - bounds.width / 2,
             y: center.y - bounds.height / 2
         ))
+    }
+}
+
+/// The glyphs of the emblem slot: the `✻` (idle/none/working) and the
+/// waiting `!`.
+enum TrayEmblemGlyph: CaseIterable {
+    case star
+    case waitingBang
+
+    var text: String {
+        switch self {
+        case .star: return TrayIconMetrics.emblemText
+        case .waitingBang: return "!"
+        }
+    }
+
+    var fontSize: CGFloat {
+        switch self {
+        case .star: return TrayIconMetrics.emblemFontSize
+        case .waitingBang: return TrayIconMetrics.emblemFontSize * TrayIconMetrics.waitingBangScale
+        }
+    }
+
+    var weight: NSFont.Weight {
+        switch self {
+        case .star: return .regular
+        case .waitingBang: return .heavy
+        }
+    }
+}
+
+/// Process-wide alpha masks of the emblem glyphs, one per glyph, device
+/// scale and glyph color (without its alpha). A mask covers the whole tray
+/// canvas at the device pixel grid and holds the coverage of the glyph
+/// drawn as text at its place in the canvas. The color is part of the key
+/// because text drawing thickens glyph strokes depending on the text
+/// color, so a mask drawn in black does not match white text; the alpha is
+/// not, because filling through the mask applies it the same way text
+/// drawing does. The tray uses three colors (black, and the light and dark
+/// monochromes), so the cache stays small. Lock-protected, because AppKit
+/// may call an image's drawing handler off the main thread. A mask that
+/// failed after its text was laid out is remembered as missing, so text
+/// layout is not retried on every draw; a failure before any text layout
+/// (an allocation) is retried on the next draw.
+final class TrayGlyphMaskCache {
+    struct Mask {
+        /// Grayscale image whose sample values are the glyph's coverage.
+        let image: CGImage
+        /// Where the mask lies, in tray canvas points.
+        let rect: CGRect
+    }
+
+    private struct Key: Hashable {
+        let glyph: TrayEmblemGlyph
+        let scale: CGFloat
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+    }
+
+    static let shared = TrayGlyphMaskCache()
+
+    private let lock = NSLock()
+    private var masks: [Key: Mask?] = [:]
+    private var builds = 0
+
+    /// How many masks were built (cache misses, failures included).
+    var buildCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return builds
+    }
+
+    /// The mask of `glyph` at `scale` for text in `color` (only its RGB
+    /// matters).
+    func mask(for glyph: TrayEmblemGlyph, scale: CGFloat, color: NSColor) -> Mask? {
+        let srgb = color.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+        let key = Key(
+            glyph: glyph, scale: scale,
+            red: srgb.redComponent, green: srgb.greenComponent, blue: srgb.blueComponent)
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = masks[key] { return cached }
+        builds += 1
+        let opaque = NSColor(srgbRed: key.red, green: key.green, blue: key.blue, alpha: 1)
+        switch Self.build(glyph, scale: scale, color: opaque) {
+        case .built(let mask):
+            masks[key] = mask
+            return mask
+        case .failedAfterText:
+            // The text was laid out; remember the miss so layout is not
+            // repeated on every draw.
+            masks[key] = .some(nil)
+            return nil
+        case .failedBeforeText:
+            // Nothing reached CoreText (an allocation failed), so the next
+            // draw tries again instead of hiding the glyph until restart.
+            return nil
+        }
+    }
+
+    private enum BuildResult {
+        case built(Mask)
+        case failedBeforeText
+        case failedAfterText
+    }
+
+    /// The device pixels per point of `context` (2 for a Retina backing,
+    /// 1 otherwise), from its user-to-device transform.
+    static func deviceScale(of context: CGContext) -> CGFloat {
+        let t = context.userSpaceToDeviceSpaceTransform
+        let scale = (t.a * t.a + t.b * t.b).squareRoot()
+        return scale > 0 ? scale : 1
+    }
+
+    /// Draws `glyph` as text in `color` into a canvas-sized bitmap at
+    /// `scale` and keeps its alpha channel as a grayscale mask.
+    private static func build(_ glyph: TrayEmblemGlyph, scale: CGFloat, color: NSColor) -> BuildResult {
+        guard scale > 0, scale.isFinite else { return .failedBeforeText }
+        let width = Int((TrayIconMetrics.canvasWidth * scale).rounded(.up))
+        let height = Int((TrayIconMetrics.canvasHeight * scale).rounded(.up))
+        guard width > 0, height > 0,
+              let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                  space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return .failedBeforeText }
+        context.scaleBy(x: scale, y: scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        TrayIconRenderer.drawGlyphText(glyph, color: color)
+        NSGraphicsContext.restoreGraphicsState()
+
+        guard let rgba = context.data else { return .failedAfterText }
+        let rowBytes = context.bytesPerRow
+        var alpha = [UInt8](repeating: 0, count: width * height)
+        let pixels = rgba.bindMemory(to: UInt8.self, capacity: rowBytes * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                alpha[y * width + x] = pixels[y * rowBytes + x * 4 + 3]
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(alpha) as CFData),
+              let image = CGImage(
+                  width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width,
+                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { return .failedAfterText }
+        return .built(Mask(image: image, rect: CGRect(x: 0, y: 0, width: CGFloat(width) / scale, height: CGFloat(height) / scale)))
     }
 }
 
