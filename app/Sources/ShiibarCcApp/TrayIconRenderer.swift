@@ -284,8 +284,10 @@ enum TrayEmblemGlyph: CaseIterable {
 /// not, because filling through the mask applies it the same way text
 /// drawing does. The tray uses three colors (black, and the light and dark
 /// monochromes), so the cache stays small. Lock-protected, because AppKit
-/// may call an image's drawing handler off the main thread. A mask that could not be built is
-/// remembered as missing too, so text layout is not retried on every draw.
+/// may call an image's drawing handler off the main thread. A mask that
+/// failed after its text was laid out is remembered as missing, so text
+/// layout is not retried on every draw; a failure before any text layout
+/// (an allocation) is retried on the next draw.
 final class TrayGlyphMaskCache {
     struct Mask {
         /// Grayscale image whose sample values are the glyph's coverage.
@@ -327,9 +329,26 @@ final class TrayGlyphMaskCache {
         if let cached = masks[key] { return cached }
         builds += 1
         let opaque = NSColor(srgbRed: key.red, green: key.green, blue: key.blue, alpha: 1)
-        let mask = Self.build(glyph, scale: scale, color: opaque)
-        masks[key] = mask
-        return mask
+        switch Self.build(glyph, scale: scale, color: opaque) {
+        case .built(let mask):
+            masks[key] = mask
+            return mask
+        case .failedAfterText:
+            // The text was laid out; remember the miss so layout is not
+            // repeated on every draw.
+            masks[key] = .some(nil)
+            return nil
+        case .failedBeforeText:
+            // Nothing reached CoreText (an allocation failed), so the next
+            // draw tries again instead of hiding the glyph until restart.
+            return nil
+        }
+    }
+
+    private enum BuildResult {
+        case built(Mask)
+        case failedBeforeText
+        case failedAfterText
     }
 
     /// The device pixels per point of `context` (2 for a Retina backing,
@@ -342,8 +361,8 @@ final class TrayGlyphMaskCache {
 
     /// Draws `glyph` as text in `color` into a canvas-sized bitmap at
     /// `scale` and keeps its alpha channel as a grayscale mask.
-    private static func build(_ glyph: TrayEmblemGlyph, scale: CGFloat, color: NSColor) -> Mask? {
-        guard scale > 0, scale.isFinite else { return nil }
+    private static func build(_ glyph: TrayEmblemGlyph, scale: CGFloat, color: NSColor) -> BuildResult {
+        guard scale > 0, scale.isFinite else { return .failedBeforeText }
         let width = Int((TrayIconMetrics.canvasWidth * scale).rounded(.up))
         let height = Int((TrayIconMetrics.canvasHeight * scale).rounded(.up))
         guard width > 0, height > 0,
@@ -351,14 +370,14 @@ final class TrayGlyphMaskCache {
               let context = CGContext(
                   data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                   space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
+        else { return .failedBeforeText }
         context.scaleBy(x: scale, y: scale)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
         TrayIconRenderer.drawGlyphText(glyph, color: color)
         NSGraphicsContext.restoreGraphicsState()
 
-        guard let rgba = context.data else { return nil }
+        guard let rgba = context.data else { return .failedAfterText }
         let rowBytes = context.bytesPerRow
         var alpha = [UInt8](repeating: 0, count: width * height)
         let pixels = rgba.bindMemory(to: UInt8.self, capacity: rowBytes * height)
@@ -372,8 +391,8 @@ final class TrayGlyphMaskCache {
                   width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width,
                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-        else { return nil }
-        return Mask(image: image, rect: CGRect(x: 0, y: 0, width: CGFloat(width) / scale, height: CGFloat(height) / scale))
+        else { return .failedAfterText }
+        return .built(Mask(image: image, rect: CGRect(x: 0, y: 0, width: CGFloat(width) / scale, height: CGFloat(height) / scale)))
     }
 }
 

@@ -34,11 +34,13 @@ final class TrayGlyphMaskTests: XCTestCase {
         XCTAssertEqual(cache.buildCount, 4, "another color is another key")
     }
 
-    func testFailedMaskIsNotRebuiltOnEveryDraw() {
+    /// A build that fails before any text layout (here: no usable scale)
+    /// is not remembered, so the next draw tries again.
+    func testFailureBeforeTextLayoutIsRetried() {
         let cache = TrayGlyphMaskCache()
         XCTAssertNil(cache.mask(for: .star, scale: 0, color: .black))
         XCTAssertNil(cache.mask(for: .star, scale: 0, color: .black))
-        XCTAssertEqual(cache.buildCount, 1)
+        XCTAssertEqual(cache.buildCount, 2)
     }
 
     func testMaskCoversTheCanvasAtTheDevicePixelGrid() throws {
